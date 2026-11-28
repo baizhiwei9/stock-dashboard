@@ -2246,13 +2246,19 @@ def _calc_up50_fast_from_history(stock_df, index_name_list):
     """
     import json as _json
     
-    hist_path = os.path.join(
+    env_path = (os.environ.get('CFC_FACTORS_PATH') or '').strip()
+    case_path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        '..', '..', 'cfc_structure_factor', 'data', 'historical_factors.json'
+    )
+    hist_path = env_path or os.path.join(
         os.path.dirname(os.path.abspath(__file__)),
         '..', '..', 'CFC结构因子', 'historical_factors.json'
     )
-    # 也尝试绝对路径
+    # 也尝试绝对路径 / 本仓 CFC case 的运行态
     if not os.path.exists(hist_path):
         alt_paths = [
+            case_path,
             _cp('/Coze/Drive/蓁宝/所有对话/主对话/CFC结构因子/historical_factors.json'),
             os.path.join(ROOT_DIR, 'CFC结构因子', 'historical_factors.json'),
         ]

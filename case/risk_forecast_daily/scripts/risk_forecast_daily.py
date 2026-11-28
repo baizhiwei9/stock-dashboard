@@ -1553,6 +1553,32 @@ def load_option_data(trade_date, enable_fallback=False):
     return None, None
 
 
+def _cfc_factors_candidates():
+    """CFC 因子文件候选（按优先级）。
+
+    ① CFC_FACTORS_PATH 显式指定（迁到本仓后推荐设这个）
+    ② 旧布局：<ROOT_DIR>/CFC结构因子/historical_factors.json（线上现状）
+    ③ 本仓 CFC case 的运行态：case/cfc_structure_factor/data/historical_factors.json
+    """
+    env = (os.environ.get('CFC_FACTORS_PATH') or '').strip()
+    if env:
+        return [env]
+    return [
+        os.path.join(ROOT_DIR, 'CFC结构因子', 'historical_factors.json'),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                     '..', '..', 'cfc_structure_factor', 'data', 'historical_factors.json'),
+    ]
+
+
+def _find_cfc_factors():
+    """返回第一个存在的候选；都不存在时返回首选（调用方按缺文件处理）。"""
+    cands = _cfc_factors_candidates()
+    for p in cands:
+        if os.path.exists(p):
+            return p
+    return cands[0]
+
+
 def load_cfc_data(trade_date, enable_fallback=False):
     """读取CFC结构因子数据
     
@@ -1566,7 +1592,7 @@ def load_cfc_data(trade_date, enable_fallback=False):
     Returns:
         (data_dict, actual_date) or (None, None)
     """
-    path = os.path.join(ROOT_DIR, 'CFC结构因子', 'historical_factors.json')
+    path = _find_cfc_factors()
     history = _safe_load_json(path)
     if not history:
         print(f"  ⚠️ CFC历史数据文件不存在: {path}")
@@ -3021,7 +3047,7 @@ def _load_cfc_history_all():
         dict: {pool_name: {trade_date: {cfc, up50, top5z, ...}}}
         or None if file not found
     """
-    path = os.path.join(ROOT_DIR, 'CFC结构因子', 'historical_factors.json')
+    path = _find_cfc_factors()
     return _safe_load_json(path)
 
 
