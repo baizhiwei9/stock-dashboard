@@ -498,10 +498,15 @@ class DataFetcherTencent:
         if dh is None or not stock_pool:
             return {}
         out: Dict[str, pd.DataFrame] = {}
+        # 2026-11-29 内存保护：2205 只 x 3 年全市场池，一次全量四源并行会
+        # 在这台 7.9GB 无 swap 机器上撑爆（1567 只已 SIGSEGV）。分批取数，
+        # 每批内部仍多源并行，批间释放 DataFrame，控制峰值内存。
+        # get_stock_daily_batch 的 **kwargs 会透传给 fetch_stock_panel。
         try:
             raw = dh.get_stock_daily_batch(
                 [self._to_ts_code(c) for c in stock_pool],
-                self.start_date, self.end_date)
+                self.start_date, self.end_date,
+                chunk_size=500)
         except Exception as e:  # noqa: BLE001
             print(f"  ⚠ DataHub 批量取数失败，逐只回退: {e}")
             return {}
