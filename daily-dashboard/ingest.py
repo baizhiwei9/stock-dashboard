@@ -20,9 +20,10 @@ import os, re, sys, glob, sqlite3, datetime
 # 三个都不存在时 main() 明确失败，不再静默生成空看板 —— 旧行为是 DASH_BASE
 # 没指对就走「解析 0 条 → 照样渲染 25 张空图 → 照常 publish」，线上看起来像更新了。
 HERE = os.path.dirname(os.path.abspath(__file__))
+# 只认**真实报告根**：DASH_BASE 环境变量 → 旧云盘布局。
+# 不回落到仓库内目录 —— 那等于拿仓库里的旧产物冒充当日报告，用户明确否掉。
 _BASE_CANDS = (
     "/Coze/Drive/蓁宝/所有对话/主对话",
-    os.path.join(os.path.dirname(HERE), "case", "_shared", "reports"),
 )
 
 
@@ -40,7 +41,7 @@ BASE = _resolve_base()
 BASE_OK = os.path.isdir(BASE)
 
 # 解析器版本：改动任何 parse_* 逻辑后必须升版，否则增量模式会跳过已入库文件
-PARSER_VER = "2026-11-24a"
+PARSER_VER = "2026-11-29b"
 DB = os.path.join(HERE, "facts.db")
 OPT_DB = os.path.join(BASE, "市场情绪监控/data/options_cache/style_drift.db")
 
@@ -623,7 +624,9 @@ def parse_struct(path, date, F):
         if not r:
             continue
         name = clean(r[0])
-        if name not in IDX or len(r) < 8:
+        # 结构因子日报的数据源就是「中证全A(000985)」，它不在 IDX（宽基清单）里，
+        # 旧判断会把它整行跳过 —— 结构因子栏目因此恒为 0 行。
+        if (name not in IDX and name not in ("中证全A", "中证全指")) or len(r) < 8:
             continue
         F.add(date, "struct_factor", name, "AbsFactor", r[1])
         F.add(date, "struct_factor", name, "Abs状态", None, r[2])
@@ -746,7 +749,33 @@ def ingest_options(conn, F):
 # 只映射能确认同口径的指标。up50 / cfc 这类库里只有数值、没有原文分级口径的，
 # 继续走 md，避免凭空造出一套阈值把页面口径改掉。
 
-TECH_DB = os.path.expanduser("~/.local/share/cozedb/tech_metrics.db")
+# 指标仓位置：**不能硬编码**。原写死 ~/.local/share/cozedb/tech_metrics.db，
+# 而任务侧早已改落到 data_hub 的统一库（~/.local/share/datahub/datahub.db）——
+# 路径一错，直读永远 0 行、看板整页空，却还打印「指标仓直读：0 行」不报错。
+# 这里按 data_hub 自己的解析口径取真库，旧库保留作历史回退，两个都读并合并。
+def _resolve_tech_dbs():
+    cands = []
+    try:
+        from data_hub.tech import stats as _tech_stats
+        p = (_tech_stats() or {}).get("db_path")
+        if p:
+            cands.append(p)
+    except Exception:                                  # data_hub 不在也能跑
+        pass
+    cands += [
+        os.path.expanduser("~/.local/share/datahub/datahub.db"),
+        os.path.expanduser("~/.local/share/cozedb/tech_metrics.db"),
+    ]
+    seen, out = set(), []
+    for p in cands:
+        if p and p not in seen and os.path.exists(p):
+            seen.add(p)
+            out.append(p)
+    return out or [os.path.expanduser("~/.local/share/cozedb/tech_metrics.db")]
+
+
+TECH_DBS = _resolve_tech_dbs()
+TECH_DB = TECH_DBS[-1]
 
 # security_id → facts 里的 entity 名（必须和 parse_risk 里一字不差，否则前端取不到）
 SID2ENTITY = {
@@ -782,7 +811,8 @@ def ingest_from_tech_db(conn, F, since=None):
     since: 只取该日期之后（YYYY-MM-DD）；None 表示全量。
     库不存在或读失败时静默回退到纯 md，不中断入库。
     """
-    if not os.path.exists(TECH_DB):
+    dbs = [p for p in TECH_DBS if os.path.exists(p)]
+    if not dbs:
         print("  [tech_db] 指标仓不存在，跳过（只用 md）")
         return 0
     keys = tuple(TECH_MAP)
@@ -794,9 +824,19 @@ def ingest_from_tech_db(conn, F, since=None):
         sql += " AND obs_date >= ?"
         args.append(since)
     n = 0
-    try:
-        src = sqlite3.connect("file:%s?mode=ro" % TECH_DB, uri=True)
-        for key, sid, dt, vnum, vtext in src.execute(sql, args):
+    for db in dbs:
+        try:
+            src = sqlite3.connect("file:%s?mode=ro" % db, uri=True)
+            try:
+                rows = list(src.execute(sql, args))
+            finally:
+                src.close()
+        except Exception as e:
+            print("  [tech_db] %s 直读失败，跳过该库：%s: %s"
+                  % (os.path.basename(db), type(e).__name__, e))
+            continue
+        hit = 0
+        for key, sid, dt, vnum, vtext in rows:
             ent = SID2ENTITY.get(sid)
             if not ent or not dt:
                 continue
@@ -811,33 +851,73 @@ def ingest_from_tech_db(conn, F, since=None):
                 if vnum is None:
                     continue
                 F.add(dt, dom, ent, met, vnum)
-            n += 1
-        src.close()
-    except Exception as e:
-        print("  [tech_db] 直读失败，回退纯 md：%s: %s" % (type(e).__name__, e))
-        return 0
+            hit += 1
+        if hit:
+            print("  [tech_db] %s 命中 %d 行" % (os.path.basename(db), hit))
+        n += hit
     return n
 
 
 # ---------------------------------------------------------------- 主流程
 
+# 真实产出目录：各任务跑完后报告就落在各自 case 的 outputs/ 下（真取数得到的报告，
+# 不是旧云盘留档、也不是 mock）。这里按「先找任务真实产出、再找 BASE 旧布局」的顺序
+# 逐个源给出候选目录，命中第一个存在的那个。仍全部读不到就是真·无数据，main() 会明确失败。
+REPO = os.path.dirname(HERE)                      # stock-dashboard 仓库根
+
+
+def _case_dir(*parts):
+    return os.path.join(REPO, "case", *parts)
+
+
+# 每个数据源候选目录（按优先级：本仓真实产出 → DASH_BASE 旧布局）
+_CANDS = {
+    "risk": [_case_dir("risk_forecast_daily", "outputs"),
+             os.path.join(BASE, "市场情绪监控/outputs")],
+    "macro": [_case_dir("circulation_daily", "outputs"),
+              os.path.join(BASE, "环流日报/outputs")],
+    "liq_risk": [_case_dir("liquidity_risk_monitor", "市场情绪监控", "outputs"),
+                 os.path.join(BASE, "市场情绪监控/outputs")],
+    "struct_factor": [os.path.join(REPO, "..", "precious-task", "case", "structural_factor", "outputs"),
+                      os.path.join(BASE, "结构因子分析/outputs")],
+    "bond": [_case_dir("bond_four_factor", "outputs"),
+             os.path.join(BASE, "国债期货四因子")],
+    "cycle": [_case_dir("cycle_monitor", "outputs"),
+              os.path.join(BASE, "库存信贷周期/outputs")],
+    "concept": [_case_dir("concept_tracker_top20", "热点概念追踪", "outputs"),
+                os.path.join(BASE, "热点概念追踪/outputs")],
+}
+
+
+def _pick_dir(name):
+    for d in _CANDS.get(name, ()):
+        if os.path.isdir(d):
+            return d
+    # 都没有就返回首个候选（glob 为空，不会凭空造数据）
+    return (_CANDS.get(name) or [BASE])[0]
+
+
 SOURCES = [
-    ("risk", os.path.join(BASE, "市场情绪监控/outputs"), "*风险预测日报.md", parse_risk),
-    ("macro", os.path.join(BASE, "环流日报/outputs"), "*环流日报.md", parse_macro),
-    ("liq_risk", os.path.join(BASE, "市场情绪监控/outputs"), "*流动性风险偏好*.md", parse_liq_risk),
-    ("struct_factor", os.path.join(BASE, "结构因子分析/outputs"), "*结构因子日报*.md", parse_struct),
-    ("bond", os.path.join(BASE, "国债期货四因子"), "*四因子周报.md", parse_bond),
-    ("cycle", os.path.join(BASE, "库存信贷周期/outputs"), "*周期监控.md", parse_cycle),
-    ("concept", os.path.join(BASE, "热点概念追踪/outputs"), "*热点概念TOP20*.md", parse_concept),
+    # 模式放宽：风险日报有「收盘版 / 午盘版」两种后缀，用 *风险预测日报*.md 才能都匹配到
+    ("risk", _pick_dir("risk"), "*风险预测日报*.md", parse_risk),
+    ("macro", _pick_dir("macro"), "*环流日报*.md", parse_macro),
+    ("liq_risk", _pick_dir("liq_risk"), "*流动性风险偏好*.md", parse_liq_risk),
+    ("struct_factor", _pick_dir("struct_factor"), "*结构因子日报*.md", parse_struct),
+    ("bond", _pick_dir("bond"), "*四因子周报*.md", parse_bond),
+    ("cycle", _pick_dir("cycle"), "*周期监控*.md", parse_cycle),
+    ("concept", _pick_dir("concept"), "*热点概念TOP20*.md", parse_concept),
 ]
+
+# 只要**任一**数据源目录存在就能入库：真实产出在 case/<task>/outputs/，
+# 旧云盘 BASE 不存在不应把整个入库打死（旧逻辑只看 BASE，换机后恒失败）。
+_HAS_ANY_SRC = any(os.path.isdir(d) for _dirs in _CANDS.values() for d in _dirs)
 
 
 def main():
-    # 数据源目录不存在就直接失败：静默跑成 0 条会让看板变成空壳（旧行为）。
-    if not BASE_OK:
-        print("[ingest] 数据源目录不存在：%s" % BASE)
-        print("[ingest] 设 DASH_BASE=<报告根目录> 指向真实报告落点；"
-              "本机自测可指仓库内 case/_shared/reports")
+    # 所有数据源目录都不存在才失败：静默跑成 0 条会让看板变成空壳（旧行为）。
+    if not _HAS_ANY_SRC:
+        print("[ingest] 没有可用的数据源目录（真实产出目录与 %s 均不存在）" % BASE)
+        print("[ingest] 先把各任务跑出报告到 case/<task>/outputs/，或设 DASH_BASE=<报告根目录>")
         return 2
     rebuild = "--rebuild" in sys.argv
     if rebuild:

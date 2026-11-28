@@ -275,7 +275,10 @@ def build_index():
     # 结构因子
     sd = last_date("struct_factor")
     rows = []
-    for n in IDX_ORDER:
+    # 结构因子日报的数据源是「中证全A(000985)」，不在 IDX_ORDER（宽基清单）里；
+    # 只循环 IDX_ORDER 会让整栏恒空。这里把结构因子自身实体并进候选。
+    _struct_ents = list(IDX_ORDER) + [n for n in ("中证全A", "中证全指") if n not in IDX_ORDER]
+    for n in _struct_ents:
         ab = last_num("struct_factor", n, "AbsFactor")
         rl = last_num("struct_factor", n, "RelFactor")
         if ab is None and rl is None:
