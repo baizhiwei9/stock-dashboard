@@ -1,0 +1,31 @@
+{
+  "key": "cfc_structure_factor",
+  "title": "CFC结构因子",
+  "desc": "结构风险因子（CFC/up50/top5z/CDI），写 historical_factors.json",
+  "section": "risk",
+  "metrics": [],
+  "sched": {
+    "mode": "daily",
+    "at": "16:10",
+    "weekdays": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "cmd": "python3 -u scripts/cfc_calculator_v2.py --no-push",
+  "cwd": ".",
+  "timeout": 3600,
+  "enabled": false,
+  "deliver": {
+    "report": true,
+    "email": false
+  },
+  "visibility": "public",
+  "original_cwd": "/Coze/Drive/蓁宝/所有对话/主对话/CFC结构因子",
+  "original_entry": "/Coze/Drive/蓁宝/所有对话/主对话/CFC结构因子/cfc_calculator_v2.py",
+  "imported_from": "手工迁移（2026-11-29）",
+  "import_note": "默认不启用以避免与云主机 19:34 的外部写入方双写；迁移核对后再开"
+}
