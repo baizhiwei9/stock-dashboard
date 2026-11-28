@@ -2051,7 +2051,27 @@ def load_lppl_data(trade_date, index_code='000001.SH'):
             _save_lppl_cache(actual_date, data)
             return data, actual_date
     
-    print(f"  ❌ LPPL数据无可用文件（365天内无LPPL分析结果）")
+    # 读不到就**现场算一次**，而不是直接放弃这个维度。
+    # lppl_model 的取数已改为 data_hub 优先（akshare index_daily，本机可用），能算出真结果；
+    # 旧行为是「找 365 天历史文件 → 找不到就 return None」，导致「极端风险」维度长期
+    # ⚪ 数据缺失，收盘版还会因它进 60 秒 ×N 重试。
+    try:
+        _sd = os.path.dirname(os.path.abspath(__file__))
+        if _sd not in sys.path:
+            sys.path.insert(0, _sd)
+        import lppl_model as _lm
+        _results = _lm.multi_window_fit(index_code, trade_date)
+        if _results:
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump(_results, f, ensure_ascii=False, indent=2, default=str)
+            print(f"  ✅ LPPL 现场计算完成并落盘: {path}")
+            _save_lppl_cache(trade_date, _results)
+            return _results, trade_date
+        print(f"  ⚠️ LPPL 现场计算无有效结果（{index_code} {trade_date}）")
+    except Exception as _e:
+        print(f"  ⚠️ LPPL 现场计算失败: {str(_e)[:120]}")
+
+    print(f"  ❌ LPPL数据无可用文件（365天内无历史文件，现场计算也未成功）")
     return None, None
 
 
@@ -2065,7 +2085,9 @@ def _save_lppl_cache(date_str, data):
             'cached_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
         }
         with open(cache_path, 'w', encoding='utf-8') as f:
-            json.dump(cache_obj, f, ensure_ascii=False, indent=2)
+            # default=str：LPPL 结果里含 numpy int64/float，不加会抛
+            # "Object of type int64 is not JSON serializable"，缓存写不进 → 次日再白算 5 分钟
+            json.dump(cache_obj, f, ensure_ascii=False, indent=2, default=str)
         # 同步到内存缓存
         load_lppl_data._cache = {'date': date_str, 'data': data}
     except Exception as e:
