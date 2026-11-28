@@ -4486,7 +4486,10 @@ def main():
         """
         wq = indices_dict.get('万得全A', {})
         if not wq:
-            return ['万得全A 整体无数据']
+            # 万得全A 整体没有时，三个维度和综合分/评级必然全缺。这里返回完整列表：
+            # 调用方以「缺失项 < 2」判定达标，只返回 1 项会被误判为达标而停止重试。
+            return ['万得全A 整体无数据', '结构风险', '量能情绪', '极端风险',
+                    'total_score', 'rating']
         missing = []
         dims = wq.get('dim_scores') or {}
         for dim, cn in (('structural', '结构风险'), ('sentiment', '量能情绪'),
