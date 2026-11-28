@@ -2440,11 +2440,36 @@ def detect_midday_mode(trade_date):
                 print(f"  ✅ data_hub当日数据已更新（{len(df)}只），使用收盘模式")
                 return False
             else:
-                print(f"  ⚠️  data_hub当日日线为空 ({trade_date})，自动启用午盘模式")
-                return True
+                # 注意：「当日全市场日线」在 data_hub 里是 tushare 专属（akshare 只有当日实时
+                # 快照、baostock 只能逐只、axdata 未装）。拿不到它**不等于**未收盘 —— 旧逻辑
+                # 在这里直接判午盘，导致 tushare token 无效时收盘版永远出不来（实测 2026-11-28
+                # 明明已收盘，却被判成「午盘版」）。这里改为继续用指数日线判定。
+                print(f"  ⚠️  data_hub 全市场当日日线不可用 ({trade_date})，改用指数日线判定是否收盘")
         except Exception as e:
-            print(f"  ⚠️  data_hub检测失败: {e}，降级到Tushare检测")
-    
+            print(f"  ⚠️  data_hub全市场检测失败: {e}，改用指数日线判定")
+
+    # Tier 1.5: data_hub 指数日线（akshare 源可用）—— 收盘判定的真正依据
+    if _datahub_ready:
+        try:
+            idx = get_data("index_daily", ts_code="000300.SH",
+                           start_date=trade_date, end_date=trade_date)
+            # 必须校验返回里**确实含当日日期**：实时源全失败时 get_data 会回落持久层，
+            # 返回的是「2 天前」的历史（20 行、无 trade_date 列）。只判 len>0 会把
+            # 非交易日/数据未更新误判成收盘模式，拿历史数据冒充当日。
+            _has_day = False
+            if hasattr(idx, 'columns') and 'trade_date' in getattr(idx, 'columns', []):
+                _has_day = trade_date in [str(x).replace('-', '') for x in idx['trade_date']]
+            elif isinstance(idx, list) and idx and isinstance(idx[0], dict):
+                _has_day = any(str(r.get('trade_date', '')).replace('-', '') == trade_date for r in idx)
+            if idx is not None and _has_day:
+                print(f"  ✅ 指数日线已更新（沪深300 {len(idx)} 行，含 {trade_date}），使用收盘模式")
+                return False
+            print(f"  ⚠️  指数日线不含当日数据（{trade_date}；返回 {len(idx) if idx is not None else 0} 行，"
+                  f"可能是持久层回落），自动启用午盘模式")
+            return True
+        except Exception as e:
+            print(f"  ⚠️  指数日线检测失败: {e}，继续降级到 Tushare")
+
     # Tier 2: Tushare 指数日线检测（原有逻辑）
     if not _tushare_ready:
         return False
