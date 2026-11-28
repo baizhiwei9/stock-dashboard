@@ -669,14 +669,24 @@ def _normalize_history(history):
 
 
 def load_historical_data(filename=None):
-    """加载历史数据；运行态文件不存在时从 state/ 的 seed 播种一次"""
+    """加载历史数据（只读运行态文件；**默认不再从 state/ 的 seed 播种**）
+
+    2026-11-29 用户要求：首跑不得把 `state/historical_factors.seed.json` 复制成运行态
+    `data/historical_factors.json` —— 那等于拿旧快照充当「本机已有历史」，是造假。
+    历史就该从首次真实计算开始累积，空就是空（趋势/分位类展示按无历史处理）。
+    确需一次性对旧快照做比对时，显式设 `CFC_ALLOW_SEED_BOOTSTRAP=1`。
+    """
     filename = filename or factors_path()
-    if not os.path.exists(filename) and os.path.exists(_SEED_PATH):
-        dir_name = os.path.dirname(filename)
-        if dir_name:
-            os.makedirs(dir_name, exist_ok=True)
-        shutil.copyfile(_SEED_PATH, filename)
-        print(f"  ℹ️ 已从 seed 播种因子历史: {filename}")
+    if not os.path.exists(filename):
+        _allow_seed = (os.environ.get('CFC_ALLOW_SEED_BOOTSTRAP') or '').strip() == '1'
+        if _allow_seed and os.path.exists(_SEED_PATH):
+            dir_name = os.path.dirname(filename)
+            if dir_name:
+                os.makedirs(dir_name, exist_ok=True)
+            shutil.copyfile(_SEED_PATH, filename)
+            print(f"  ℹ️ 已按 CFC_ALLOW_SEED_BOOTSTRAP=1 从 seed 复制因子历史: {filename}")
+        else:
+            print("  ℹ️ 运行态历史为空：从今日真实计算结果开始累积（不播种 seed）")
     if os.path.exists(filename):
         with open(filename, 'r', encoding='utf-8') as f:
             history = json.load(f)
