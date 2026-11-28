@@ -40,6 +40,7 @@ from scipy.optimize import differential_evolution
 from datetime import datetime, timedelta
 import json
 import os
+import sys
 import warnings
 warnings.filterwarnings('ignore')
 
@@ -65,7 +66,12 @@ os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 
 def get_data(ts_code='000001.SH', start_date=None, end_date=None, days=500):
-    """获取指数/个股日线数据（自动判断类型）"""
+    """获取指数/个股日线数据（自动判断类型）
+
+    取数优先级：data_hub 统一采集层（akshare/baostock 可用）→ tushare 兜底。
+    旧实现直连 pro.index_daily：沙箱 tushare token 无效时直接抛「您的token不对」，
+    LPPL 维度因此永远没有数据（收盘版被判「极端风险缺失」并反复 60 秒重试）。
+    """
     if end_date is None:
         end_date = datetime.now().strftime('%Y%m%d')
     if start_date is None:
@@ -74,7 +80,29 @@ def get_data(ts_code='000001.SH', start_date=None, end_date=None, days=500):
     # 判断是指数还是个股：指数代码格式 000001.SH / 399001.SZ
     is_index = (ts_code.endswith('.SH') and ts_code[:6].isdigit() and int(ts_code[:3]) < 600) or \
                (ts_code.endswith('.SZ') and ts_code[:6].isdigit() and ts_code[:3] == '399')
-    
+
+    # 1) data_hub（akshare 指数日线实测可用）
+    try:
+        from hub_root import ensure_hub_on_path
+        ensure_hub_on_path()
+        from data_hub import get_data as _hub_get
+        _df = _hub_get("index_daily" if is_index else "stock_daily",
+                       ts_code=ts_code, start_date=start_date, end_date=end_date)
+        if _df is not None and hasattr(_df, 'columns') and len(_df):
+            _df = _df.copy()
+            for _c in ('pct_chg', 'vol', 'amount'):
+                if _c not in _df.columns:
+                    _df[_c] = np.nan
+            if 'trade_date' in _df.columns and 'close' in _df.columns:
+                _df['trade_date'] = pd.to_datetime(_df['trade_date'])
+                _out = _df.sort_values('trade_date').reset_index(drop=True)
+                print(f"  [LPPL] 日线来源=data_hub（{ts_code}，{len(_out)} 行）")
+                return _out[['trade_date', 'close', 'pct_chg', 'vol', 'amount']]
+        print(f"  [LPPL] data_hub 无数据（{ts_code}），回落 tushare")
+    except Exception as _e:
+        print(f"  [LPPL] data_hub 取数不可用，回落 tushare: {str(_e)[:100]}")
+
+    # 2) tushare 兜底
     if is_index:
         df = pro.index_daily(ts_code=ts_code, start_date=start_date, end_date=end_date)
     else:

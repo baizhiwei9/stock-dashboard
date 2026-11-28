@@ -4475,16 +4475,28 @@ def main():
     timing_data = None
 
     def _check_core_data_missing(indices_dict):
-        """检查核心维度数据缺失情况，返回缺失数量"""
-        missing = 0
+        """检查核心维度数据缺失情况，返回缺失项列表。
+
+        旧实现查的是 pe_score / pb_score / risk_score —— 这三个字段在 indices 骨架里
+        根本不存在（各指数 dict 只有 structural/sentiment/extreme 三个 score + count，
+        估值维度早已下线）。于是**无论数据多好都恒缺 3 项**，每天白跑 MAX_RETRY 次
+        × RETRY_INTERVAL 秒重试，而每次重试都要重跑整个 run_closing_mode（含成分股
+        逐个取数），收盘版实测被拖到 20 分钟以上、看起来像"跑不出来"。
+        现改为按真实存在的维度检查，并返回具体缺哪几项，便于日志直接定位。
+        """
         wq = indices_dict.get('万得全A', {})
-        core_keys = ['pe_score', 'pb_score', 'risk_score', 'total_score', 'rating']
-        for k in core_keys:
-            if wq.get(k) is None or wq.get(k) == 0:
-                missing += 1
-        # 如果连万得全A都没数据，严重缺失
         if not wq:
-            missing += 10
+            return ['万得全A 整体无数据']
+        missing = []
+        dims = wq.get('dim_scores') or {}
+        for dim, cn in (('structural', '结构风险'), ('sentiment', '量能情绪'),
+                        ('extreme', '极端风险')):
+            if dims.get(dim) is None:
+                missing.append(cn)
+        if wq.get('total_score') is None:
+            missing.append('total_score')
+        if not wq.get('rating'):
+            missing.append('rating')
         return missing
 
     _cached_margin_data = None  # 缓存两融数据，避免重试时重复计算（耗时长）
@@ -4503,15 +4515,16 @@ def main():
                 _cached_margin_data = margin_data
 
         missing = _check_core_data_missing(indices)
-        if missing < 2:
-            print(f"✅ 第{attempt}次采集数据质量达标（核心缺失{missing}项），停止重试")
+        _miss_txt = '、'.join(missing) if missing else '无'
+        if len(missing) < 2:
+            print(f"✅ 第{attempt}次采集数据质量达标（核心缺失{len(missing)}项：{_miss_txt}），停止重试")
             break
         elif attempt < MAX_RETRY:
-            print(f"⚠️  核心数据缺失{missing}项，{RETRY_INTERVAL}秒后进行第{attempt+1}次重试...")
+            print(f"⚠️  核心数据缺失{len(missing)}项（{_miss_txt}），{RETRY_INTERVAL}秒后进行第{attempt+1}次重试...")
             import time as _t
             _t.sleep(RETRY_INTERVAL)
         else:
-            print(f"❌ {MAX_RETRY}次重试后数据仍不完整（缺失{missing}项），将带告警推送")
+            print(f"❌ {MAX_RETRY}次重试后数据仍不完整（缺失{len(missing)}项：{_miss_txt}），将带告警推送")
 
     # 万得全A综合
     wanquan = indices.get('万得全A', {})
