@@ -34,6 +34,7 @@ from urllib.parse import urljoin
 
 # 飞书推送工具路径
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # 主对话根目录
+OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "outputs")  # 报告真实落点（不再写死云盘）
 sys.path.insert(0, ROOT_DIR)
 
 # Python 3.13 compatibility
@@ -41,6 +42,67 @@ if 'pkgutil.ImpImporter' not in sys.modules:
     sys.modules['pkgutil.ImpImporter'] = type('ImpImporter', (), {'find_module': lambda *a: None})()
 
 import akshare as ak
+
+# ── akshare 1.20 兼容 helper：改名/下线接口经真实可用源路由（不编造、不静默替换口径）──
+# 1.20.42 实测：macro_china_shibor_all→macro_china_shibor；bond_buy_back_hist_em→bond_repo_hist_em；
+#             futures_zh_hist_sina / get_cffex_rank_table 已下线（用 futures_zh_daily_sina 兜底、rank 直接跳过）。
+def _shibor_all_df():
+    """Shibor 全期限表（含 '日期','O/N-定价'…'1Y-定价'）。走 data_hub 统一口径。"""
+    try:
+        from data_hub.collectors.macro.cn_detail import get_shibor_all
+        df = get_shibor_all()
+        if df is not None and len(df):
+            return df
+    except Exception:
+        pass
+    try:
+        from data_hub.core.ak_compat import ak_call
+        return ak_call("macro_china_shibor_all")
+    except Exception:
+        return None
+
+
+def _repo_hist_df():
+    """GC001 回购历史（1.20 下线 bond_buy_back_hist_em → bond_repo_hist_em(204001)）。"""
+    fn = getattr(ak, "bond_repo_hist_em", None) or getattr(ak, "bond_buy_back_hist_em", None)
+    if fn is None:
+        return None
+    try:
+        return fn(symbol="204001")
+    except Exception:
+        return None
+
+
+def _cffex_rank(date_str):
+    """中金所持仓排名（1.20 已无此接口 → 返回 None，由成交量 fallback 接管）。"""
+    fn = getattr(ak, "get_cffex_rank_table", None)
+    if fn is None:
+        return None
+    try:
+        return fn(date=date_str, vars_list=["TL"])
+    except Exception:
+        return None
+
+
+def _tl_hist_df(today_str):
+    """TL 期货日线（futures_zh_hist_sina 已下线 → futures_zh_daily_sina，列名归一到中文）。"""
+    fn = getattr(ak, "futures_zh_hist_sina", None)
+    if fn is not None:
+        try:
+            df = fn(symbol="TL0", start_date=today_str, end_date=today_str)
+            if df is not None and len(df):
+                return df
+        except Exception:
+            pass
+    fn2 = getattr(ak, "futures_zh_daily_sina", None)
+    if fn2 is not None:
+        try:
+            df = fn2(symbol="TL0")
+            if df is not None and len(df):
+                return df.rename(columns={"volume": "成交量", "close": "收盘", "date": "日期"})
+        except Exception:
+            pass
+    return None
 import pandas as pd
 import numpy as np
 
@@ -383,9 +445,9 @@ def fetch_bond_buy_sell():
 
 def _bond_buy_sell_fallback():
     """国债买卖回退：从历史评分数据中取最近一次非空值"""
-    output_dir = _cp("/Coze/Drive/蓁宝/所有对话/主对话/国债期货四因子")
+    output_dir = OUTPUT_DIR
     if not os.path.exists(output_dir):
-        output_dir = _cp("/Coze/Drive/蓁宝/所有对话/主对话/国债期货四因子")
+        output_dir = OUTPUT_DIR
     if not os.path.exists(output_dir):
         print("  ⚠ 回退失败：输出目录不存在")
         return None
@@ -429,7 +491,7 @@ def fetch_dr007():
 
     # Fallback: 从Shibor 1W作为DR007代理
     try:
-        df = safe_fetch(ak.macro_china_shibor_all, desc="Shibor")
+        df = safe_fetch(_shibor_all_df, desc="Shibor")
         if df is not None and not df.empty:
             latest = df.iloc[-1]
             date_str = str(latest.iloc[0])[:10]
@@ -461,7 +523,7 @@ def fetch_shibor_1m():
     print("\n📊 [资金信号] 1M Shibor...")
 
     try:
-        df = safe_fetch(ak.macro_china_shibor_all, desc="Shibor")
+        df = safe_fetch(_shibor_all_df, desc="Shibor")
         if df is not None and not df.empty:
             latest = df.iloc[-1]
             date_str = str(latest.iloc[0])[:10]
@@ -494,7 +556,7 @@ def fetch_cd_rate_1y():
     print("\n📊 [资金信号] 1Y AAA同业存单...")
 
     try:
-        df = safe_fetch(ak.macro_china_shibor_all, desc="Shibor")
+        df = safe_fetch(_shibor_all_df, desc="Shibor")
         if df is not None and not df.empty:
             latest = df.iloc[-1]
 
@@ -596,7 +658,7 @@ def fetch_repo_volume():
 
     # ===== 策略2：东方财富 GC001 估算（降级）=====
     try:
-        df = safe_fetch(ak.bond_buy_back_hist_em, symbol='GC001', desc="回购历史", timeout=30)
+        df = safe_fetch(_repo_hist_df, desc="回购历史", timeout=30)
         if df is not None and not df.empty and len(df) >= 5:
             vol_col = None
             for col in df.columns:
@@ -616,9 +678,9 @@ def fetch_repo_volume():
 
     # ===== 策略3：历史数据回退 =====
     try:
-        output_dir = _cp("/Coze/Drive/蓁宝/所有对话/主对话/国债期货四因子")
+        output_dir = OUTPUT_DIR
         if not os.path.exists(output_dir):
-            output_dir = _cp("/Coze/Drive/蓁宝/所有对话/主对话/国债期货四因子")
+            output_dir = OUTPUT_DIR
         import glob
         json_files = sorted(glob.glob(os.path.join(output_dir, "*_评分数据.json")), reverse=True)
         for jf in json_files[:8]:
@@ -660,7 +722,7 @@ def fetch_tl_position_change():
     used_date = None
     for date_str in dates_to_try:
         try:
-            result = ak.get_cffex_rank_table(date=date_str, vars_list=['TL'])
+            result = _cffex_rank(date_str)
             if result and isinstance(result, dict) and len(result) > 0:
                 rank_data = result
                 used_date = date_str
@@ -676,7 +738,7 @@ def fetch_tl_position_change():
     for i in range(5):
         date_str = (today_dt - timedelta(days=i)).strftime('%Y%m%d')
         try:
-            result = ak.get_cffex_rank_table(date=date_str, vars_list=['TL'])
+            result = _cffex_rank(date_str)
             if result and isinstance(result, dict) and len(result) > 0:
                 rank_data = result
                 used_date = date_str
@@ -734,8 +796,7 @@ def fetch_tl_position_change():
     print("  ℹ 使用TL成交量变化Fallback...")
     try:
         today_str = datetime.now().strftime('%Y%m%d')
-        df = safe_fetch(ak.futures_zh_hist_sina, symbol="TL0",
-                        start_date=today_str, end_date=today_str, desc="TL期货")
+        df = safe_fetch(lambda: _tl_hist_df(today_str), desc="TL期货")
         if df is not None and len(df) >= 2:
             vol_latest = float(df['成交量'].iloc[-1])
             vol_prev = float(df['成交量'].iloc[-2])
@@ -834,7 +895,7 @@ def fetch_irs_rate():
 
     # 获取Shibor 1Y
     try:
-        df = safe_fetch(ak.macro_china_shibor_all, desc="Shibor")
+        df = safe_fetch(_shibor_all_df, desc="Shibor")
         if df is not None and not df.empty:
             latest = df.iloc[-1]
 
@@ -1428,7 +1489,7 @@ def _run_analysis():
     print("=" * 60)
 
     # 保存报告
-    output_dir = _cp("/Coze/Drive/蓁宝/所有对话/主对话/国债期货四因子")
+    output_dir = OUTPUT_DIR
     os.makedirs(output_dir, exist_ok=True)
 
     output_file = f"{output_dir}/{report_date}_国债期货四因子周报.md"

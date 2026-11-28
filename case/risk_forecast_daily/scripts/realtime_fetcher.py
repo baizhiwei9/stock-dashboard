@@ -37,10 +37,23 @@ def _cloud_translate(_f=__file__):
 _cp = _cloud_translate()
 
 
+import os
 import re
 import time
 import numpy as np
 from datetime import datetime, timedelta
+
+# 路径口径（与 risk_forecast_daily.py 一致）：
+#   SCRIPT_DIR = <根>/市场情绪监控/scripts
+#   BASE_DIR   = <根>/市场情绪监控
+#   ROOT_DIR   = <根>（主对话根）
+# _calc_up50_fast_from_history（约 2244 行）直接用了 ROOT_DIR，但本模块从未定义它
+# → NameError: name 'ROOT_DIR' is not defined。up50 午盘估算的四级降级链在第一步
+# 就抛崩，risk_forecast_daily 取数失败、产不出风险预测日报 → 看板没有 risk.* 数据。
+# 2026-11-29 实跑复现。
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+BASE_DIR = os.path.dirname(SCRIPT_DIR)
+ROOT_DIR = os.path.dirname(BASE_DIR)
 
 # ===== akshare延迟导入（避免模块导入时就加载） =====
 try:

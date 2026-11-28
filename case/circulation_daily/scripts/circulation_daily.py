@@ -2269,6 +2269,8 @@ def fetch_pbo_lending_deep():
     analysis['date'] = latest_date
     
     for rate_key in ['FDR007', 'FDR001', 'FR007', 'FR001', 'FDR014', 'FR014']:
+        if rate_key not in repo_df.columns:   # 该品种本期无数据（列缺失）→ 跳过，不再 KeyError
+            continue
         series = repo_df[rate_key].dropna().values
         if len(series) < 20:
             continue

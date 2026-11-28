@@ -161,52 +161,107 @@ HOT_CONCEPTS_TOP20 = {
     },
 }
 
-def get_stock_name(ts_code):
-    """获取股票名称"""
+# ── 真实取数：统一走 data_hub（含 akshare/baostock 多源降级），不再直连 tushare ──
+# 旧实现用 pro.daily / pro.stock_basic / pro.daily_basic 直连 tushare，token 为空时
+# 每个概念都「数据获取失败」，报告整份空。改为 data_hub.get_data 真取数。
+def _dh():
+    from data_hub import get_data
+    return get_data
+
+
+_NAME_CACHE = {}
+
+
+def _name_map():
+    """ts_code → 股票名称（一次拉全市场快照，约 5580 只）"""
+    global _NAME_CACHE
+    if _NAME_CACHE:
+        return _NAME_CACHE
     try:
-        df = pro.stock_basic(ts_code=ts_code, fields='ts_code,name')
-        if len(df) > 0:
-            return df.iloc[0]['name']
-    except:
+        sp = _dh()('stock_spot')
+        if sp is not None and len(sp):
+            _NAME_CACHE = dict(zip(sp['ts_code'], sp['name']))
+    except Exception as e:
+        print(f"  [WARN] stock_spot 名称映射失败: {e}")
+    return _NAME_CACHE
+
+
+def get_stock_name(ts_code):
+    """获取股票名称（data_hub stock_spot）"""
+    nm = _name_map().get(ts_code)
+    if nm:
+        return nm
+    # 兜底：单只 akshare 概况
+    try:
+        import akshare as ak
+        info = ak.stock_individual_info_em(symbol=ts_code[:6])
+        if info is not None and len(info):
+            row = info[info['item'] == '股票简称']
+            if len(row):
+                return str(row.iloc[0]['value'])
+    except Exception:
         pass
     return ts_code
 
-def calc_two_week_chg(ts_code):
-    """计算两周涨幅"""
+
+# 单只日线「年初→今天」只取一次：两周涨幅与当年涨幅共用同一序列，
+# 取数次数从「每只 2 次」降到「每只 1 次」（原来逐只重复取数，60+ 只 300s 超时）。
+_CLOSE_CACHE = {}
+
+
+def _year_series(ts_code):
+    """data_hub 单只日线（年初→今天，升序），一次取数供两个涨幅共用；失败返回 None"""
+    if ts_code in _CLOSE_CACHE:
+        return _CLOSE_CACHE[ts_code]
+    ser = None
     try:
         today = datetime.now().strftime('%Y%m%d')
-        two_week_ago = (datetime.now() - timedelta(days=14)).strftime('%Y%m%d')
-        df = pro.daily(ts_code=ts_code, start_date=two_week_ago, end_date=today)
-        if len(df) >= 2:
-            latest = df.iloc[0]['close']
-            oldest = df.iloc[-1]['close']
-            return round((latest - oldest) / oldest * 100, 2)
-    except:
-        pass
-    return None
+        year_start = f"{datetime.now().year}0105"
+        df = _dh()('stock_daily', ts_code=ts_code, start_date=year_start, end_date=today)
+        if df is not None and len(df) >= 2 and 'close' in df.columns:
+            df = df.sort_values('trade_date')
+            ser = df[['trade_date', 'close']].copy()
+            ser['close'] = ser['close'].astype(float)
+    except Exception as e:
+        print(f"  [WARN] {ts_code} 日线获取失败: {e}")
+    _CLOSE_CACHE[ts_code] = ser
+    return ser
+
+
+def calc_two_week_chg(ts_code):
+    """计算两周涨幅（同一份年初→今日线，取最近 ~14 自然日窗口）"""
+    ser = _year_series(ts_code)
+    if ser is None or len(ser) < 2:
+        return None
+    cutoff = (datetime.now() - timedelta(days=14)).strftime('%Y%m%d')
+    win = ser[ser['trade_date'].astype(str) >= cutoff]
+    if len(win) < 2:
+        win = ser.tail(10)
+    if len(win) < 2:
+        return None
+    latest, oldest = float(win['close'].iloc[-1]), float(win['close'].iloc[0])
+    return round((latest - oldest) / oldest * 100, 2) if oldest else None
+
 
 def calc_year_chg(ts_code):
-    """计算当年涨幅"""
-    try:
-        year_start = f"{datetime.now().year}0105"
-        today = datetime.now().strftime('%Y%m%d')
-        df = pro.daily(ts_code=ts_code, start_date=year_start, end_date=today)
-        if len(df) >= 2:
-            latest = df.iloc[0]['close']
-            oldest = df.iloc[-1]['close']
-            return round((latest - oldest) / oldest * 100, 2)
-    except:
-        pass
-    return None
+    """计算当年涨幅（同一份年初→今日线）"""
+    ser = _year_series(ts_code)
+    if ser is None or len(ser) < 2:
+        return None
+    latest, oldest = float(ser['close'].iloc[-1]), float(ser['close'].iloc[0])
+    return round((latest - oldest) / oldest * 100, 2) if oldest else None
+
 
 def get_market_cap(ts_code):
-    """获取市值"""
+    """获取总市值（万元）。data_hub 无 daily_basic → akshare 个股信息兜底；取不到返回 None"""
     try:
-        today = datetime.now().strftime('%Y%m%d')
-        df = pro.daily_basic(ts_code=ts_code, trade_date=today, fields='ts_code,total_mv')
-        if len(df) > 0:
-            return df.iloc[0]['total_mv']
-    except:
+        import akshare as ak
+        info = ak.stock_individual_info_em(symbol=ts_code[:6])
+        if info is not None and len(info):
+            row = info[info['item'] == '总市值']
+            if len(row):
+                return float(row.iloc[0]['value']) / 1e4  # 元 → 万元（与报告口径一致）
+    except Exception:
         pass
     return None
 
