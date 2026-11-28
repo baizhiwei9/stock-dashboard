@@ -17,7 +17,7 @@
   },
   "cmd": "python3 -u scripts/risk_forecast_daily.py",
   "cwd": ".",
-  "timeout": 1800,
+  "timeout": 3600,
   "enabled": false,
   "deliver": {
     "report": true,

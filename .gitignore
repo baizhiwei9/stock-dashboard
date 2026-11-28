@@ -20,6 +20,8 @@ case/*/data/
 case/*/out/
 # 任务的原生产物目录（scripts 直接写 output/data、output/report，不在契约里但会污染 git status）
 case/*/output/
+# 老布局脚本沿用 outputs/ 命名（如 risk_forecast_daily），同样是每日报告产物
+case/*/outputs/
 # case 跨任务共用目录里的运行产物（_shared 下只有代码入库）
 case/_shared/reports/*
 !case/_shared/reports/.gitkeep
