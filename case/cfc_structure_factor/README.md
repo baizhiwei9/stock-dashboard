@@ -47,20 +47,43 @@ case/cfc_structure_factor/
 3. 停掉云主机的外部写入方；
 4. 再把 `task.json` 的 `enabled` 改成 `true`（16:10，收盘后、20:50 风险预测前）。
 
+## 历史数据口径说明（2026-11-29）
+
+`state/historical_factors.seed.json` 是从旧云盘**原样搬来的快照**，跨过 v2.4 / v2.5
+多个版本，所以有下面三类遗留。**seed 不做改写**（历史原值保留可追溯），由读取时的
+`_normalize_history()` 统一口径。
+
+| 遗留 | 具体 | 处理 |
+|---|---|---|
+| cfc 超上限 | 4 行 > 2.1：沪深300 `20260417` 2.1886 / `20260421` 2.9680；科创板 `20260416` 2.6367 / `20260417` 2.2273（早期未缩尾） | 读取时按现行区间钳到 `[-1.7, 2.1]`，与当日新算值同口径；不改 seed |
+| up50 缺失 | `20260514` 中证1000 / 科创板 / 全市场前2000 为 NaN（当日行情缺列） | 保留 NaN（不编造），信号落 `N/A` |
+| 中证500 起点晚 | `000905` 从 `20260821` 起（62 天），其余池从 `20260413` 起（144 天） | 已知缺口；补齐需先定数据源口径，见「回补工具」 |
+
+对信号的影响：越界的 4 行按现行缩尾后仍 > 1.5，`get_signal_cfc` 判定的「卖出」不变；
+`up50` 为 NaN 的行信号落 `N/A`。因此这些遗留只影响展示与统计口径，不改结论。
+
 ## 冒烟与核对
 
 ```bash
 # 只算指定交易日（会写 data/ 和 out/；--no-push 避免发飞书）
 python3 -u scripts/cfc_calculator_v2.py 20261127 --no-push
 
-# 与迁移快照逐池核对（应完全一致或差异可解释）
+# 与迁移快照逐池核对：cfc 按读取时的钳位规则折算后再比（见上节）
 python3 - <<'EOF'
 import json
 a = json.load(open('data/historical_factors.json'))
 b = json.load(open('state/historical_factors.seed.json'))
+LO, HI = -1.7, 2.1
+bad = []
 for pool in b:
     for d, v in b[pool].items():
-        assert a.get(pool, {}).get(d) == v, (pool, d)
+        want = dict(v)
+        if isinstance(want.get('cfc'), (int, float)):
+            want['cfc'] = max(min(want['cfc'], HI), LO)
+        if a.get(pool, {}).get(d) != want:
+            bad.append((pool, d))
+print('差异池日:', bad[:5], '共', len(bad))
+assert not bad
 print('OK')
 EOF
 ```
@@ -71,3 +94,7 @@ EOF
 
 `backfill_cfc_history.py` 是原样迁入的一次性脚本，默认区间写在文件头
 （`START_DATE`/`END_DATE`），强制跳过 Tushare。日常不需要跑。
+
+要补中证500 的 `20260413~20260820` 缺口时要注意：本机取数走 data_hub 的
+akshare/baostock，与云主机当年用的 Tushare 口径不完全一致，混源会让同一序列
+前後不可比。补齐前先定「只用同源重算 vs 保留缺口」，再改 `START_DATE` 跑。

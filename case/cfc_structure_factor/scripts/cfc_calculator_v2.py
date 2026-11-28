@@ -389,7 +389,7 @@ def calculate_daily_weighted_stats(stock_df, date):
     return skew, kurt
 
 def _clip_skew_kurt(skew, kurt):
-    """缩尾：偏度±1.5，峰度[-2,3]。截断后 CFC 理论区间 [-2.0, 2.1]。"""
+    """缩尾：偏度±1.5，峰度[-2,3]。截断后 CFC 理论区间 [-1.7, 2.1]。"""
     return max(min(skew, 1.5), -1.5), max(min(kurt, 3), -2)
 
 
@@ -408,8 +408,10 @@ def calculate_cfc_raw(skew, kurt):
 def calculate_cfc(skew, kurt):
     """
     直接使用当日加权偏度和加权峰度计算CFC（无需250日历史）
-    CFC = 0.4×加权峰度 + 0.6×加权偏度（缩尾后，区间[-2.0,2.1]）
-    同时返回未截断 cfc_raw（见 calculate_cfc_raw）。
+    CFC = 0.4×加权峰度 + 0.6×加权偏度（缩尾后，区间[-1.7,2.1]）
+
+    注意：未截断的 cfc_raw **不由本函数返回**，由 calculate_cfc_raw() 单独计算
+    （2026-11-29 更正旧注释：早期注释称“随返回值附带”与实际不符）。
     """
     if np.isnan(skew) or np.isnan(kurt):
         return np.nan, np.nan
@@ -428,7 +430,6 @@ def calculate_cfc(skew, kurt):
     else:
         cfc_ratio = np.nan
     
-    # cfc_raw 通过模块级属性随返回值附带（保持二元组签名兼容）
     return cfc, cfc_ratio
 
 def calculate_all_factors_for_pool(stock_list, trade_dates, target_date, pool_name, lookback=150):
@@ -634,6 +635,39 @@ def save_historical_data(history, filename=None):
         json.dump(history, f, ensure_ascii=False, indent=2)
     os.replace(tmp, filename)
 
+# 现行口径下 CFC 的理论区间：kurt∈[-2,3]、skew∈[-1.5,1.5]
+# → 0.4×kurt + 0.6×skew ∈ [-1.7, 2.1]（与 _clip_skew_kurt 一致）
+CFC_CLIP_BOUNDS = (-1.7, 2.1)
+
+
+def _normalize_history(history):
+    """把历史行按现行缩尾口径钳位；返回被修正条数（就地修改，幂等）。
+
+    2026-11-29：`state/historical_factors.seed.json` 是从旧云盘原样搬来的快照，
+    跨过 v2.4/v2.5 多个版本，早期行没做缩尾，有 4 行 cfc 超过上限 2.1。
+    这里只在**读取时**按现行区间钳位，保证与当日新算值同一口径；seed 文件
+    本身不改写，历史原值仍可追溯（差异清单见 README「历史数据口径说明」）。
+    """
+    lo, hi = CFC_CLIP_BOUNDS
+    fixed = 0
+    for days in (history or {}).values():
+        if not isinstance(days, dict):
+            continue
+        for row in days.values():
+            if not isinstance(row, dict):
+                continue
+            c = row.get("cfc")
+            if not isinstance(c, (int, float)) or c != c:      # 跳过 None / NaN
+                continue
+            cc = max(min(float(c), hi), lo)
+            if cc != c:
+                row["cfc"] = cc
+                fixed += 1
+    if fixed:
+        print(f"  ℹ️ 历史口径统一：{fixed} 条 cfc 按现行缩尾钳到 [{lo}, {hi}]（不改 seed）")
+    return fixed
+
+
 def load_historical_data(filename=None):
     """加载历史数据；运行态文件不存在时从 state/ 的 seed 播种一次"""
     filename = filename or factors_path()
@@ -645,7 +679,9 @@ def load_historical_data(filename=None):
         print(f"  ℹ️ 已从 seed 播种因子历史: {filename}")
     if os.path.exists(filename):
         with open(filename, 'r', encoding='utf-8') as f:
-            return json.load(f)
+            history = json.load(f)
+        _normalize_history(history)
+        return history
     return {}
 
 def emoji_for_signal(signal):
@@ -672,7 +708,7 @@ def generate_feishu_report(factors, target_date, history=None, data_available=Tr
     date_display = f"{target_date[:4]}-{target_date[4:6]}-{target_date[6:]}"
     
     lines = []
-    lines.append(f"📊 **CFC结构因子日报 (v2.4) - {date_display}**")
+    lines.append(f"📊 **CFC结构因子日报 (v2.5) - {date_display}**")
     lines.append("")
     
     # 数据缺失警告
@@ -958,12 +994,12 @@ def generate_report(factors, target_date, data_available=True):
     if skew_kurt_lines:
         skew_kurt_section = "\n## w_skew/w_kurt 阈值解读\n\n" + "\n".join(skew_kurt_lines) + "\n"
     
-    markdown = f"""# CFC结构因子日报 (v2.4)
+    markdown = f"""# CFC结构因子日报 (v2.5)
 
 **报告日期**：{date_str}
 **数据来源**：data_hub统一采集层（AKShare/Tushare/Coze网关/Web四级降级）
 **计算说明**：基于时序标准化成交额的加权偏度和峰度，CFC = 0.4×峰度 + 0.6×偏度
-**v2.4改进**：w_skew/w_kurt阈值解读代码化
+**v2.5改进**：data_hub 统一取数层；读取历史时按现行缩尾口径钳位
 {data_warn}
 ## 因子汇总表
 
@@ -1103,7 +1139,7 @@ def main(target_date=None, no_push=False):
         target_date = datetime.now().strftime('%Y%m%d')
     
     print(f"\n{'='*60}")
-    print(f"CFC结构因子计算 v2.4 (CDI峰度增强版) {target_date}")
+    print(f"CFC结构因子计算 v2.5 (data_hub + CDI峰度) {target_date}")
     print(f"{'='*60}")
     
     # 获取交易日列表
