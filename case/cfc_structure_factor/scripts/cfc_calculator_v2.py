@@ -79,7 +79,6 @@ from data_hub import (
     get_top2000_stocks as dh_get_top2000_stocks,
     get_stock_daily_batch as dh_get_stock_daily_batch,
     get_trade_dates as dh_get_trade_dates,
-    get_market_daily as dh_get_market_daily,
 )
 
 # 导入CDI峰度计算模块
@@ -189,12 +188,16 @@ def warm_stock_cache(pool_codes_list, trade_dates, target_date, lookback=150):
 
     6 个股票池回看区间完全相同，逐个池取数会重复拉 6 遍；先按并集预热，
     后续各池从缓存/内存里筛，首次约 15 分钟、次日起每天几秒。
+
+    Returns:
+        预热拿到的长表 DataFrame（无代码或预热失败时 None）。
+        调用方用它做当日数据可用性判断，保证「预检」与真实取数同一份缓存。
     """
     union = set()
     for codes in pool_codes_list:
         union.update(codes or [])
     if not union:
-        return
+        return None
     _start = (datetime.strptime(target_date, '%Y%m%d')
               - timedelta(days=lookback)).strftime('%Y%m%d')
     tds = [d for d in trade_dates if _start <= d <= target_date]
@@ -209,8 +212,10 @@ def warm_stock_cache(pool_codes_list, trade_dates, target_date, lookback=150):
             _miss = [c for c in ('amount', 'vol') if c not in df.columns]
             if _miss:
                 print(f"  ⚠️ 预热数据仍缺 {_miss}，加权统计会失败")
+        return df
     except Exception as e:
         print(f"  ⚠️ 行情缓存预热失败（各池会各自取数）: {type(e).__name__}: {e}")
+        return None
 
 
 def winsorize(data, lower=0.01, upper=0.99):
@@ -1176,18 +1181,26 @@ def main(target_date=None, no_push=False):
         "科创板": get_index_components("000688.SH"),
         "全市场前2000": get_top2000_stocks(trade_dates),
     }
-    warm_stock_cache(list(pool_codes.values()), trade_dates, target_date)
+    warm_df = warm_stock_cache(list(pool_codes.values()), trade_dates, target_date)
 
-    # 数据可用性检查：如果当天数据未发布，发出警告但不回退
-    # 2026-11-29 改：挪到行情缓存预热之后 —— dh_get_market_daily 现在优先读
-    # DataHub 的全市场面板缓存（多源并行落盘）。预热完当日已在缓存里，秒回且
-    # 与真实取数同源；放前面会退到「全市场单日逐只回退」，单日 3~5 分钟。
-    check_df = dh_get_market_daily(trade_date=target_date)
-    data_available = check_df is not None and not check_df.empty
-    if data_available:
-        print(f"  ✅ {target_date} 行情就绪：{len(check_df)} 行")
+    # 数据可用性检查：直接用预热返回的同一份面板缓存判断。
+    # 2026-11-29 再修：原先调 dh_get_market_daily 并不可行 —— 它走
+    # StockDailyCollector 的「全市场单日」路径，data_hub 内没有任何代码读
+    # daily_panel_cache（只有 CFC 自己用），所以预热完再调也命不中缓存，
+    # 仍是单日 3~5 分钟，还会把「没取到」误报成「数据未发布」。
+    if warm_df is None or getattr(warm_df, 'empty', True):
+        data_available = False
+        print(f"⚠️ {target_date} 行情缓存为空（预热失败或无当日数据），因子可能为空")
     else:
-        print(f"⚠️ {target_date} 数据未发布，因子可能为空")
+        _days = set()
+        if 'trade_date' in getattr(warm_df, 'columns', []):
+            _days = {str(x).replace('-', '')[:8]
+                     for x in warm_df['trade_date'].dropna().unique()}
+        data_available = target_date in _days
+        if data_available:
+            print(f"  ✅ {target_date} 行情就绪：{len(warm_df)} 行（面板缓存）")
+        else:
+            print(f"⚠️ {target_date} 数据未发布，因子可能为空")
 
     for _pool_name, _codes in pool_codes.items():
         if not _codes:
