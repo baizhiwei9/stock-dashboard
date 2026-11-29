@@ -57,7 +57,8 @@ try:
 except Exception as _e:                                    # noqa: BLE001
     print(f"⚠️ hub_root 加载失败（Tushare 可能不可用）: {_e}")
 
-# 因子历史是运行时状态：默认写 case 的 data/（gitignore），首跑从 state/ 的 seed 播种。
+# 因子历史是运行时状态：默认写 case 的 data/（gitignore）。首跑**不播种** seed（2026-11-29），
+# 历史从首次真实计算起累积；确需对旧快照做一次性比对时设 CFC_ALLOW_SEED_BOOTSTRAP=1。
 # CFC_FACTORS_PATH 可指到别处（例如线上 主对话/CFC结构因子/historical_factors.json）。
 _STATE_DIR = os.path.join(_CASE_DIR, 'data')
 _SEED_PATH = os.path.join(_CASE_DIR, 'state', 'historical_factors.seed.json')

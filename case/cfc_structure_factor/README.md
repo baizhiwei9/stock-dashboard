@@ -19,7 +19,8 @@ case/cfc_structure_factor/
 
 运行时会生成、**不入库**（`.gitignore` 已覆盖）：
 
-- `data/historical_factors.json` —— 因子历史运行态；首次运行从 `state/` 的 seed 播种
+- `data/historical_factors.json` —— 因子历史运行态；**默认不播种**，从首次真实计算起累积
+  （确需拿旧快照做一次性比对时，设 `CFC_ALLOW_SEED_BOOTSTRAP=1` 才会从 `state/` 复制）
 - `out/` —— 当日报告 md、飞书推送版 md、趋势图
 
 ## 路径与凭据（与线上换机兼容）
@@ -65,13 +66,15 @@ case/cfc_structure_factor/
 ## 冒烟与核对
 
 ```bash
-# 只算指定交易日（会写 data/ 和 out/；--no-push 避免发飞书）
-python3 -u scripts/cfc_calculator_v2.py 20261127 --no-push
+# 只算指定交易日（会写 out/；--no-push 避免发飞书）。
+# 核对旧快照时把运行态临时指到 /tmp 并一次性允许播种，避免污染 data/：
+CFC_ALLOW_SEED_BOOTSTRAP=1 CFC_FACTORS_PATH=/tmp/cfc_verify.json \
+  python3 -u scripts/cfc_calculator_v2.py 20261127 --no-push
 
 # 与迁移快照逐池核对：cfc 按读取时的钳位规则折算后再比（见上节）
 python3 - <<'EOF'
 import json
-a = json.load(open('data/historical_factors.json'))
+a = json.load(open('/tmp/cfc_verify.json'))
 b = json.load(open('state/historical_factors.seed.json'))
 LO, HI = -1.7, 2.1
 bad = []

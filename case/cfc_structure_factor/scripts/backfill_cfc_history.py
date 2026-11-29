@@ -82,7 +82,7 @@ POOL_CONFIGS = [
 def load_history():
     """加载历史数据（坏文件自愈）"""
     if not os.path.exists(HISTORY_FILE):
-        return _load_factors_history()   # 首次从 state/ 的 seed 播种
+        return _load_factors_history()   # 只读运行态（默认不播种；需一次性比对时设 CFC_ALLOW_SEED_BOOTSTRAP=1）
     try:
         with open(HISTORY_FILE, 'r', encoding='utf-8') as f:
             data = json.load(f)
