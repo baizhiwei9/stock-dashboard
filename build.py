@@ -1707,12 +1707,70 @@ def _re_stale(text: str, ref) -> str:
     return '<em style="%s">未标注截止日</em>' % _RE_STALE_STYLE
 
 
+def _re_chart_png() -> str:
+    """四指标合图（datahub `chart-four` 的产物）本地路径；找不到返回空串。
+
+    本仓是纯展示模块：不自己出图、不联网，只按候选路径找现成的 PNG。
+    图由 `python -m data_hub.house chart-four` 生成，默认落在 house 域 data 目录
+    （`datahub-multi-tier/data_hub/house/data/four_panel.png`，该目录不入库）。
+    找不到就不显示这一块，绝不阻断整页构建。
+    """
+    hd = (os.environ.get("HOUSE_DATA_DIR") or "").strip()
+    cands = [
+        (os.environ.get("HOUSE_CHART_PNG") or "").strip(),
+        os.path.join(hd, "four_panel.png") if hd else "",
+        os.path.abspath(os.path.join(HERE, "..", "datahub-multi-tier",
+                                     "data_hub", "house", "data", "four_panel.png")),
+        os.path.abspath(os.path.join(HERE, "case", "house_watch", "data", "four_panel.png")),
+    ]
+    for p in cands:
+        if p and os.path.isfile(p) and os.path.getsize(p) > 10240:
+            return p
+    return ""
+
+
+def _re_chart_html() -> str:
+    """四指标图 → 内联 <figure>（base64）。
+
+    为什么内联 base64 而不是写 <img src="xxx.png">：本仓产出的是**单文件** index.html
+    （`--out index.html`），一旦引用外部图片，换机部署或直接发文件就会裂图。
+    代价是页面变大（图 ~420KB → base64 ~560KB），换来的是「发给别人就能看」。
+    """
+    p = _re_chart_png()
+    if not p:
+        return ""
+    import base64
+
+    try:
+        with open(p, "rb") as f:
+            raw = f.read()
+    except OSError:
+        return ""
+    if not raw:
+        return ""
+    b64 = base64.b64encode(raw).decode("ascii")
+    cap = ("① 新房成交面积（统计局 1-N 月累计）　② 新房成交均价（房天下商品住宅成交）　"
+           "③ 二手挂牌量（中国房价行情·样本）　④ 二手参考均价（房天下挂牌房源，非成交价）　"
+           "⑤ 上海周度成交套数（网签；斜纹＝未满周）　⑥ 北京周度二手挂牌均价（房天下周报）。"
+           "柱＝环比%；红圈＝源数据环比跳变≥8%，疑口径/样本变动。")
+    # 注意：样式里有 100% 和 ;，不能用 % 格式化（会报 unsupported format character ';'），
+    # 一律用字符串拼接。
+    return (
+        '<figure style="margin:0">'
+        '<img alt="京沪楼市：月度四指标 + 周度成交与挂牌" '
+        'style="width:100%;height:auto;border:1px solid #e6e6e6;border-radius:6px;display:block" '
+        'src="data:image/png;base64,' + b64 + '">'
+        '<figcaption style="font-size:12px;color:#666;line-height:1.7;margin:8px 0 0 0">'
+        + cap + '</figcaption></figure>')
+
+
 def render_realestate_section() -> str:
-    """地产栏 —— 按城市分两张子卡片：北京 / 上海。
+    """地产栏 —— 顶部一张「京沪四指标」合图，下面按城市分两张子卡片：北京 / 上海。
 
     内容取自 ``case/realestate_daily/out/report.md`` 的「## 【北京】」「## 【上海】」
     两节（每行自带数据截止日期）。自动取数覆盖汇率/利率/CPI/70 城，加上 2026-11-28
     新接的两条北京独立源——统计局销售面积（月报）与房天下二手挂牌均价（周报）；
+    2026-11-29 再补新房成交均价 / 二手房参考均价（房天下月度序列）。
     网签、挂牌量、租金仍是人工快照，所以对过期行显式标「未更新」，并在卡片顶部写明
     本期取数日——宁可明说没有，也不让旧数混在新数里冒充最新。
     子页在 sections.json 的 ``realestate.subs`` 里登记，``enabled`` 决定默认显隐。
@@ -1738,7 +1796,8 @@ def render_realestate_section() -> str:
                  if fetched_ok and fetched else "")
     head = ('<div style="font-size:12px;color:#666;line-height:1.7;margin:0 0 10px 0">'
             '自动更新：汇率 / 利率 / CPI / 70 城房价 / 北京统计局销售面积（月）/ '
-            '房天下二手挂牌均价（周）（数据截至 %s%s）；'
+            '房天下二手挂牌均价（周）/ 京沪新房成交均价与二手房参考均价（月）'
+            '（数据截至 %s%s）；'
             '网签、挂牌量、租金仍为人工快照，标「未更新」的行沿用旧值，'
             '以行内截止日为准。</div>'
             % (ref.isoformat(), fetched_s))
@@ -1759,6 +1818,14 @@ def render_realestate_section() -> str:
             '<ul style="margin:0;padding-left:18px;line-height:1.75">%s</ul>'
             '</div></div></section>'
             % (key, key, d, html.escape(city), head, lis))
+    chart = _re_chart_html()
+    if chart:
+        # 图放在两张城市卡片之前：一眼先看到走势，再看逐条数据
+        cards.insert(0,
+                     '<section class="idx-card sec" id="re_chart" data-sec="re_chart" '
+                     'data-def="1"><header><h3>地产 · 京沪四指标 '
+                     '<em>月度四指标 + 周度成交与挂牌</em></h3></header>'
+                     '<div class="idx-body"><div class="blk">%s</div></div></section>' % chart)
     return "".join(cards)
 
 
