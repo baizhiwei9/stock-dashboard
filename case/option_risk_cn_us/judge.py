@@ -159,7 +159,8 @@ def judge_ashare():
             ("SKEW（25Δ风险逆转）在自身252日中位数下方",
              v["rr"] < v["rr_med"], "rr=%+.4f / 中位%+.4f" % (v["rr"], v["rr_med"])),
             ("VIX分位<65%", v["vix_pct"] < 65, "分位%.1f%%" % v["vix_pct"]),
-            ("隐历差<+5pct", v["ivhv"] < 5, "IV-HV20=%+.2fpct" % v["ivhv"]),
+            ("隐历差<+5pct", (v["ivhv"] is not None and v["ivhv"] < 5),
+             ("IV-HV20=%+.2fpct" % v["ivhv"]) if v["ivhv"] is not None else "IV-HV20 缺（HV20 样本不足）"),
             ("|Flip距离|>2.2%", (_fd_ok and _fd > 2.2),
              "距线%.2f%%（档距%.2f%%）" % (_fd, gp) if _fd_ok else "Flip线未形成，待更新"),
         ]
@@ -172,7 +173,8 @@ def judge_ashare():
             ("VIX分位>%d%%（%s按自身基线）" % (lv1_thr, "创业板/科创" if k in ("KC50", "CYB") else "常规"),
              v["vix_pct"] > lv1_thr, "分位%.1f%%" % v["vix_pct"]),
             ("SKEW突破自身中位数+1σ", bool(v["rr_break"]),
-             "rr=%+.4f / 中位+1σ=%+.4f" % (v["rr"], v["rr_med"] + v["rr_sd"])),
+             ("rr=%+.4f / 中位+1σ=%+.4f" % (v["rr"], v["rr_med"] + v["rr_sd"]))
+             if v.get("rr_sd") is not None else ("rr=%+.4f / 中位%+.4f（σ缺）" % (v["rr"], v["rr_med"]))),
             ("持仓PCR连续3日上行（排除极端乐观回流）", bool(v["pcr_up3"]),
              "近3日 " + "→".join("%.3f" % x for x in v["pcr3"])),
         ]
@@ -180,26 +182,33 @@ def judge_ashare():
 
         lv2 = []
         if k == "KC50":
-            lv2.append(("科创50 VIX重上40%+ 且隐历差不收敛", v["vix"] > 40 and v["ivhv"] >= 5,
-                        "VIX=%.2f, 隐历差=%+.2fpct" % (v["vix"], v["ivhv"])))
+            _ivhv_ok = v["ivhv"] is not None and v["ivhv"] >= 5
+            lv2.append(("科创50 VIX重上40%+ 且隐历差不收敛", v["vix"] > 40 and _ivhv_ok,
+                        "VIX=%.2f, 隐历差=%s" % (v["vix"], ("%+.2fpct" % v["ivhv"]) if v["ivhv"] is not None else "缺")))
             lv2.append(("科创50 VIX分位>80%", v["vix_pct"] > 80, "分位%.1f%%" % v["vix_pct"]))
         if k == "CYB":
             lv2.append(("创业板VIX分位>85%", v["vix_pct"] > 85, "分位%.1f%%" % v["vix_pct"]))
         if k == "500ETF":
             lv2.append(("500 VIX分位>85%", v["vix_pct"] > 85, "分位%.1f%%" % v["vix_pct"]))
         if k == "ZZ1000":
-            zf = v["im"]["z_far"]
+            # 2026-12-01：IM 期指实时链路（东财）当日常缺，im 段整体为 None
+            _im = v.get("im") or {}
+            zf = _im.get("z_far")
             lv2.append(("1000 R>1.05 且 IM远月贴水再走阔1σ",
-                        v["R"] > 1.05 and zf < -1,
-                        "R=%.3f, 远月基差Z=%+.2f" % (v["R"], zf)))
+                        v["R"] > 1.05 and zf is not None and zf < -1,
+                        "R=%.3f, 远月基差Z=%s" % (v["R"], ("%+.2f" % zf) if zf is not None else "缺（IM 期指实时缺失）")))
         lv2.append(("GEX代理分位跌进20%-40%区间", 20 <= v["gex_pct"] <= 40,
                     "分位%.1f%%" % v["gex_pct"]))
         n2 = sum(1 for _, ok, _ in lv2 if ok)
 
         red = []
         if k == "ZZ1000":
-            red.append(("IM远月贴水再走阔1σ", v["im"]["z_far"] < -1,
-                        "远月基差年化 %.2f%%，Z=%+.2f" % (v["im"]["b3"], v["im"]["z_far"])))
+            _im2 = v.get("im") or {}
+            _zf = _im2.get("z_far")
+            red.append(("IM远月贴水再走阔1σ", _zf is not None and _zf < -1,
+                        "远月基差年化 %s%%，Z=%s" % (
+                            ("%.2f" % _im2["b3"]) if _im2.get("b3") is not None else "缺",
+                            ("%+.2f" % _zf) if _zf is not None else "缺")))
         red.append(("R>1.05持续5日", bool(v["R_gt105_5"]), "近4日最高%.3f" % max(v["R_prev"])))
         if k == "KC50":
             red.append(("科创50 VIX>42%", v["vix"] > 42, "现%.2f" % v["vix"]))
@@ -275,10 +284,13 @@ def judge_ashare():
                      "R（%.3f）若站上1.00并连续3日则命中Lv1" % v["R"]))
         lv1c.append((9.9 if v["vix_pct"] > lv1_thr else (lv1_thr - v["vix_pct"]) / lv1_thr,
                      "VIX分位（%.1f%%）若升破%d%%则命中Lv1" % (v["vix_pct"], lv1_thr)))
-        brk = v["rr_med"] + v["rr_sd"]
-        lv1c.append((9.9 if v["rr"] >= brk else (brk - v["rr"]) / max(v["rr_sd"], 1e-9) / 3,
-                     "25Δrr（%+.4f）距中位+1σ（%+.4f）还差%.2fσ即命中Lv1"
-                     % (v["rr"], brk, max(0, (brk - v["rr"]) / max(v["rr_sd"], 1e-9)))))
+        if v.get("rr_sd") is None:
+            lv1c.append((1.0, "25Δrr（%+.4f）σ样本不足，暂不参与排序" % v["rr"]))
+        else:
+            brk = v["rr_med"] + v["rr_sd"]
+            lv1c.append((9.9 if v["rr"] >= brk else (brk - v["rr"]) / max(v["rr_sd"], 1e-9) / 3,
+                         "25Δrr（%+.4f）距中位+1σ（%+.4f）还差%.2fσ即命中Lv1"
+                         % (v["rr"], brk, max(0, (brk - v["rr"]) / max(v["rr_sd"], 1e-9)))))
         lv1c.append((0.5, "持仓PCR（%.3f）若连续3日上行则命中Lv1" % v["pcr"]))
         lv1c.sort(key=lambda x: x[0])
         cand.append((2, lv1c[0][0], lv1c[0][1]))
@@ -302,7 +314,7 @@ def judge_ashare():
 # ================= 美股 =================
 def judge_us():
     res = {}
-    for k, v in U["targets"].items():
+    for k, v in (U.get("targets") or {}).items():  # 2026-11-30：美股轨缺失时 targets 为空
         gp = GRID_U[k] / v["chain_spot"] * 100
         fs = flip_state(v["chain_spot"], v["flip"], gp)
         v["grid_pct"] = round(gp, 2)
@@ -318,8 +330,9 @@ def judge_us():
              ("CBOE SKEW=%.2f / 中位%.2f" % (sk["val"], sk["med"])) if sk
              else "待更新（CBOE 未单独发布该指数偏度，仅链内25Δrr=%.2f 可参照）" % v["rr"]),
             ("VIX分位<65%", v["idx_pct"] < 65, "%s分位%.1f%%" % (v["idx"], v["idx_pct"])),
-            ("隐历差<+5pct", v["ivhv"] < 5,
-             "IV(%s)-HV20=%+.2fpct" % (v["idx"], v["ivhv"])),
+            ("隐历差<+5pct", (v["ivhv"] is not None and v["ivhv"] < 5),
+             ("IV(%s)-HV20=%+.2fpct" % (v["idx"], v["ivhv"])) if v["ivhv"] is not None
+             else "IV(%s)-HV20 缺" % v["idx"]),
             ("|Flip距离|>2.2%", (_ufd_ok and _ufd > 2.2),
              "距线%.2f%%（档距%.2f%%）" % (_ufd, gp) if _ufd_ok else "Flip线未形成，待更新"),
         ]
@@ -430,7 +443,8 @@ def main():
     # ---- 期权波动率预警（前置汇总：红灯在前，含全部红灯及原因）----
     U_ORDER = ["SPX", "NDX", "RUT"]
     va = vol_summary({k: fa[k] for k in A_ORDER})
-    vu = vol_summary({k: fu[k] for k in U_ORDER})
+    # 2026-12-01：美股链快照缺失时 fu 为空，按实际存在的轨汇总（不再 KeyError）
+    vu = vol_summary({k: fu[k] for k in U_ORDER if k in fu})
 
     print("#" * 68)
     for tag, vs in (("A股五轨", va), ("美股三轨", vu)):
@@ -465,7 +479,7 @@ def main():
     out = dict(asof=ASOF, window=A["window"], ashare=fa, us=fu,
                grid_a={k: v["vals"]["grid_pct"] for k, v in fa.items()},
                grid_u={k: v["vals"]["grid_pct"] for k, v in fu.items()},
-               us_meta=U["snapshot"],
+               us_meta=U.get("snapshot"),
                vol_summary=dict(ashare=va, us=vu),
                summary=dict(ashare=a_sum, us=u_sum))
     json.dump(out, open(os.path.join(D, "final.json"), "w", encoding="utf-8"),

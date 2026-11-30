@@ -74,7 +74,14 @@ def main():
     if SNAP is None:
         SNAP = resolve_snap()
         if SNAP is None:
-            raise SystemExit("compute_us: 无法解析美股链快照日（us_chain_SPX.json 缺 timestamp）")
+            # 2026-11-30：美股 CBOE 延迟链快照（us_chain_SPX.json）未落地时不阻断整条链路，
+            # 只把「美股轨」标为缺失，A 股轨照常出数；面板上美股段会显示缺。
+            print("[warn] 美股链快照缺失（us_chain_SPX.json 无 timestamp），美股轨跳过", flush=True)
+            with open(os.path.join(D, "us_final.json"), "w", encoding="utf-8") as f:
+                json.dump({"snapshot": None, "targets": {},
+                           "missing": "us_chain_SPX.json（无 timestamp）"}, f,
+                          ensure_ascii=False, indent=1)
+            return
         print("[snap]", SNAP.strftime("%Y-%m-%d"))
     out = dict(snapshot=SNAP.strftime("%Y-%m-%d"), targets={})
     for T in TARGETS:
