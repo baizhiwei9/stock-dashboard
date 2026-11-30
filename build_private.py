@@ -83,6 +83,18 @@ SKIP_DIRS = {"thumb", "__pycache__", ".git", "venv", "node_modules"}
 GALLERY_DAYS = 30
 
 PRIVATE_CSS = """
+/* ── 内嵌入口（登录页 / 看板 tab）── */
+.emb-edge{border:1px solid var(--line);border-radius:14px;background:var(--card);
+  padding:12px 14px 14px}
+.emb-head{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin-bottom:10px}
+.emb-head b{font-size:15px}
+.emb-hint{font-size:12px;color:var(--tx3)}
+.emb-head a.btn{margin-left:auto}
+.emb-mixed{margin:0 0 10px;padding:10px 12px;border:1px solid #6b4a1f;border-radius:10px;
+  background:#241a0d;color:#e8c07a;font-size:12.5px;line-height:1.6}
+.emb-frame{display:block;width:100%;height:min(78vh,1100px);min-height:640px;
+  border:1px solid var(--line);border-radius:10px;background:#0b0e14}
+
 /* ── 登录入口（需要人工登录的任务，如雪球扫码）── */
 .blk a.btn{display:inline-block;margin-top:6px;padding:6px 14px;border-radius:20px;
   border:1px solid var(--blue);color:var(--blue);font-size:12.5px}
@@ -196,6 +208,19 @@ nav.jump a.gal-link{font-weight:600;border-color:#2a6df5;color:#dbe7ff}
   -webkit-user-drag:none;max-width:none}
 .lb-tip{position:absolute;left:14px;bottom:12px;font-size:11.5px;color:var(--tx3);
   background:rgba(10,14,20,.7);padding:5px 10px;border-radius:8px;pointer-events:none}
+"""
+
+# 内嵌入口：https 父页面里 iframe 指向 http 会被浏览器当混合内容拦掉，
+# 直接换成提示 + 新窗口链接，别让人对着空白框发呆。
+EMBED_JS = """
+(function(){
+  if(location.protocol!=='https:'){return;}
+  document.querySelectorAll('.emb-edge').forEach(function(box){
+    var f=box.querySelector('.emb-frame'), m=box.querySelector('.emb-mixed');
+    if(f){f.remove();}
+    if(m){m.hidden=false;}
+  });
+})();
 """
 
 PRIVATE_JS = """
@@ -393,6 +418,30 @@ def _run_status_html(w: Dict) -> str:
                html.escape(fin), "通过" if ok else "失败", tail))
 
 
+def _lan_host() -> str:
+    """页面里引用的主机名：局域网 IP（手机 / Pad 打开要能访问）。
+
+    ``CASE_PAGE_HOST`` 显式指定优先；否则自动探测本机对外的 IPv4（UDP connect
+    不会真的发包），探测不到才退回 localhost。
+    """
+    env = (os.environ.get("CASE_PAGE_HOST") or "").strip()
+    if env:
+        return env
+    try:
+        import socket
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("10.255.255.255", 1))
+            ip = s.getsockname()[0]
+        finally:
+            s.close()
+        if ip and not ip.startswith("127."):
+            return ip
+    except Exception:                                    # noqa: BLE001
+        pass
+    return "localhost"
+
+
 def _login_meta(w: Dict) -> Dict:
     """任务的「登录页」声明（task.json 的 ``web`` 字段）。
 
@@ -419,12 +468,51 @@ def _login_meta(w: Dict) -> Dict:
     url = str(web.get("login_url") or "").strip()
     if not url:
         return {}
-    url = url.replace("{HOST}", os.environ.get("CASE_PAGE_HOST", "localhost"))
+    url = url.replace("{HOST}", _lan_host())
     chk = web.get("login_check") or {}
     if not isinstance(chk, dict):
         chk = {}
     return {"url": url, "key": chk.get("key") or "", "sec": chk.get("sec") or "",
-            "missing_need": bool(chk.get("missing_means_need_login"))}
+            "missing_need": bool(chk.get("missing_means_need_login")),
+            "embed": bool(web.get("embed")),
+            "tab": str(web.get("tab_title") or w.get("title") or w.get("key") or "")}
+
+
+def _embed_section(ws: List[Dict]) -> Tuple[str, str, int]:
+    """任务声明 ``web.embed`` 时，在私有页里开一个 tab，直接内嵌它的页面。
+
+    登录态失效时内嵌页自己会显示登录界面（xq_watch 就是这么做的），所以不需要
+    额外判断；旁边始终给一个「新窗口打开」，企业微信 / 部分浏览器禁 iframe 时用。
+    """
+    items = []
+    for w in ws:
+        m = _login_meta(w)
+        if m.get("embed"):
+            items.append((w, m))
+    if not items:
+        return "", "", 0
+    cards = []
+    for w, m in items:
+        u = html.escape(m["url"], quote=True)
+        cards.append(
+            '<div class="emb-edge">'
+            '<div class="emb-head"><b>%s</b>'
+            '<span class="emb-hint">没登录会自动出登录界面；内嵌不出来就点这里</span>'
+            '<a class="btn" href="%s" target="_blank" rel="noopener">新窗口打开 →</a></div>'
+            '<div class="emb-mixed" hidden>当前页面走的是 https，浏览器会拦掉 http 的内嵌页'
+            '（混合内容）。点上面的「新窗口打开」即可；手机 / Pad 连同一局域网都能开。</div>'
+            '<iframe class="emb-frame" src="%s" loading="lazy"'
+            ' referrerpolicy="no-referrer" title="%s"></iframe>'
+            '</div>'
+            % (html.escape(m["tab"]), u, u, html.escape(m["tab"], quote=True)))
+    block = ('<div class="sec-wrap" data-sec="p_embed" id="p_embed">'
+             '<div class="sec-head"><span class="sec-num">🔗</span>'
+             '<div><h2>实盘登录 / 看板</h2>'
+             '<p>需要人工登录的任务直接内嵌在这里，登录态失效就显示登录页</p></div>'
+             '<span class="sec-obs">%d 个入口</span></div>'
+             '<div class="sec-grid">%s</div></div>' % (len(items), "".join(cards)))
+    nav = '<a href="#p_embed">实盘登录</a>'
+    return nav, block, len(items)
 
 
 def _login_html(w: Dict, latest: Dict) -> str:
@@ -1322,6 +1410,9 @@ def build_private(out_path: str, with_images: bool = True,
     if gallery_html:
         nav.append('<a class="gal-link" href="#gallery">图库 · %d 张</a>'
                    % len(gallery_entries))
+    _emb_nav, _emb_block, _emb_n = _embed_section(ws)
+    if _emb_nav:
+        nav.append(_emb_nav)
     for sec in SECTION_ORDER:
         items = by_sec.get(sec) or []
         if not items:
@@ -1390,6 +1481,8 @@ def build_private(out_path: str, with_images: bool = True,
                len(items), "".join(cards)))
 
     n_with = sum(1 for w in ws if w.get("metrics"))
+    if _emb_block:
+        blocks.append(_emb_block)
     dates = [r.get("obs_date") for r in latest.values() if r.get("obs_date")]
     asof = max(dates) if dates else "—"
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -1443,6 +1536,7 @@ def build_private(out_path: str, with_images: bool = True,
         '构建时间 ' + now + '。</p>\n'
         '</footer>\n\n</div>\n'
         + (_lightbox_html() + "\n<script>" + PRIVATE_JS + "</script>\n" if with_images else "") +
+        (("\n<script>" + EMBED_JS + "</script>\n") if _emb_block else "") +
         # 趋势图：公开页的 drawChart 在 B.JS_CORE 里，私有页原来没引入 →
         # 图表 div 有了也没人画。这里补上 JS_CORE 和各图表的 drawChart 调用。
         (("\n<script>" + B.JS_CORE + "</script>\n" +
