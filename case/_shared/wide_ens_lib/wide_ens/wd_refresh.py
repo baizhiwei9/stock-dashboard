@@ -36,6 +36,41 @@ warnings.filterwarnings('ignore')
 import compare_horizon as CH
 
 
+def _run_jobs(func, jobs, procs):
+    """跑训练任务：优先多进程，沙箱里 /dev/shm 不可用时自动降级线程池。
+
+    2026-11-30：沙箱内 multiprocessing 建池会抛
+    ``PermissionError: [Errno 1] Operation not permitted``（SemLock 依赖 /dev/shm），
+    wide_ens_weekly / wide_t1 / wide_t5 三个任务因此整体挂掉。降级线程池后至少能跑完，
+    取数占大头的批任务用线程并不会明显变慢。
+    返回 (ok, failed, mode)。
+    """
+    ok = 0
+    failed = 0
+    try:
+        with Pool(procs) as pool:
+            for r in pool.imap_unordered(func, jobs):
+                # train_one 数据不足/取数失败时返回 None —— 不能当成功计数，
+                # 否则「全部没数据」也会打印 完成 N/N、rc=0，把失败抹成成功。
+                if r is None:
+                    failed += 1
+                else:
+                    ok += 1
+        return ok, failed, "multiprocessing"
+    except (PermissionError, OSError) as exc:
+        print("[wd_refresh] 多进程不可用（%r），降级线程池" % (exc,), flush=True)
+
+    from concurrent.futures import ThreadPoolExecutor
+    ok = failed = 0
+    with ThreadPoolExecutor(max_workers=procs) as ex:
+        for r in ex.map(func, jobs):
+            if r is None:
+                failed += 1
+            else:
+                ok += 1
+    return ok, failed, "threadpool"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--h', default='1', help='周期，逗号分隔，如 1 或 1,5')
@@ -43,21 +78,12 @@ def main():
     a = ap.parse_args()
     hs = [int(x) for x in a.h.split(',') if x.strip()]
     jobs = [(code, name, fn, H) for H in hs for code, name, fn in CH.C.INDICES]
-    print('[wd_refresh] %d 任务（%d 指数 × H=%s），%d 进程' % (
+    print('[wd_refresh] %d 任务（%d 指数 × H=%s），%d 并发' % (
         len(jobs), len(CH.C.INDICES), hs, a.procs), flush=True)
     t0 = time.time()
-    ok = 0
-    failed = 0
-    with Pool(a.procs) as pool:
-        for r in pool.imap_unordered(CH.train_one, jobs):
-            # train_one 数据不足/取数失败时返回 None —— 不能当成功计数，
-            # 否则「全部没数据」也会打印 完成 N/N、rc=0，把失败抹成成功。
-            if r is None:
-                failed += 1
-            else:
-                ok += 1
-    print('[wd_refresh] 完成 %d/%d（失败 %d），%.0fs'
-          % (ok, len(jobs), failed, time.time() - t0), flush=True)
+    ok, failed, mode = _run_jobs(CH.train_one, jobs, a.procs)
+    print('[wd_refresh] 完成 %d/%d（失败 %d），%.0fs，%s'
+          % (ok, len(jobs), failed, time.time() - t0, mode), flush=True)
     return 0 if (ok == len(jobs) and failed == 0) else 1
 
 
