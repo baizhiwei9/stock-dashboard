@@ -354,6 +354,40 @@ def _task_root(w: Dict) -> str:
     return cand if os.path.isdir(cand) else d
 
 
+def _run_status_html(w: Dict) -> str:
+    """无指标的任务也给出「最后运行日期 + 结果」，非今天的日期标红。
+
+    私有任务在数据源不可用时常常 emit 不出指标，页面原先只剩一句「暂无指标」，
+    读者看不出这任务到底跑没跑、跑成没成。这里补一张紧凑状态卡。
+    """
+    root = _task_root(w)
+    if not root:
+        return ""
+    fp = os.path.join(root, "out", "status.json")
+    try:
+        d = json.load(open(fp, encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    fin = str(d.get("finished") or "")[:16]
+    if not fin:
+        return ""
+    ok = bool(d.get("ok"))
+    day = fin[:10]
+    today = datetime.now().strftime("%Y-%m-%d")
+    cls = "stale" if day != today else "sm"
+    why = ""
+    if not ok:
+        for st in (d.get("stages") or []):
+            if not st.get("ok"):
+                why = str(st.get("detail") or "")[:60]
+                break
+    tail = ('：<span class="sm">%s</span>' % html.escape(why)) if why else ""
+    return ('<div class="blk mini"><h4>%s <span class="tag">运行状态</span></h4>'
+            '<p class="note">最后运行 <em class="%s">%s</em> · %s%s</p></div>'
+            % (html.escape(str(w.get("title") or w.get("key") or "")), cls,
+               html.escape(fin), "通过" if ok else "失败", tail))
+
+
 def _find_images(task_dir: str, limit: Optional[int] = None,
                  since: Optional[float] = None) -> List[Tuple[float, int, str]]:
     """按修改时间倒序取图。
@@ -1236,6 +1270,10 @@ def build_private(out_path: str, with_images: bool = True,
                         n_img += shots.count('class="shot"')
                     cards.append(shots)
             _blk, _charts = B.render_registered_model(w, latest, series)
+            if "blk mini" in _blk:            # 无指标任务：补一张运行状态卡
+                _rs = _run_status_html(w)
+                if _rs:
+                    cards.append(_rs)
             cards.append(_blk)
             for _cid, _key, _nm, _color, _unit, _dec in (_charts or []):
                 _js = B.chart_payload(_cid, series.get(_key) or [], _nm,
