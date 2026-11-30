@@ -3,7 +3,44 @@
   "title": "京沪楼市监控：取数与告警判定",
   "desc": "京沪网签成交（面积/套数）+ 中国房价行情挂牌均价与挂牌数量 + 70 城房价指数；按 >10%、KDJ/MACD、VWAP ±1σ/2σ 判定后落 data/market.json，供私有任务 house_watch_chart 出图与发信",
   "section": "realestate",
-  "metrics": [],
+  "metrics": [
+    {
+      "key": "house.alerts.n",
+      "sec": "HOUSE",
+      "name": "告警城市数",
+      "unit": "个",
+      "dec": 0
+    },
+    {
+      "key": "house.cities.n",
+      "sec": "HOUSE",
+      "name": "监测城市数",
+      "unit": "个",
+      "dec": 0
+    },
+    {
+      "key": "house.threshold",
+      "sec": "HOUSE",
+      "name": "跌幅阈值",
+      "unit": "%",
+      "dec": 1
+    },
+    {
+      "key": "house.cities.n",
+      "sec": "",
+      "name": "house.cities.n"
+    },
+    {
+      "key": "house.alerts.n",
+      "sec": "",
+      "name": "house.alerts.n"
+    },
+    {
+      "key": "house.threshold",
+      "sec": "",
+      "name": "house.threshold"
+    }
+  ],
   "sched": {
     "mode": "daily",
     "at": "18:35"
@@ -21,5 +58,12 @@
     "data_hub"
   ],
   "needs_llm": false,
-  "note": "本任务只做数据与判定，不发信、不出图：图与邮件在私有任务 house_watch_chart（单向依赖，读这里的 data/market.json）"
+  "note": "本任务只做数据与判定，不发信、不出图：图与邮件在私有任务 house_watch_chart（单向依赖，读这里的 data/market.json）",
+  "pipeline": {
+    "artifacts": {
+      "report": [
+        "data/market.json"
+      ]
+    }
+  }
 }

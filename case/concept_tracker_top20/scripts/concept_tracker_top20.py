@@ -348,6 +348,42 @@ def save_report(results_df):
     csv_path = f"{output_dir}/{date_str}_热点概念TOP20.csv"
     results_df.to_csv(csv_path, index=False, encoding='utf-8-sig')
     print(f"\n✓ 已保存: {csv_path}")
+
+    # 2026-12-01 统一标准：不再落 json/csv 目录，改为写 SQLite（data/concept_tracker_top20.db），
+    # 每条数据都带 obs_date；框架的 data 检查看到 .db 即视为有取数产物。
+    try:
+        import sys as _sys
+        _lib = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "_lib")
+        if _lib not in _sys.path:
+            _sys.path.insert(0, _lib)
+        import casedb
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        conn = casedb.connect(root, "concept_tracker_top20")
+        ser, n = [], 0
+        for _, r in results_df.iterrows():
+            v = r.get("two_week_chg")
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                continue
+            if v != v:
+                continue
+            ser.append((date_str, v))
+            casedb.upsert_series(conn, "concept.%s.two_week_chg" % r.get("concept"), [(date_str, v)])
+            n += 1
+        pts = [{"key": "concept.top20.n", "value_num": float(len(results_df)), "obs_date": date_str}]
+        top = results_df.iloc[0] if len(results_df) else None
+        if top is not None:
+            try:
+                pts.append({"key": "concept.top1.two_week_chg",
+                            "value_num": float(top.get("two_week_chg")), "obs_date": date_str})
+            except (TypeError, ValueError):
+                pass
+        casedb.upsert_points(conn, pts, source="concept_tracker_top20")
+        conn.close()
+        print(f"✓ 入库 {n} 条概念序列 + {len(pts)} 条指标（obs_date={date_str}）")
+    except Exception as _e:
+        print(f"⚠️ 入库失败: {_e}")
     
     # 保存Markdown报告
     md_path = f"{output_dir}/{date_str}_热点概念TOP20报告.md"

@@ -40,6 +40,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from datetime import date
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.normpath(os.path.join(HERE, "..", "_lib"))
@@ -59,14 +60,24 @@ def _q(s):
     return "'%s'" % str(s).replace("'", "'\"'\"'")
 
 
-def _py(ctx, code: str, timeout: int, tag: str) -> int:
+def _stale_of(as_of: str, days: int = 3) -> bool:
+    """2026-12-01 历史数据口径：as_of 落后今天超过 days 天 → 标 stale（页面标红+带日期）。"""
+    try:
+        d = date.fromisoformat((as_of or "")[:10])
+    except (TypeError, ValueError):
+        return True
+    return (date.today() - d).days > days
+
+
+def _py(ctx, code: str, timeout: int, tag: str, check: bool = True) -> int:
     env = P.env_for_child()
     env["PYTHONPATH"] = os.pathsep.join(P.py_paths())
     os.makedirs(ctx.data_dir, exist_ok=True)
     script = os.path.join(ctx.data_dir, "_step_%s.py" % tag)
     with open(script, "w", encoding="utf-8") as f:
         f.write(code)
-    return ctx.sh("%s -u %s" % (_q(sys.executable), _q(script)), timeout=timeout, env=env)
+    return ctx.sh("%s -u %s" % (_q(sys.executable), _q(script)), timeout=timeout,
+                  env=env, check=check)
 
 
 def _state(ctx, name, obj=None):
@@ -132,6 +143,7 @@ def render(ctx):
     rc = _py(ctx, (
         "import sys, subprocess, os\n"
         "sys.path.insert(0, %r)\n"
+        "os.environ['WD_SKIP_IF_FRESH_HOURS'] = '6'\n"      # 2026-12-01 当天已算过不重训
         "p = os.path.join(%r, 'wide_ens', 'wd_refresh.py')\n"
         "r = subprocess.run([sys.executable, p, '--h', '5', '-p', '4'],\n"
         "                   capture_output=True, text=True)\n"
@@ -163,7 +175,7 @@ def render(ctx):
         "                      (r.stderr or '').strip().splitlines()[-1:] or ''))\n"
         "print('unified_live 完成，失败 %%d/20' %% bad)\n"
         "sys.exit(1 if bad else 0)   # 有失败就让 rc 非零，外层 ctx.warn 才不是死代码\n"
-    ) % (P.lib_dir(), P.lib_dir()), timeout=2400, tag="live")
+    ) % (P.lib_dir(), P.lib_dir()), timeout=2400, tag="live", check=False)
     if rc != 0:
         ctx.warn("unified_live 异常", ["个别组合失败，候选曲线尾部可能少一天"], "warn")
     ctx.log("live 刷新完成")
@@ -239,14 +251,24 @@ def render(ctx):
 
     as_of = ""
     try:
-        ds = sorted({str(x.get("sig_date")) for x in rows if x.get("sig_date")})
+        # 2026-12-01 优先取信号自身 sig_date（rows 里没有该字段，改从 signals 取）；
+        # 用 updated 当 obs_date 会把「运行日」当数据日（12-01 跑、数据是 11-30）。
+        ds = sorted({str(x.get("sig_date")) for x in (sig.get("signals") or [])
+                     if x.get("sig_date")})
         as_of = ds[-1] if ds else ""
     except Exception:                                        # noqa: BLE001
         pass
     if not as_of:
         as_of = (sig.get("updated") or sel.get("updated") or "")[:10]
+    # 2026-12-01 候选曲线尾部旧日期 → 本期信号属历史数据，标 stale（页面标红+日期）
+    stale = _stale_of(as_of)
+    if stale:
+        ctx.warn("信号为历史数据（非最新）",
+                 ["as_of=%s 落后今天超过 3 天（unified_live 未补上最新一天）" % as_of,
+                  "指标按 stale 落库：页面标红并带日期，不算最新"], "warn")
 
-    md = ["# 宽基 T+5 周报（统一选模）· %s" % as_of, "",
+    md = ["# 宽基 T+5 周报（统一选模）· %s%s"
+          % (as_of, "（历史数据）" if stale else ""), "",
           "**周期** T+5（约一周）｜ **选模** IS(2019~2022) 挑 → OOS(2023+) 验收 "
           "｜ 门槛 T+5 ≥65%、n≥25、p≤0.10、净>0", "",
           "| 指数 | 本期状态 | 方向分 | 分位 | 选中模型 | 档位 | OOS 胜率 |",
@@ -272,7 +294,7 @@ def render(ctx):
         f.write("\n".join(md))
     ctx.log("报告 → %s（%d 指数，%d 字）"
             % (os.path.relpath(rp, ctx.dir), len(rows), len("\n".join(md))))
-    _state(ctx, "render", {"as_of": as_of, "rows": rows})
+    _state(ctx, "render", {"as_of": as_of, "rows": rows, "stale": stale})
     return 0
 
 

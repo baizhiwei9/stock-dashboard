@@ -92,6 +92,74 @@ ERP_KEYS = ["stock.erp_300", "stock.ey_300", "stock.pe_300", "stock.erp_300_pct"
 FLOW_KEYS = ["flow.alert_count", "flow.warn_count",
              "flow.tighten_score", "flow.top_contrib"]
 
+# ── 库指标板块（2026-12-01 用户要求：库里已有、页面从没展示的，按 tab 补上）──
+# 一律走 metric_points 最新观测；观测日落后按频率标红（stale_obs_html 统一判定）。
+_A = ["000016.SH", "000300.SH", "000688.SH", "000852.SH", "000905.SH",
+      "399006.SZ", "HSTECH.HI"]
+_M = ["000016.SH", "000300.SH", "000852.SH", "000905.SH", "399006.SZ"]
+LIB_TAB_DEF = [
+    ("lib_stock", "股票 · 库指标", "技术共识 · 动量 · 房价告警", [
+        ("tech.consensus", _A), ("tech.ret_1d", _A), ("tech.ret_5d", _A),
+        ("tech.bull_ratio", _A),
+        ("momentum.score", _M), ("momentum.rank", _M), ("momentum.turn", _M),
+        ("house.alerts.n", [""]), ("house.cities.n", [""]),
+        ("house.threshold", [""]),
+    ]),
+    ("lib_futures", "期货 · 库指标", "CFTC 持仓 · 股指基差", [
+        ("cot.index", ["AU.SHF", "AG.SHF", "CU.SHF"]),
+        ("cot.direction", ["AU.SHF", "AG.SHF", "CU.SHF"]),
+        ("cot.weeks_left", ["AU.SHF", "AG.SHF", "CU.SHF"]),
+        ("opt.basis.pct.IF", ["OPT.BASIS"]),
+        ("opt.basis.pct.IC", ["OPT.BASIS"]),
+        ("opt.basis.pct.IM", ["OPT.BASIS"]),
+    ]),
+    ("lib_liquidity", "流动性 · 库指标", "资金价格 · 两融 · 信用压力", [
+        ("liquidity.dr001", ["CN.LIQ"]), ("liquidity.dr007", ["CN.LIQ"]),
+        ("liquidity.shibor_3m", ["CN.LIQ"]), ("liquidity.gc001", ["CN.LIQ"]),
+        ("liquidity.omo_net", ["CN.LIQ"]),
+        ("margin.rzye", ["CN.MARGIN"]),
+        ("liq.stress_level", ["CN.LIQ"]),
+        ("liq.credit.us_score", ["GLOBAL.MACRO"]),
+    ]),
+    ("lib_macro", "宏观 · 库指标", "PMI · 库存周期 · 盈利", [
+        ("macro.pmi", [""]), ("macro.pmi.manu", [""]),
+        ("macro.pmi.new_orders", [""]), ("macro.pmi.new_export", [""]),
+        ("macro.pmi.cons_new_orders", [""]), ("macro.pmi.input_price", [""]),
+        ("macro.pmi.output_price", [""]), ("macro.pmi.production", [""]),
+        ("macro.pmi.svc_new_orders", [""]), ("macro.pmi.max_mom", [""]),
+        ("macro.m1", [""]), ("macro.opm", [""]), ("macro.ppi", [""]),
+        ("macro.rev.yoy", [""]), ("macro.ar.days", [""]),
+        ("macro.inv.days", [""]), ("macro.inv.real", [""]),
+        ("macro.inv.yoy", [""]),
+        ("inv.cn.g", [""]), ("inv.cn.slope_demand", [""]),
+        ("inv.cn.slope_inv", [""]), ("inv.us.g", [""]),
+        ("inv.us.slope_demand", [""]), ("inv.us.slope_inv", [""]),
+    ]),
+    ("lib_us", "美股 · 库指标", "科技公司 CDS · FedWatch", [
+        ("rate.cds.amzn", ["RATE.BOARD"]), ("rate.cds.googl", ["RATE.BOARD"]),
+        ("rate.cds.meta", ["RATE.BOARD"]), ("rate.cds.msft", ["RATE.BOARD"]),
+        ("rate.cds.nvda", ["RATE.BOARD"]), ("rate.cds.orcl", ["RATE.BOARD"]),
+        ("rate.cds.alert", ["RATE.BOARD"]),
+        ("rate.us.fedwatch.hike_next", ["RATE.BOARD"]),
+        ("rate.us.fedwatch.ease_next", ["RATE.BOARD"]),
+        ("rate.us.fedwatch.hold_next", ["RATE.BOARD"]),
+        ("rate.us.fedwatch.days", ["RATE.BOARD"]),
+        ("rate.us.fedwatch.target_mid", ["RATE.BOARD"]),
+        ("rate.us.fedwatch.meeting", ["RATE.BOARD"]),
+    ]),
+    ("lib_option", "期权 · 库指标", "ETF 持仓 PCR · 基差率", [
+        ("opt.pcr.close.300ETF", ["OPT.PCR"]),
+        ("opt.pcr.close.500ETF", ["OPT.PCR"]),
+        ("opt.pcr.close.创业板ETF", ["OPT.PCR"]),
+        ("opt.pcr.close.科创50ETF", ["OPT.PCR"]),
+        ("opt.pcr.close.中证1000", ["OPT.PCR"]),
+        ("opt.basis.pct.IF", ["OPT.BASIS"]),
+        ("opt.basis.pct.IC", ["OPT.BASIS"]),
+        ("opt.basis.pct.IM", ["OPT.BASIS"]),
+    ]),
+]
+
+
 ALLA_SEC = "881001.WI"        # 万得全 A：全市场口径
 RISK_IDX_SEC = "000852.SH"    # 中证1000：多数结构指标落这个标的
 RISK_HS3_SEC = "000300.SH"    # 沪深300：风险释放走这个标的
@@ -148,7 +216,7 @@ def load_all(asof: Optional[str] = None) -> Tuple[Dict, Dict, Optional[str]]:
 
     # 期权 / 波动率 / 顶底：按标的 + 虚拟标的（空串）
     _o = read_latest(OPTION_KEYS + VOL_KEYS, OPT_IDS, asof=asof)
-    _o.update(read_latest(["vol.surface_risk_count"], [""], asof=asof))
+    _o.update(read_latest(["vol.surface_risk_count"], ["CN.STOCK"], asof=asof))
     latest.update(_o)
 
     # 风险 / 结构 / 风格 / 中线
@@ -156,12 +224,32 @@ def load_all(asof: Optional[str] = None) -> Tuple[Dict, Dict, Optional[str]]:
     latest.update(read_latest(RISK_IDX_KEYS, [RISK_IDX_SEC], asof=asof))
     latest.update(read_latest(RISK_HS3_KEYS, [RISK_HS3_SEC], asof=asof))
     latest.update(read_latest(RISK_VIRT_KEYS, [""], asof=asof))
+    # V5.2 每日风险综合评分落库标的是 CN.STOCK（虚拟空串取不到）
+    latest.update(read_latest(["risk.daily_composite"], ["CN.STOCK"], asof=asof))
 
     # 股债性价比（ERP）：沪深300 口径，卡片挂在股票栏
     latest.update(read_latest(ERP_KEYS, [ERP_SEC], asof=asof))
 
     # 环流日报告警汇总：任务侧已判完阈值，这里只转录展示
     latest.update(read_latest(FLOW_KEYS, [""], asof=asof))
+
+    # 土狗框架（rate_board 写入 RATE.BOARD）——页面直接从库读，取不到就回退历史
+    latest.update(read_latest(["rate.cn.tugou_neutral", "rate.cn.tugou_discount",
+                               "rate.cn.tugou_kill_spread", "rate.cn.tugou_state"],
+                              ["RATE.BOARD"], asof=asof))
+
+    # 地产：报告文件常缺，库里 re.* 有值就直接读库渲染
+    latest.update(read_latest(["re.tugou_state", "re.cycle_stage", "re.consumption",
+                               "re.double_kill", "re.neutral_rate", "re.discount_rate",
+                               "re.kill_spread", "re.bj_alert"], ["CN.REALESTATE"], asof=asof))
+
+    # 库指标板块：按 tab 定义逐键装载（页面缺失的公开指标全部走这里）
+    for _tid, _tt, _sub, _items in LIB_TAB_DEF:
+        for _k, _sids in _items:
+            try:
+                latest.update(read_latest([_k], _sids, asof=asof))
+            except Exception:                                # noqa: BLE001
+                pass
 
     series: Dict[Tuple[str, str], List[Dict]] = {}
     for sid in INDEX_ORDER:
@@ -220,16 +308,36 @@ class _StaleNum(float):
 # 但必须标红」，吞掉就等于整页空白，反而看不出结构。
 _SHOW_QUALITY = ("ok", "stale", "estimated")
 
+# 历史兜底：某个 (指标, 标的) 最新一行没值（或质量档不可展示）时，回退到库里
+# 该指标**最后一个有值的历史行**，并把 quality 标成 stale —— 页面据此标红并写日期。
+# 这样「今天取不到」的格子仍能显示上一次真实数值，而不是一片 NA（2026-11-30 用户要求）。
+_HIST_CACHE: Dict = {}
+
+
+def _hist_last(key: str, sid: str) -> Optional[Dict]:
+    if (key, sid) in _HIST_CACHE:
+        return _HIST_CACHE[(key, sid)]
+    row: Optional[Dict] = None
+    try:
+        for r in reversed(read_series(key, sid) or []):
+            if r.get("value_num") is not None:
+                row = {"obs_date": r.get("obs_date"), "value_num": r.get("value_num"),
+                       "value_text": r.get("value_text"), "quality": "stale"}
+                break
+    except Exception:                                      # noqa: BLE001
+        row = None
+    _HIST_CACHE[(key, sid)] = row
+    return row
+
 
 def v(latest: Dict, key: str, sid: str):
-    """取数值；缺失返回 None。"""
+    """取数值；最新一行没值时回退到历史最后一个有值行（标红由 quality=stale 决定）。"""
     r = g(latest, key, sid)
-    if not r or r.get("quality") not in _SHOW_QUALITY:
-        return None
-    val = r.get("value_num")
-    if val is None:
-        return None
-    return _StaleNum(val, r.get("obs_date"), key, r.get("quality"))
+    if not r or r.get("quality") not in _SHOW_QUALITY or r.get("value_num") is None:
+        r = _hist_last(key, sid)
+        if not r:
+            return None
+    return _StaleNum(r.get("value_num"), r.get("obs_date"), key, r.get("quality"))
 
 
 # ── 数据新鲜度：非最新数据标红并注明日期（2026-11-30 用户要求）──
@@ -644,7 +752,12 @@ def render_index_card(sid: str, latest: Dict, series: Dict, obs: Optional[str]) 
     tr.append(kv("距 MA60", signed(v(latest, "trend.ma60_dist", sid), 2, "%")))
     tr.append(kv("20 日涨跌", signed(v(latest, "trend.pct_20d", sid), 2, "%")))
     tr.append(kv("20 日波动", num(v(latest, "trend.vol_20d", sid), 2, "%")))
-    _o = _opt_snap().get(sid)
+    _o = dict(_opt_snap().get(sid) or {})
+    # 期权快照缓存常为空；库里 option.* 有值就用库（用户要求：一律从库读）
+    for _k2 in ("atm_iv", "iv_skew", "pcr_oi"):
+        _vv2 = v(latest, "option." + _k2, sid)
+        if _o.get(_k2) is None and _vv2 is not None:
+            _o[_k2] = float(_vv2)
     if _o and _o.get("atm_iv") is not None:
         _pk = _o.get("atm_iv_pk")
         tr.append(kv("期权 平值IV",
@@ -1489,6 +1602,118 @@ def render_alerts(days: int = ALERT_DAYS) -> str:
             % (_cnt("alert"), _cnt("risk"), _cnt("opportunity"),
                len(rows), n_today, body))
 
+_LIB_NAMES: Optional[Dict[str, str]] = None
+_VIRT_SEC = {"", "CN.LIQ", "CN.MARGIN", "RATE.BOARD", "OPT.PCR",
+             "OPT.BASIS", "GLOBAL.MACRO", "CN.MACRO", "CN.STOCK",
+             "CN.REALESTATE"}
+
+
+_LIB_SEC_NAMES: Dict[str, str] = {}
+
+
+def _lib_names() -> Dict[str, str]:
+    """(key|sec) -> 中文名；取自各 case/task.json 的 metrics[].name。"""
+    global _LIB_NAMES
+    if _LIB_NAMES is not None:
+        return _LIB_NAMES
+    out: Dict[str, str] = {}
+    for d in os.listdir(os.path.join(HERE, "case")):
+        tp = os.path.join(HERE, "case", d, "task.json")
+        if not os.path.isfile(tp):
+            continue
+        try:
+            t = json.load(open(tp, encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for it in (t.get("metrics") or []):
+            if isinstance(it, dict) and it.get("key") and it.get("name"):
+                out["%s|%s" % (it["key"], it.get("sec") or "")] = it["name"]
+    _LIB_NAMES = out
+    return out
+
+
+_LIB_FALLBACK = {
+    "rate.cds.amzn": "亚马逊 CDS", "rate.cds.googl": "谷歌 CDS",
+    "rate.cds.meta": "Meta CDS", "rate.cds.msft": "微软 CDS",
+    "rate.cds.nvda": "英伟达 CDS", "rate.cds.orcl": "甲骨文 CDS",
+    "rate.cds.alert": "CDS 预警数", "rate.cds.quoted": "CDS 报价家数",
+    "rate.cds.asof": "CDS 数据日",
+    "rate.us.fedwatch.hike_next": "下次会议加息概率",
+    "rate.us.fedwatch.ease_next": "下次会议降息概率",
+    "rate.us.fedwatch.hold_next": "下次会议维持不变概率",
+    "rate.us.fedwatch.target_mid": "隐含目标利率中值",
+    "rate.us.fedwatch.days": "距下次 FOMC 天数",
+    "rate.us.fedwatch.meeting": "下次 FOMC 会议日",
+    "tech.consensus": "技术共识", "tech.ret_1d": "当日涨跌",
+    "tech.ret_5d": "5 日涨跌", "tech.bull_ratio": "看多占比",
+    "momentum.score": "动量分", "momentum.rank": "动量排名",
+    "momentum.turn": "动量转向",
+    "house.alerts.n": "房价告警数", "house.cities.n": "监测城市数",
+    "house.threshold": "告警阈值",
+    "cot.index": "CFTC 区间位置", "cot.direction": "CFTC 方向",
+    "cot.weeks_left": "剩余持有周",
+    "opt.basis.pct.IF": "IF 基差率", "opt.basis.pct.IC": "IC 基差率",
+    "opt.basis.pct.IM": "IM 基差率",
+    "liq.stress_level": "流动性压力档",
+    "liq.credit.us_score": "美国信用压力分",
+    "macro.pmi": "PMI 综合", "macro.pmi.manu": "制造业 PMI",
+    "macro.pmi.new_orders": "新订单", "macro.pmi.new_export": "新出口订单",
+    "macro.pmi.cons_new_orders": "非制造业新订单",
+    "macro.pmi.input_price": "购进价格", "macro.pmi.output_price": "出厂价格",
+    "macro.pmi.production": "生产", "macro.pmi.svc_new_orders": "服务业新订单",
+    "macro.pmi.max_mom": "PMI 最大动量",
+    "macro.m1": "M1 同比", "macro.opm": "工业企业利润", "macro.ppi": "PPI 同比",
+    "macro.rev.yoy": "营收同比", "macro.ar.days": "应收周转天数",
+    "macro.inv.days": "库存周转天数", "macro.inv.real": "实际库存",
+    "macro.inv.yoy": "库存同比",
+    "inv.cn.g": "中国库存增速", "inv.cn.slope_demand": "中国需求斜率",
+    "inv.cn.slope_inv": "中国库存斜率",
+    "inv.us.g": "美国库存增速", "inv.us.slope_demand": "美国需求斜率",
+    "inv.us.slope_inv": "美国库存斜率",
+    "re.tugou_state": "土狗状态机", "re.cycle_stage": "周期阶段",
+    "re.consumption": "消费判断", "re.double_kill": "双杀判定",
+    "re.neutral_rate": "中性利率", "re.discount_rate": "贴现率",
+    "re.kill_spread": "杀估值利差", "re.bj_alert": "北京房价告警",
+}
+
+
+def render_lib_section(tab_id: str, title: str, sub: str,
+                       latest: Dict, items) -> str:
+    """库指标板块：只渲染库里真有值的行，观测日按频率标红。"""
+    names = _lib_names()
+    rows = []
+    for key, sids in items:
+        md = REGISTRY.get(key)
+        label = ((md.name if md and md.name else "")
+                 or _LIB_FALLBACK.get(key)
+                 or names.get("%s|" % key) or key)
+        dec = int(getattr(md, "dec", 2) or 2)
+        unit = getattr(md, "unit", "") or ""
+        for sid in sids:
+            vv = v(latest, key, sid)
+            tt = t(latest, key, sid)
+            if vv is None and not tt:
+                continue
+            if vv is not None:
+                val = num(vv, dec, "" if unit in ("", "text") else unit)
+            else:
+                rec = latest.get((key, sid)) or {}
+                val = ('<span class="tx">%s</span> %s'
+                       % (html.escape(str(tt)),
+                          stale_obs_html(key, rec.get("obs_date"), rec.get("quality"))))
+            who = "" if sid in _VIRT_SEC else (security_name(sid) or sid)
+            lab = html.escape(label) + ((' <span class="sm">%s</span>' % html.escape(who)) if who else "")
+            rows.append(kvh(lab, val))
+    if not rows:
+        return ""
+    return ('<section class="idx-card sec" id="%s">'
+            '<header><h3>%s <em>%s</em></h3><div class="obs">库指标</div></header>'
+            '<div class="idx-body"><div class="kvs">%s</div>'
+            '<p class="note">全部取自 DataHub 指标仓最新观测；日期红标 = 落后该指标频率的容忍窗口。</p>'
+            '</div></section>'
+            % (tab_id, html.escape(title), html.escape(sub), "".join(rows)))
+
+
 def render_erp_card(latest: Dict, series: Dict, obs: Optional[str]):
     """股债性价比卡（股票栏专属，按用户要求不放宏观栏）。
 
@@ -2266,12 +2491,14 @@ def render_rate_section(latest: Dict, series: Dict, obs: Optional[str]) -> tuple
         return _cache[k]
 
     def _v2(k):
-        r = _rec(k)
-        return r.get("value_num") if r and r.get("quality") == "ok" else None
+        # 最新一期可能是 missing（任务没跑/失败）→ 回退历史最后有值行，标红由 num() 负责
+        return v(latest, k, RSEC)
 
     def _t2(k):
-        r = _rec(k)
-        return r.get("value_text") if r and r.get("quality") == "ok" else None
+        tt = t(latest, k, RSEC)
+        if tt:
+            return tt
+        return (_hist_last(k, RSEC) or {}).get("value_text")
 
     def _val(k, dec=1, unit="%"):
         return num(_v2(k), dec, unit)
@@ -2539,7 +2766,7 @@ def render_option_section(latest: Dict, series: Dict,
     pairs = [(k, s) for s in OPT_IDS for _n, k, _d, _u in cols]
     pairs += [("vol.surface_state", s) for s in OPT_IDS]
     pairs += [("bottom.position", ""), ("bottom.triggered", ""),
-              ("bottom.prediction", ""), ("vol.surface_risk_count", "")]
+              ("bottom.prediction", ""), ("vol.surface_risk_count", "CN.STOCK")]
     if not any_val(latest, pairs):
         return "", []        # 整块无数据 → 不渲染
 
@@ -2550,7 +2777,8 @@ def render_option_section(latest: Dict, series: Dict,
     # 行过滤：这一行所有列都空、曲面状态也空 → 整行不显示
     live_rows = [s for s in OPT_IDS
                  if any(v(latest, k, s) is not None for _n, k, _d, _u in live_cols)
-                 or v(latest, "vol.surface_state", s) is not None]
+                 or v(latest, "vol.surface_state", s) is not None
+                 or bool(t(latest, "vol.surface_state", s))]
     head = "".join("<th>%s</th>" % n for n, _k, _d, _u in live_cols)
     rows = []
     for s in live_rows:
@@ -2577,7 +2805,7 @@ def render_option_section(latest: Dict, series: Dict,
     # ── 波动率曲面汇总（没值的项直接跳过）──
     surf_html = "".join(x for x in (
         _kv_smart("风险标的数", "medium/high 标的个数",
-                  latest, "vol.surface_risk_count", "", 0, " 个"),
+                  latest, "vol.surface_risk_count", "CN.STOCK", 0, " 个"),
         _kv_smart("曲面告警", "", latest, "vol.alert", "", 0, ""),
     ) if x)
 
@@ -2627,7 +2855,7 @@ def render_risk_section(latest: Dict, series: Dict,
         ("结构风险分", "risk.struct_score", ALLA, 1, "", "结构层面拥挤度"),
         ("量能情绪风险分", "risk.volume_score", ALLA, 1, "", "成交与情绪过热"),
         ("极端风险分", "risk.extreme_score", ALLA, 1, "", "尾部事件概率"),
-        ("每日风险综合评分", "risk.daily_composite", "", 2, "分", "V5.2 日频"),
+        ("每日风险综合评分", "risk.daily_composite", "CN.STOCK", 2, "分", "V5.2 日频"),
         ("风险评级", "risk.grade", ALLA, 0, "", "任务自带分级"),
     ]
     health = [
@@ -2673,7 +2901,7 @@ def render_risk_section(latest: Dict, series: Dict,
     mid_html = _grp(mid)
 
     # 每日风险综合评分单独画一条进度条，比数字直观
-    _dc = v(latest, "risk.daily_composite", "")
+    _dc = v(latest, "risk.daily_composite", "CN.STOCK")
     bar_html = ('<div class="blk"><h4>每日风险综合评分</h4>%s'
                 '<p class="note">V5.2 任务自己的综合分，<b>分越高风险越大</b>；'
                 '评级与穿越事件见上方告警区。</p></div>'
@@ -2696,6 +2924,13 @@ def render_risk_section(latest: Dict, series: Dict,
             _live.append(_c)
     charts = _live
 
+    def _blk(title: str, body: str, note: str = "") -> str:
+        """组内一条值都没有 → 整组连标题一起不渲染（不留空标题）。"""
+        if not (body or "").strip():
+            return ""
+        return ('<div class="blk"><h4>%s</h4><div class="kvs">%s</div>%s</div>'
+                % (title, body, ('<p class="note">%s</p>' % note) if note else ""))
+
     return ('<section class="idx-card sec" id="risk">'
             '<header><h3>风险 · 结构 <em>综合评分 · CDI · 风险释放 · 风格漂移</em></h3>'
             '<div class="obs">日频</div></header>'
@@ -2703,18 +2938,17 @@ def render_risk_section(latest: Dict, series: Dict,
             '<div class="blk"><h4>风险评分</h4><div class="kvs">%s</div>'
             '<p class="note">四类分项都来自任务自己算的分数，'
             '页面只读不重算阈值。</p></div>'
-            '%s'
-            '<div class="blk"><h4>结构健康度</h4><div class="kvs">%s</div>'
-            '<p class="note">CDI 越高说明结构越健康；AbsFactor 是多空力量的净额，'
-            '正值偏多、负值偏空。</p></div>'
-            '<div class="blk"><h4>风险释放</h4><div class="kvs">%s</div>'
-            '<p class="note">释放度越高说明这波风险释放得越充分，'
-            '不等于马上见底，要配合结构看。</p></div>'
-            '<div class="blk"><h4>风格漂移</h4><div class="kvs">%s</div></div>'
-            '<div class="blk"><h4>中线偏好与结构因子</h4><div class="kvs">%s</div></div>'
-            '%s</div></section>'
-            % (score_html, bar_html, health_html, release_html,
-               style_html, mid_html, ch_html)), charts
+            '%s%s%s%s%s%s</div></section>'
+            % (score_html, bar_html,
+               _blk("结构健康度", health_html,
+                    "CDI 越高说明结构越健康；AbsFactor 是多空力量的净额，"
+                    "正值偏多、负值偏空。"),
+               _blk("风险释放", release_html,
+                    "释放度越高说明这波风险释放得越充分，"
+                    "不等于马上见底，要配合结构看。"),
+               _blk("风格漂移", style_html),
+               _blk("中线偏好与结构因子", mid_html),
+               ch_html)), charts
 
 
 def render_registered_model(w: Dict, latest: Dict, series: Dict) -> tuple:
@@ -2730,14 +2964,19 @@ def render_registered_model(w: Dict, latest: Dict, series: Dict) -> tuple:
         sc = it.get("sec") or dflt_sec
         nm = it.get("name") or k
         d = latest.get((k, sc)) or {}
-        vnum = d.get("value_num") if d.get("quality") == "ok" else None
+        # 最新一行没值 → 回退历史最后一条有值行（quality 会被标成 stale，页面据此标红）
+        if d.get("quality") not in _SHOW_QUALITY or d.get("value_num") is None:
+            _h = _hist_last(k, sc)
+            if _h:
+                d = _h
+        vnum = d.get("value_num")
         o = d.get("obs_date") or "—"
         unit = it.get("unit") or ""
         dec = int(it.get("dec", 2))
         # 2026-11-27：枚举型指标（如 cot.direction = -1/0/1）光看数字没法读。
         # 指标声明里写 "text": true 时优先渲染 value_text（"做多"/"做空"/"观望"），
         # 拿不到 text 再退回数字，两个都没有就 —。
-        _vtxt = (d.get("value_text") or "").strip() if d.get("quality") == "ok" else ""
+        _vtxt = (d.get("value_text") or "").strip() if d.get("quality") in _SHOW_QUALITY else ""
         if it.get("text") and _vtxt:
             vs = html.escape(_vtxt) + unit
         elif vnum is None:
@@ -3228,6 +3467,19 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
     # ── 分区内容 ──
     futures_sec = render_futures_section()
     re_sec = render_realestate_section()
+    if not (re_sec or "").strip():
+        # 报告文件不在（任务未产出/未挂目录）→ 用库里 re.* 渲染，保证板块有数
+        _RE_ITEMS = [("re.tugou_state", ["CN.REALESTATE"]),
+                     ("re.cycle_stage", ["CN.REALESTATE"]),
+                     ("re.consumption", ["CN.REALESTATE"]),
+                     ("re.double_kill", ["CN.REALESTATE"]),
+                     ("re.neutral_rate", ["CN.REALESTATE"]),
+                     ("re.discount_rate", ["CN.REALESTATE"]),
+                     ("re.kill_spread", ["CN.REALESTATE"]),
+                     ("re.bj_alert", ["CN.REALESTATE"])]
+        re_sec = render_lib_section("realestate", "地产 · 周期", "土狗状态机 · 付鹏周期 · 京沪告警", latest, _RE_ITEMS)
+    lib_secs = {tid: render_lib_section(tid, tt, sub, latest, items)
+                for tid, tt, sub, items in LIB_TAB_DEF}
     macro_sec, macro_charts = render_macro_section(latest, series, obs)
     liq_sec, liq_charts = render_liquidity_section(latest, series, obs)
     rate_sec, rate_charts = render_rate_section(latest, series, obs)
@@ -3286,7 +3538,9 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
 
     for cid, key, nm, color, unit, dec in macro_charts:
         scripts.append(chart_payload(cid, series.get(key), nm, color, unit=unit, dec=dec))
-    for cid, key, nm, color, unit, dec in liq_charts:
+    for _c in liq_charts:
+        # 元组长度不固定（部分板块多带阈值/注释字段），统一取前 6 个
+        cid, key, nm, color, unit, dec = _c[:6]
         scripts.append(chart_payload(cid, series.get(key), nm, color, unit=unit, dec=dec))
     # 期权 / 风险 两个 Tab（主人 2026-11-25 批准扩的标签）
     opt_sec, opt_charts = render_option_section(latest, series, obs)
@@ -3325,11 +3579,15 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
         scripts.append(erp_script)
 
     # 导航只给「真渲染出来」的板块出链接（空板块不显示，链接也别留）
-    _NAV = [("stock", "股票 · 宽基"), ("futures", "期货 · 基差"),
+    _NAV = [("stock", "股票 · 宽基"), ("lib_stock", "股票 · 库指标"),
+            ("futures", "期货 · 基差"), ("lib_futures", "期货 · 库指标"),
             ("realestate", "地产"), ("macro", "宏观"),
-            ("liquidity", "流动性"), ("liquidity_rate", "利率"),
-            ("bond", "债券 · 理财"),
-            ("option", "期权 · 波动率"), ("risk", "风险 · 结构"),
+            ("lib_macro", "宏观 · 库指标"),
+            ("liquidity", "流动性"), ("lib_liquidity", "流动性 · 库指标"),
+            ("liquidity_rate", "利率"),
+            ("bond", "债券 · 理财"), ("lib_us", "美股"),
+            ("option", "期权 · 波动率"), ("lib_option", "期权 · 库指标"),
+            ("risk", "风险 · 结构"),
             ("health", "任务健康"), ("modules", "模块管理")]
     _has = {
         "stock": bool((erp_html or "").strip() or cards or reg_in.get("stock")),
@@ -3344,6 +3602,8 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
         "health": bool((health_sec or "").strip()),
         "modules": True,
     }
+    for _tid, _tt, _sub, _items in LIB_TAB_DEF:
+        _has[_tid] = bool((lib_secs.get(_tid) or "").strip())
     jump = "".join('<a href="#%s">%s</a>' % (k, t) for k, t in _NAV
                    if _has.get(k))
     idx_jump = "".join('<a class="sub" href="#i_%s">%s</a>'
@@ -3365,7 +3625,7 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
     opt_obs = _obs_of([("option.vix", s) for s in OPT_IDS]
                       + [("vol.surface_state", s) for s in OPT_IDS])
     risk_obs = _obs_of([("risk.score_all_a", "881001.WI"),
-                        ("risk.daily_composite", "")])
+                        ("risk.daily_composite", "CN.STOCK")])
 
     alerts_html = render_alerts()
     doc = f"""<!DOCTYPE html>
@@ -3406,17 +3666,29 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
 
     {wrap("stock", erp_html + "".join(cards), reg_in['stock'], obs)}
 
+    {wrap("lib_stock", lib_secs.get("lib_stock", ""), "", None)}
+
     {wrap("futures", futures_sec, reg_in['futures'], None)}
+
+    {wrap("lib_futures", lib_secs.get("lib_futures", ""), "", None)}
 
     {wrap("realestate", re_sec, reg_in['realestate'], None)}
 
     {wrap("macro", macro_sec, reg_in['macro'], macro_obs)}
 
+    {wrap("lib_macro", lib_secs.get("lib_macro", ""), "", None)}
+
     {wrap("liquidity", liq_sec, reg_in['liquidity'], liq_obs)}
+
+    {wrap("lib_liquidity", lib_secs.get("lib_liquidity", ""), "", None)}
 
     {wrap("bond", bond_sec, reg_in['bond'], bond_obs)}
 
+    {wrap("lib_us", lib_secs.get("lib_us", ""), "", None)}
+
     {wrap("option", opt_sec, reg_in['option'], opt_obs)}
+
+    {wrap("lib_option", lib_secs.get("lib_option", ""), "", None)}
 
     {wrap("risk", risk_sec, reg_in['risk'], risk_obs)}
 
