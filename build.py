@@ -54,7 +54,7 @@ TREND_KEYS = ["trend.ma20_slope", "trend.ma60_dist", "trend.pct_20d", "trend.vol
 
 # 宏观 / 流动性 / 两融（全市场口径，security 用虚拟标的）
 MACRO_CN_KEYS = ["macro.m2_yoy", "macro.m1m2_scissor", "macro.gdp_yoy",
-                 "macro.cpi_yoy", "macro.ppi_yoy", "macro.tsf_inc", "macro.tsf_stock"]
+                 "macro.cpi_yoy", "macro.ppi_yoy", "macro.tsf_inc"]
 MACRO_GL_KEYS = ["macro.dxy", "macro.cnh", "macro.usdcny"]
 LIQ_KEYS = ["liquidity.dr001", "liquidity.dr007", "liquidity.shibor_3m",
             "liquidity.omo_net", "liquidity.gc001", "liquidity.cn10y",
@@ -132,6 +132,10 @@ LIB_TAB_DEF = [
         ("macro.rev.yoy", [""]), ("macro.ar.days", [""]),
         ("macro.inv.days", [""]), ("macro.inv.real", [""]),
         ("macro.inv.yoy", [""]),
+        ("macro.tsf_inc", [""]), ("macro.tsf.rmb_loan", [""]),
+        ("macro.tsf.entrust_loan", [""]), ("macro.tsf.trust_loan", [""]),
+        ("macro.tsf.undiscounted", [""]), ("macro.tsf.corp_bond", [""]),
+        ("macro.tsf.equity", [""]),
         ("inv.cn.g", [""]), ("inv.cn.slope_demand", [""]),
         ("inv.cn.slope_inv", [""]), ("inv.us.g", [""]),
         ("inv.us.slope_demand", [""]), ("inv.us.slope_inv", [""]),
@@ -1710,7 +1714,10 @@ _LIB_FALLBACK = {
     "macro.m1": "M1 同比", "macro.opm": "工业企业利润", "macro.ppi": "PPI 同比",
     "macro.rev.yoy": "营收同比", "macro.ar.days": "应收周转天数",
     "macro.inv.days": "库存周转天数", "macro.inv.real": "实际库存",
-    "macro.inv.yoy": "库存同比",
+    "macro.inv.yoy": "库存同比", "macro.tsf_inc": "社融增量",
+    "macro.tsf.rmb_loan": "社融·人民币贷款", "macro.tsf.entrust_loan": "社融·委托贷款",
+    "macro.tsf.trust_loan": "社融·信托贷款", "macro.tsf.undiscounted": "社融·未贴现票据",
+    "macro.tsf.corp_bond": "社融·企业债券", "macro.tsf.equity": "社融·股票融资",
     "inv.cn.g": "中国库存增速", "inv.cn.slope_demand": "中国需求斜率",
     "inv.cn.slope_inv": "中国库存斜率",
     "inv.us.g": "美国库存增速", "inv.us.slope_demand": "美国需求斜率",
