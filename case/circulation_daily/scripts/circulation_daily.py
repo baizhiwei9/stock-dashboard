@@ -5431,6 +5431,7 @@ def generate_report():
     # ===== 统一告警体系：警告(普通) / 报警(高级) 分级 =====
     # 规则：报警=阈值击穿/方向性恶化，计入计数；报警数≥2 触发邮件提醒
     alert_book = None
+    _g = dir()          # 2026-11-30：先取局部名集合，避免 alert_book 缺模块时 _g 未定义
     try:
         import alert_book as _ab_mod
         _g = dir()

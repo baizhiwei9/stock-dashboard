@@ -38,11 +38,27 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WORKSPACE = os.path.dirname(os.path.dirname(HERE))   # margin_monitor 位于 <workspace>/<session>/ 下
 PY_DEPS = os.path.join(WORKSPACE, "py_deps")
 
-_REPO_ENV = os.environ.get("EDB_REPO", "").strip()
+_REPO_ENV = (os.environ.get("EDB_REPO") or os.environ.get("DATA_HUB_PATH")
+             or os.environ.get("DATAHUB_DIR") or "").strip()
 _CANDIDATES = [
     _REPO_ENV,
     os.path.join(WORKSPACE, "projects", "datahub-three-tier"),
+    # 2026-11-30：成员库统一挂到 AnchorStructor 下，旧候选只认 datahub-three-tier，
+    # 结果 margin_detail / margin_flow 永远找不到 DataHub。这里补上新布局。
+    os.path.join(WORKSPACE, "projects", "AnchorStructor", "datahub-multi-tier"),
 ]
+# 2026-11-30：WORKSPACE 是本仓根（case/ 上两级），不是会话根，拼出来的相对路径
+# 多半落空。优先用 case/_lib/hub_root 的统一解析（环境变量 → 同级 checkout → 云盘）。
+try:
+    _lib = os.path.join(os.path.dirname(HERE), "_lib")
+    if os.path.isdir(_lib) and _lib not in sys.path:
+        sys.path.insert(0, _lib)
+    from hub_root import hub_root as _hub_root
+    _HUB = _hub_root(__file__)
+    if _HUB:
+        _CANDIDATES.insert(0, _HUB)
+except Exception:  # noqa: BLE001
+    pass
 if not _REPO_ENV:  # 兜底：工作区内任意含 data_hub 的部署副本
     try:
         for name in sorted(os.listdir(WORKSPACE)):
@@ -80,6 +96,25 @@ def _ensure() -> Any:
     _edb = edb
     _READY = True
     return edb
+
+
+def source_available() -> bool:
+    """上游取数源当前是否可用（只看**缓存状态**，不发 API 调用）。
+
+    tushare 撞全局 IP 配额（"您的IP数量超限"）或 token 失效时，逐日补取
+    只会把任务拖到超时。上层据此跳过 fetch、直接用本地已有数据并标注缺口。
+    """
+    try:
+        _ensure()
+        from data_hub.core import tushare_config as _tc
+        if getattr(_tc, "_pro_probed", False) and getattr(_tc, "_pro_mode", "") == "dead":
+            return False
+        from data_hub.core.sources.tushare_source import _ip_limited_recently
+        if _ip_limited_recently():
+            return False
+    except Exception:                                        # noqa: BLE001
+        return True
+    return True
 
 
 def dataset(dataset_id: str, **params) -> pd.DataFrame:

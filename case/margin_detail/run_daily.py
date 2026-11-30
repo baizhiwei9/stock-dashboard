@@ -169,10 +169,18 @@ def fetch_days(days, api, keep, sub, validate=None, fetch=None):
     log(f"{api}：待补取 {len(todo)} 天 {pstr(todo[0])}~{pstr(todo[-1])}")
 
     def one(d):
+        if _dead.is_set():
+            return d, -2                        # 上游已判定不可用：不再打接口
         try:
             df = fetch(str(d))                 # 经 DataHub/EDB 数据集取数
         except Exception as e:
-            log(f"  {api} {pstr(d)} 取数失败 {str(e)[:120]}")
+            msg = str(e)
+            log(f"  {api} {pstr(d)} 取数失败 {msg[:120]}")
+            # 2026-11-30：tushare 撞全局 IP 配额后，逐日重试只是把任务拖到超时
+            # （900s 上限整段耗光）。命中一次即熔断本轮回补，交给上层如实报告缺口。
+            if any(k in msg for k in ("冷却中", "IP 数量超限", "IP数量超限",
+                                      "全部数据源失败", "token", "权限")):
+                _dead.set()
             return d, 0
         if df is None or df.empty:
             return d, 0
@@ -183,15 +191,39 @@ def fetch_days(days, api, keep, sub, validate=None, fetch=None):
         return d, len(df)
 
     ok, incom = 0, []
+    _dead = threading.Event()
+    from concurrent.futures import wait, FIRST_COMPLETED
     with ThreadPoolExecutor(max_workers=4) as ex:
-        for fu in as_completed({ex.submit(one, d): d for d in todo}):
-            d, n = fu.result()
-            if n == 0:
-                empty.setdefault(api, []).append(str(d))
-            elif n < 0:
-                incom.append(d)
-            else:
-                ok += 1
+        it = iter(todo)
+        inflight = set()
+
+        def _submit():
+            while not _dead.is_set() and len(inflight) < 4:
+                try:
+                    d = next(it)
+                except StopIteration:
+                    return
+                inflight.add(ex.submit(one, d))
+
+        _submit()
+        while inflight:
+            done, _ = wait(inflight, return_when=FIRST_COMPLETED)
+            for fu in done:
+                inflight.discard(fu)
+                d, n = fu.result()
+                if n == -2:
+                    continue
+                if n == 0:
+                    if not _dead.is_set():
+                        empty.setdefault(api, []).append(str(d))
+                elif n < 0:
+                    incom.append(d)
+                else:
+                    ok += 1
+            _submit()
+    if _dead.is_set():
+        remain = len(todo) - ok - len(incom)
+        log(f"{api}：上游不可用，已熔断本轮补取（成功 {ok}，未取 {max(remain, 0)} 天）")
     jdump(empty, os.path.join(D, "empty_days.json"))
     if empty.get(api):
         log(f"{api}：空数据 {len(empty[api])} 天（已记录，不再重取）")
@@ -465,10 +497,13 @@ def main():
         sys.exit(0)
 
     # 3) 逐日明细
-    if not a.skip_fetch:
+    if not a.skip_fetch and dh.source_available():
         hist = [d for d in open_days if int(START) <= d <= base]
         fetch_days(hist, "margin_detail", MD_KEEP, "md", validate=_md_ok, fetch=dh.margin_detail_day)
         fetch_days(hist, "daily_basic", DB_KEEP, "db", fetch=dh.daily_basic_day)
+    elif not a.skip_fetch:
+        log("!! tushare 上游不可用（IP 配额/失效），跳过逐日补取，使用本地已有数据")
+        a.skip_fetch = True
     os.makedirs(os.path.join(D, "md"), exist_ok=True)
     os.makedirs(os.path.join(D, "db"), exist_ok=True)
     have_md = set(os.path.splitext(x)[0] for x in os.listdir(os.path.join(D, "md")))

@@ -7,6 +7,7 @@
 import json
 import os
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -25,12 +26,22 @@ days = json.load(open(os.path.join(D, "trade_days.json")))
 todo = [d for d in days if not os.path.exists(os.path.join(D, SUB, str(d) + ".csv"))]
 print(f"{mode}: total={len(days)} todo={len(todo)}")
 
+DEAD = threading.Event()          # 上游不可用（IP 配额/权限）熔断标志
+
 
 def one(d):
+    if DEAD.is_set():
+        return d, 0, "skipped"
     try:
         df = FETCH(str(d))                       # 经 DataHub/EDB 取数
     except Exception as e:
-        return d, 0, f"err:{str(e)[:60]}"
+        msg = str(e)
+        # 2026-11-30：tushare 撞全局 IP 配额后逐日重试只会把任务拖到超时，
+        # 命中一次即熔断本轮补取，让任务快速结束并如实报缺口。
+        if any(k in msg for k in ("冷却中", "IP 数量超限", "IP数量超限",
+                                  "全部数据源失败", "token", "权限")):
+            DEAD.set()
+        return d, 0, f"err:{msg[:60]}"
     if df is None or df.empty:
         return d, 0, "empty"
     df = df[[c for c in KEEP if c in df.columns]]

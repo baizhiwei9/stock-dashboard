@@ -465,10 +465,13 @@ def main():
         sys.exit(0)
 
     # 3) 逐日明细
-    if not a.skip_fetch:
+    if not a.skip_fetch and dh.source_available():
         hist = [d for d in open_days if int(START) <= d <= base]
         fetch_days(hist, "margin_detail", MD_KEEP, "md", validate=_md_ok, fetch=dh.margin_detail_day)
         fetch_days(hist, "daily_basic", DB_KEEP, "db", fetch=dh.daily_basic_day)
+    elif not a.skip_fetch:
+        log("!! tushare 上游不可用（IP 配额/失效），跳过逐日补取，使用本地已有数据")
+        a.skip_fetch = True
     os.makedirs(os.path.join(D, "md"), exist_ok=True)
     os.makedirs(os.path.join(D, "db"), exist_ok=True)
     have_md = set(os.path.splitext(x)[0] for x in os.listdir(os.path.join(D, "md")))

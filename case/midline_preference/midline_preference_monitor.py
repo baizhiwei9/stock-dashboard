@@ -416,6 +416,19 @@ BASE_DIR = _cp('/Coze/Drive/蓁宝/所有对话/主对话')
 CFC_DIR = os.path.join(BASE_DIR, 'CFC结构因子')
 OPTION_DIR = os.path.join(BASE_DIR, '市场情绪监控', 'scripts')
 FEISHU_DIR = BASE_DIR
+# 2026-11-30 去云盘化：CFC / 期权脚本已随仓库迁进 case/ 下，云盘旧根不可达时
+# 回落到仓库内相对路径，否则 `from cfc_calculator_v2 import ...` 直接 ModuleNotFound。
+_CASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if not os.path.isdir(CFC_DIR):
+    _local_cfc = os.path.join(_CASE_DIR, 'cfc_structure_factor', 'scripts')
+    if os.path.isdir(_local_cfc):
+        CFC_DIR = _local_cfc
+if not os.path.isdir(OPTION_DIR):
+    for _cand in (os.path.join(_CASE_DIR, '_shared'),
+                  os.path.join(_CASE_DIR, 'options_close_monitor', 'scripts')):
+        if os.path.isdir(_cand):
+            OPTION_DIR = _cand
+            break
 
 # ============ data_hub 统一数据采集层 ============
 DATAHUB_DIR = os.path.join(BASE_DIR, 'codeact', 'scripts')
