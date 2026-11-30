@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DataHub 数据页</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --line: #262b36; --text: #e6e9ef;
+    --muted: #8b94a7; --green: #2ecc71; --amber: #f1c40f; --red: #e74c3c;
+    --gray: #6b7280; --accent: #4c8bf5;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; background: var(--bg); color: var(--text);
+         font: 14px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+         margin: 14px 0; padding: 12px 14px; background: var(--panel);
+         border: 1px solid var(--line); border-radius: 10px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+          border-radius: 999px; font-size: 12px; border: 1px solid var(--line); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--gray); }
+  .fresh .dot, .dot.fresh { background: var(--green); }
+  .pending .dot, .dot.pending { background: var(--amber); }
+  .stale .dot, .dot.stale { background: var(--red); }
+  .fresh { color: var(--green); } .pending { color: var(--amber); }
+  .stale { color: var(--red); } .gray { color: var(--muted); }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .grow { flex: 1; }
+  input { background: #0c0f14; border: 1px solid var(--line); color: var(--text);
+          padding: 6px 10px; border-radius: 6px; min-width: 220px; font: inherit; }
+  button { background: var(--accent); color: #fff; border: 0; padding: 6px 14px;
+           border-radius: 6px; cursor: pointer; font: inherit; }
+  button.ghost { background: transparent; border: 1px solid var(--line); color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+  th, td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: right;
+           white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; background: var(--panel); position: sticky; top: 0; }
+  th:first-child, td:first-child { text-align: left; }
+  .msg { margin-top: 10px; font-size: 12px; color: var(--muted); }
+  .msg.err { color: var(--red); }
+  .empty { padding: 40px; text-align: center; color: var(--muted); }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1 id="title">DataHub 数据页</h1>
+  <div class="sub" id="source">等待数据…</div>
+
+  <div class="bar">
+    <span class="chip" id="status-chip"><span class="dot" id="status-dot"></span><span id="status-text">未知</span></span>
+    <span class="sub">数据日期 <b id="data-date">—</b></span>
+    <span class="sub">下次更新 <b id="expires-at">—</b></span>
+    <span class="sub">生成于 <b id="generated-at">—</b></span>
+    <span class="grow"></span>
+    <div class="legend">
+      <span><i class="dot fresh"></i>最新</span>
+      <span><i class="dot pending"></i>待更新</span>
+      <span><i class="dot stale"></i>已过期</span>
+    </div>
+  </div>
+
+  <div class="bar">
+    <input id="api-base" placeholder="DataHub 地址，如 http://127.0.0.1:8787">
+    <input id="token" type="password" placeholder="令牌 dhk_...">
+    <button id="refresh">刷新</button>
+    <button id="save-token" class="ghost">记住令牌</button>
+    <button id="clear-token" class="ghost">清除</button>
+  </div>
+
+  <div id="msg" class="msg"></div>
+  <div id="table-box"></div>
+</div>
+
+<script type="application/json" id="bootstrap">{"ok": true, "dataset": "margin_daily", "title": "两融余额（日频）", "rows": [{"trade_date": "20261116", "rzye": 2228374862911.0, "rzmre": 112621430796.0, "rqye": 29283383015.0, "rzrqye": 2257658245926.0, "source": "data_hub:akshare", "updated_at": "2026-12-01T04:03:32"}, {"trade_date": "20261117", "rzye": 2209770956740.0, "rzmre": 111990354600.0, "rqye": 29509409676.0, "rzrqye": 2239280366416.0, "source": "data_hub:akshare", "updated_at": "2026-12-01T04:03:32"}, {"trade_date": "20261118", "rzye": 2201003155776.0, "rzmre": 107966251718.0, "rqye": 29567100539.0, "rzrqye": 2230570256315.0, "source": "data_hub:akshare", "updated_at": "2026-12-01T04:03:32"}, {"trade_date": "20261119", "rzye": 2185513708663.0, "rzmre": 100020268021.0, "rqye": 29541847319.0, "rzrqye": 2215055555982.0, "source": "data_hub:akshare", "updated_at": "2026-12-01T04:03:32"}, {"trade_date": "20261120", "rzye": 2143791038403.0, "rzmre": 99667520901.0, "rqye": 28933729004.0, "rzrqye": 2172724767407.0, "source": "data_hub:akshare", "updated_at": "2026-12-01T04:03:32"}, {"trade_date": "20261123", "rzye": 2134807062961.0, "rzmre": 122773635241.0, "rqye": 29195968433.0, "rzrqye": 2164003031394.0, "source": "data_hub:akshare", "updated_at": "2026-12-01T04:03:32"}, {"trade_date": "20261124", "rzye": 2135026603899.0, "rzmre": 140575233469.0, "rqye": 29576327232.0, "rzrqye": 2164602931131.0, "source": "data_hub:akshare", "updated_at": "2026-12-01T04:03:32"}, {"trade_date": "20261125", "rzye": 2114284697095.0, "rzmre": 103468009904.0, "rqye": 29029074205.0, "rzrqye": 2143313771300.0, "source": "data_hub:akshare", "updated_at": "2026-12-01T04:03:32"}, {"trade_date": "20261126", "rzye": 2098591420322.0, "rzmre": 99748740162.0, "rqye": 29062553539.0, "rzrqye": 2127653973861.0, "source": "data_hub:akshare", "updated_at": "2026-12-01T04:03:32"}, {"trade_date": "20261127", "rzye": 2107111770027.0, "rzmre": 183208891407.0, "rqye": 29482655372.0, "rzrqye": 2136594425399.0, "source": "data_hub:akshare", "updated_at": "2026-12-01T04:03:32"}], "row_count": 10, "source": "localdb:margin_daily", "params_used": null, "data_date": "2026-11-27", "generated_at": "2026-12-01T05:32:13+08:00", "expires_at": "2026-11-30T18:00:00+08:00", "stale_after_hours": 24, "status": "pending", "hours_overdue": 11.54, "color": "amber"}</script>
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+
+  function stored(key, value) {
+    try {
+      if (value === undefined) return sessionStorage.getItem(key);
+      if (value === null) sessionStorage.removeItem(key);
+      else sessionStorage.setItem(key, value);
+    } catch (e) { /* 隐私模式可能禁用 */ }
+    return null;
+  }
+
+  function parseBootstrap() {
+    var el = $("bootstrap");
+    if (!el) return null;
+    var text = (el.textContent || "").trim();
+    if (!text || text === "null") return null;
+    try { return JSON.parse(text); } catch (e) { return null; }
+  }
+
+  // 用 expires_at 与当前时间重算状态：离线打开时缓存里的 status 会过时，
+  // 但 expires_at + stale_after_hours 足以得到正确颜色。
+  function statusAt(expiresAt, staleAfterHours, now) {
+    if (!expiresAt) return "gray";
+    var exp = new Date(expiresAt);
+    if (isNaN(exp.getTime())) return "gray";
+    var hours = (now - exp) / 3600000;
+    if (hours <= 0) return "fresh";
+    if (hours <= (staleAfterHours || 24)) return "pending";
+    return "stale";
+  }
+
+  var LABEL = { fresh: "最新", pending: "待更新", stale: "已过期", gray: "未知" };
+
+  function fmtTime(iso) {
+    if (!iso) return "—";
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return iso;
+    var p = function (n) { return (n < 10 ? "0" : "") + n; };
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) +
+           " " + p(d.getHours()) + ":" + p(d.getMinutes());
+  }
+
+  function fmtCell(v) {
+    if (v === null || v === undefined) return "";
+    if (typeof v === "number") {
+      return Math.abs(v) >= 10000 ? v.toLocaleString("zh-CN", { maximumFractionDigits: 2 })
+                                  : String(Math.round(v * 100) / 100);
+    }
+    if (typeof v === "object") return JSON.stringify(v).slice(0, 80);
+    return String(v);
+  }
+
+  function render(payload) {
+    if (!payload || !payload.ok) {
+      $("table-box").innerHTML = '<div class="empty">没有可显示的数据</div>';
+      return;
+    }
+    var rows = payload.rows || [];
+    $("title").textContent = payload.title || payload.dataset || "DataHub 数据页";
+    $("source").textContent = payload.source ? "来源：" + payload.source : "";
+    $("data-date").textContent = payload.data_date || "—";
+    $("expires-at").textContent = fmtTime(payload.expires_at);
+    $("generated-at").textContent = fmtTime(payload.generated_at);
+
+    var status = statusAt(payload.expires_at, payload.stale_after_hours, Date.now());
+    var chip = $("status-chip");
+    chip.className = "chip " + status;
+    $("status-dot").className = "dot " + status;
+    $("status-text").textContent = LABEL[status];
+
+    if (!rows.length) {
+      $("table-box").innerHTML = '<div class="empty">该数据集当前没有记录</div>';
+      return;
+    }
+    var cols = Object.keys(rows[0]);
+    var html = ["<table><thead><tr>"];
+    cols.forEach(function (c) { html.push("<th>" + c + "</th>"); });
+    html.push("</tr></thead><tbody>");
+    rows.forEach(function (r) {
+      html.push("<tr>");
+      cols.forEach(function (c) { html.push("<td>" + fmtCell(r[c]) + "</td>"); });
+      html.push("</tr>");
+    });
+    html.push("</tbody></table>");
+    $("table-box").innerHTML = html.join("");
+  }
+
+  function msg(text, isErr) {
+    var el = $("msg");
+    el.textContent = text || "";
+    el.className = "msg" + (isErr ? " err" : "");
+  }
+
+  function currentConfig() {
+    var base = ($("api-base").value || "").trim().replace(/\/+$/, "");
+    var token = ($("token").value || "").trim();
+    if (!base) base = stored("dh_api_base") || "";
+    if (!token) token = stored("dh_token") || "";
+    return { base: base, token: token };
+  }
+
+  function refresh() {
+    var cfg = currentConfig();
+    var payload = parseBootstrap();
+    var ds = (payload && payload.dataset) || "margin_daily";
+
+    if (!cfg.base || !cfg.token) {
+      if (!payload) {
+        msg("还没有数据：请填地址与令牌后点刷新，或用导出版打开本文件。", true);
+      } else {
+        msg("显示离线缓存；填地址与令牌可拉取最新数据。");
+      }
+      return;
+    }
+    var url = cfg.base + "/api/data/" + encodeURIComponent(ds);
+    msg("正在刷新…");
+    fetch(url, { headers: { "Authorization": "Bearer " + cfg.token } })
+      .then(function (res) {
+        return res.json().then(function (body) { return { code: res.status, body: body }; });
+      })
+      .then(function (r) {
+        if (r.code !== 200 || !r.body.ok) {
+          throw new Error((r.body && r.body.error) || ("HTTP " + r.code));
+        }
+        render(r.body);
+        try {
+          localStorage.setItem("dh_last_ok", new Date().toISOString());
+        } catch (e) { /* ignore */ }
+        msg("已刷新 · " + fmtTime(new Date().toISOString()));
+      })
+      .catch(function (err) {
+        // 刷新失败不白屏：保留已渲染的缓存，只提示
+        msg("刷新失败（" + err.message + "），继续显示缓存数据。", true);
+      });
+  }
+
+  function bootstrap() {
+    var saved = {
+      base: stored("dh_api_base") || localStorage.getItem("dh_api_base") || "",
+      token: stored("dh_token") || ""
+    };
+    $("api-base").value = saved.base || (location.protocol.startsWith("http") ? location.origin : "");
+    $("token").value = saved.token;
+
+    var payload = parseBootstrap();
+    if (payload) render(payload);
+    else msg("等待取数…");
+
+    // 有缓存就先上色，随后自动尝试刷新（失败则保留缓存）
+    if (payload || (currentConfig().base && currentConfig().token)) refresh();
+  }
+
+  $("refresh").addEventListener("click", refresh);
+  $("save-token").addEventListener("click", function () {
+    var cfg = currentConfig();
+    stored("dh_token", cfg.token || null);
+    stored("dh_api_base", cfg.base || null);
+    try { localStorage.setItem("dh_api_base", cfg.base || ""); } catch (e) {}
+    msg("令牌已记住（关闭浏览器即失效）");
+  });
+  $("clear-token").addEventListener("click", function () {
+    $("token").value = "";
+    stored("dh_token", null);
+    msg("令牌已清除");
+  });
+
+  bootstrap();
+})();
+</script>
+</body>
+</html>
