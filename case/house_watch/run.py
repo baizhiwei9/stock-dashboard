@@ -48,6 +48,8 @@ except ImportError as exc:                      # 部署机没装 datahub 时给
 CITY_MAP = {"BJ": ("北京", "北京存量房网签（不含商业）"),
             "SH": ("上海", "上海二手网签（含商业车位）")}
 WATCH = tuple(CITY_MAP)
+#: 新房（商品房）成交面积：统计局月报在 house 库里的键
+STAT_AREA_KEY = {"北京": "bj_stat", "上海": "sh_stat"}
 VWAP_WINDOW = 12
 OVERBOUGHT = (80.0, 100.0)          # K ≥80 或 J ≥100 视为超买
 OVERSOLD = (20.0, 0.0)
@@ -196,6 +198,92 @@ def signal_items(city, label, months, level, bands, k, d, j, dif, dea, hist):
     return out
 
 
+# ────────────────────────────── 商品房 vs 二手房
+def _stat_area(city):
+    """统计局 1-N 月累计商品房销售面积（万㎡）。期次少、不连续就按有的给，不补。"""
+    rows = []
+    try:
+        db = house.store.load(STAT_AREA_KEY[city], "monthly") or {}
+    except Exception:
+        db = {}
+    for period in sorted(db):
+        r = db[period] or {}
+        if r.get("sales") is None:
+            continue
+        rows.append({"period": str(r.get("period") or period),
+                     "wan_m2": float(r["sales"]), "yoy": r.get("sales_yoy")})
+    return rows
+
+
+def _weekly_area(code, weeks=12):
+    """网签周度成交（面积/套数）；不满周带 partial 标记，不冒充整周。"""
+    try:
+        rows = house.weekly(code, weeks=weeks)
+    except Exception:
+        return []
+    return [{"label": w.get("label"), "start": w.get("start"), "end": w.get("end"),
+             "days": w.get("days"), "deals": w.get("deals"), "area": w.get("area"),
+             "partial": w.get("partial")} for w in (rows or [])]
+
+
+def _price_series(city, kind):
+    """房天下月度价格（kind: new 新房成交均价 / old 二手挂牌参考均价）。"""
+    try:
+        ser = house.fj_price_series(city, kind=kind)
+    except Exception:
+        return []
+    return [{"month": m, "price": v, "mom": mom, "yoy": yoy}
+            for m, v, mom, yoy in (ser or [])]
+
+
+def compare_block():
+    """商品房（新房）vs 二手房：成交面积与价格，供出图侧画趋势对照。
+
+    两条腿口径不同，**不相加、不换算成同一口径**：
+    - 面积：上海有真周序列（二手 ``SH`` / 一手 ``SH_NEW``，网签按自然周聚合）；
+      北京官方只报最新一日 + 当月累计，周/月二手成交缺源，改给统计局 1-N 月
+      累计商品房销售面积（期次少，柱状、不连线）；
+    - 价格：房天下月度序列 —— 新房=商品住宅成交均价，二手=挂牌房源参考均价（非成交价）。
+    缺源就留空并写进 ``notes``，出图侧画「无数据」，不拿别的源补位。
+    """
+    blk = {"area": {}, "price": {}, "notes": []}
+
+    sh_new, sh_old = _weekly_area("SH_NEW"), _weekly_area("SH")
+    if sh_new or sh_old:
+        blk["area"]["上海"] = {
+            "kind": "weekly", "unit": "㎡", "new": sh_new, "old": sh_old,
+            "basis": "网签周度（二手含商业车位；一手=上海一手房网签）"}
+
+    bj_stat, bj_day = _stat_area("北京"), {}
+    try:
+        db = house.store.load("BJ", "daily") or {}
+        if db:
+            day = sorted(db)[-1]
+            bj_day = {"date": day, **(db[day] or {})}
+    except Exception:
+        bj_day = {}
+    if bj_stat or bj_day:
+        blk["area"]["北京"] = {
+            "kind": "mixed", "unit": "万㎡/㎡",
+            "new_monthly": bj_stat, "old_latest_day": bj_day,
+            "basis": "新房=统计局 1-N 月累计商品房销售面积（万㎡）；"
+                     "二手=存量房网签，官方只报最新一日（㎡）"}
+        blk["notes"].append("北京二手成交周/月序列缺源（官方只给最新一日），"
+                            "不拿日频凑周；新房面积仅 %d 期累计口径" % len(bj_stat))
+
+    for city in ("北京", "上海"):
+        new, old = _price_series(city, "new"), _price_series(city, "old")
+        if not (new or old):
+            continue
+        blk["price"][city] = {
+            "new": new, "old": old,
+            "basis": "新房=房天下商品住宅成交均价；二手=房天下全网挂牌房源参考均价（非成交价）"}
+
+    blk["notes"].append("面积与价格频率不同：面积看周度网签（上海）或统计局累计（北京），"
+                        "价格看月度；两城口径不同，不可横比")
+    return blk
+
+
 # ────────────────────────────── 快照
 def build_snapshot(threshold=10.0, with_index=True, with_creprice=True, verbose=False):
     asof = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -258,6 +346,7 @@ def build_snapshot(threshold=10.0, with_index=True, with_creprice=True, verbose=
         snap["alerts"].extend(change_items(code, label, basis, threshold, weekly, hist))
         snap["signals"].extend(signal_items(code, label, months, level, bands,
                                             k, d, j, dif, dea, hist_h))
+    snap["compare"] = compare_block()
     snap["steps"] = {k: (v if not isinstance(v, dict) else
                          {"ok": v.get("ok"), "error": v.get("error")})
                      for k, v in steps.items()}
@@ -297,6 +386,48 @@ def render_report(snap):
     lines.append("## 技术信号")
     lines += ["- %s %s：%s" % (s["label"], s["period"], s["text"])
               for s in snap["signals"]] or ["- 无"]
+    lines.append("")
+    lines.append("## 商品房 vs 二手房")
+    cmp = snap.get("compare") or {}
+    area = cmp.get("area") or {}
+    for city in ("北京", "上海"):
+        a = area.get(city) or {}
+        if a.get("kind") == "weekly":
+            old = [w for w in a.get("old") or [] if not w.get("partial") and w.get("area")]
+            new = [w for w in a.get("new") or [] if not w.get("partial") and w.get("area")]
+            if old:
+                lines.append("- %s二手周成交：%s　%.2f 万㎡（%s 套）"
+                             % (city, old[-1]["label"], old[-1]["area"] / 1e4,
+                                format(old[-1].get("deals") or 0, ",")))
+            if new:
+                lines.append("- %s一手周成交：%s　%.2f 万㎡（%s 套）"
+                             % (city, new[-1]["label"], new[-1]["area"] / 1e4,
+                                format(new[-1].get("deals") or 0, ",")))
+        elif a:
+            nm = a.get("new_monthly") or []
+            if nm:
+                lines.append("- %s商品房累计销售面积：%s　%.2f 万㎡（同比 %s）"
+                             % (city, nm[-1]["period"], nm[-1]["wan_m2"],
+                                "-" if nm[-1].get("yoy") is None
+                                else "%+.1f%%" % nm[-1]["yoy"]))
+            day = a.get("old_latest_day") or {}
+            if day.get("area"):
+                lines.append("- %s二手网签（仅最新一日，%s）：%.2f 万㎡（%s 套）"
+                             % (city, day.get("date"), day["area"] / 1e4,
+                                format(day.get("deals") or 0, ",")))
+    price = cmp.get("price") or {}
+    for city in ("北京", "上海"):
+        p = price.get(city) or {}
+        for kind, label in (("new", "新房成交均价"), ("old", "二手挂牌参考均价")):
+            rows = p.get(kind) or []
+            if rows:
+                lines.append("- %s%s（%s）：%s 元/㎡"
+                             % (city, label, rows[-1]["month"],
+                                format(int(rows[-1]["price"]), ",")))
+    if not (area or price):
+        lines.append("- 无（统计局/房天下源未取到）")
+    for n in cmp.get("notes") or []:
+        lines.append("- 口径：%s" % n)
     lines.append("")
     lines.append("## 口径")
     lines.append("- 成交=网签（北京不含商业、上海含商业车位，京沪不可横比）；网签无成交金额，推不出成交单价。")
