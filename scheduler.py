@@ -31,6 +31,11 @@ HTTP 服务，让管理页面能查状态、启停模块、立刻跑一次、改
   sched: {"mode":"daily","at":"21:00","weekdays":[1,2,3,4,5]}   ISO：1=周一 … 7=周日
   at 也可写数组表示一天多个时间点：{"at":["07:50","19:55"]}（早报 + 晚报）
   depends: ["macro", ...]  这些模块在跑时先等它们跑完
+
+常驻服务（task.json 的 web.serve）：
+  web.serve = {"cmd": "{PYTHON} -u web/app.py", "port": 10110}
+  调度器起来就拉起，退出按 5/15/60/180 秒退避重启；不进队列、不受 timeout、
+  不看任务的 enabled（要停用走 off）。scheduler.py status 里有单独的「常驻服务」段。
 """
 
 import copy
@@ -38,7 +43,9 @@ import json
 import os
 import random
 import re
+import shlex
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -157,6 +164,7 @@ ORPHANS = {}            # key -> pid：调度器被杀后仍存活的子进程�
 
 LOCK = threading.RLock()
 PROCS = {}             # key -> {proc, started, slot, logf}
+SERVICES = {}          # key -> {proc, started, spec, logf}：web.serve 声明的常驻服务
 _STOP = threading.Event()
 
 # case 任务配置错误只在「首次发现」或「错误内容变了」时告警一次：
@@ -1116,6 +1124,226 @@ def _health_record(key, rc, m, err=None, force=False):
         return {"ok": False, "recorded": False, "reason": reason, "datahub_root": dh}
 
 
+# ─────────────────── 常驻服务（task.json 的 web.serve） ───────────────────
+# 「到点跑一次」和「一直占着端口、持有登录态」是两件不同的事，混进 sched 会互相拖累：
+# sched 有 slot 去重、timeout 强杀、串行队列占名额，这三条对常驻服务全是错的。
+# 所以 web.serve 走单独一条通道：不进队列、不受 timeout，只负责活着。
+SVC_BACKOFF = (5, 15, 60, 180)   # 异常退出后的重启等待（秒），逐次递增，到上限就固定
+SVC_OK_UPTIME = 600              # 跑满 10 分钟再退出算健康退出：不计失败、不等退避
+SVC_RETRY = {}                   # key -> (连续失败次数, 允许下次启动的 epoch 秒)
+
+
+def _svc_spec(m):
+    """task.json 的 web.serve → 常驻服务规格；没声明或写错返回 None。
+
+    刻意不看模块的 enabled：私有任务为防误发消息常年 enabled=false，而服务是
+    「页面要用」，跟「到点跑」无关。要停服务走 scheduler.py off（会记住人工停用）。
+    """
+    web = m.get("web")
+    if not isinstance(web, dict):
+        return None
+    s = web.get("serve")
+    if not isinstance(s, dict) or s.get("enabled") is False:
+        return None
+    cmd = str(s.get("cmd") or "").strip()
+    if not cmd:
+        return None
+    base = str(m.get("cwd") or HERE)
+    cwd = str(s.get("cwd") or "").strip() or base
+    if not os.path.isabs(cwd):
+        cwd = os.path.normpath(os.path.join(base, cwd))
+    return {"cmd": cmd.replace("{PYTHON}", shlex.quote(sys.executable)),
+            "cwd": cwd,
+            "port": s.get("port")}
+
+
+def _svc_log_path(key):
+    return os.path.join(LOG_DIR, "%s_service.log" % key)
+
+
+def _port_busy(port):
+    """端口已有人监听就返回 True。
+
+    手工起过一份实例时端口是占着的：这时再 spawn 只会立刻失败，然后按退避反复重试，
+    日志刷满「端口占用」却看不出是谁占的。先探一下，把「已有实例在跑」当正常状态
+    记进 state 不再空转 —— 但绝不抢端口、也绝不杀掉别人的进程。
+    """
+    try:
+        p = int(port)
+    except (TypeError, ValueError):
+        return False
+    sk = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sk.settimeout(0.3)
+    try:
+        return sk.connect_ex(("127.0.0.1", p)) == 0
+    except OSError:
+        return False
+    finally:
+        sk.close()
+
+
+def _svc_start(key, spec, st):
+    with LOCK:
+        if key in SERVICES:
+            return False
+        if _port_busy(spec.get("port")):
+            ss = st.setdefault("services", {}).setdefault(key, {})
+            ss.update({"running": False, "pid": None,
+                       "note": "端口 %s 已有进程监听（多为手工启动的实例），本调度器不再重复启动"
+                               % spec.get("port")})
+            save_state(st)
+            log("常驻服务 %s：端口 %s 已在监听，本轮不启动" % (key, spec.get("port")))
+            return False
+        os.makedirs(LOG_DIR, exist_ok=True)
+        logp = _svc_log_path(key)
+        _rotate_log(logp)                 # 常驻服务日志长得比单次任务快，同样要轮转
+        f = open(logp, "ab")
+        now = datetime.now()
+        f.write(("\n" + "=" * 72 + "\n[%s] 启动常驻服务 %s\n[cmd] %s\n[cwd] %s\n"
+                 % (now.strftime("%Y-%m-%d %H:%M:%S"), key, spec["cmd"],
+                    spec["cwd"])).encode())
+        f.flush()
+        try:
+            p = subprocess.Popen(spec["cmd"], shell=True, executable="/bin/bash",
+                                 cwd=spec["cwd"], stdout=f,
+                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                 start_new_session=True)
+        except OSError as e:
+            f.write(("启动失败: %s\n" % e).encode())
+            f.close()
+            ss = st.setdefault("services", {}).setdefault(key, {})
+            ss.update({"running": False, "pid": None, "last_status": "fail",
+                       "exit": -1, "note": "启动失败: %s" % e})
+            save_state(st)
+            log("常驻服务 %s 启动失败：%s" % (key, e))
+            return False
+        SERVICES[key] = {"proc": p, "started": now, "spec": spec, "logf": f}
+        ss = st.setdefault("services", {}).setdefault(key, {})
+        ss.update({"running": True, "pid": p.pid, "port": spec.get("port"),
+                   "cmd": spec["cmd"],
+                   "started": now.strftime("%Y-%m-%d %H:%M:%S"),
+                   "last_status": "running", "note": ""})
+        save_state(st)
+    log("常驻服务 %s 启动 pid=%d（端口 %s）" % (key, p.pid, spec.get("port") or "-"))
+    return True
+
+
+def _svc_reap(key, rc, st):
+    """常驻服务退出了：记状态、按退避排下一次重启。"""
+    with LOCK:
+        rec = SERVICES.pop(key, None)
+    if not rec:
+        return
+    dur = (datetime.now() - rec["started"]).total_seconds()
+    try:
+        rec["logf"].write(("[%s] 常驻服务退出 exit=%s 运行 %.1fs\n"
+                           % (datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                              rc, dur)).encode())
+        rec["logf"].close()
+    except OSError:
+        pass
+    healthy = dur >= SVC_OK_UPTIME
+    fails = 0 if healthy else SVC_RETRY.get(key, (0, 0))[0] + 1
+    delay = 0 if healthy else SVC_BACKOFF[min(fails, len(SVC_BACKOFF)) - 1]
+    SVC_RETRY[key] = (fails, time.time() + delay)
+    with LOCK:
+        ss = st.setdefault("services", {}).setdefault(key, {})
+        ss.update({"running": False, "pid": None, "exit": rc, "uptime": round(dur, 1),
+                   "last_status": "ok" if healthy else "fail",
+                   "fails": fails, "restarts": (ss.get("restarts") or 0) + 1,
+                   "note": "" if healthy else
+                           "异常退出 exit=%s（只活了 %.0fs），%d 秒后重启；连续失败 %d 次"
+                           % (rc, dur, delay, fails)})
+        save_state(st)
+    log("常驻服务 %s 退出 exit=%s 运行 %.1fs%s" % (
+        key, rc, dur, "" if healthy else "，连续失败 %d 次，%d 秒后重启" % (fails, delay)))
+
+
+def _svc_stop(key, st, why=""):
+    """停掉一个常驻服务（人工停用 / 声明被撤销 / 调度器退出前的统一收口）。"""
+    with LOCK:
+        rec = SERVICES.pop(key, None)
+    if rec:
+        try:
+            _kill_tree(rec["proc"])
+        except OSError:
+            pass
+        try:
+            rec["logf"].write(("[%s] 停止常驻服务：%s\n"
+                               % (_now_s(), why or "手动")).encode())
+            rec["logf"].close()
+        except OSError:
+            pass
+    with LOCK:
+        ss = st.setdefault("services", {}).setdefault(key, {})
+        ss.update({"running": False, "pid": None,
+                   "last_status": "stopped", "note": why or "手动停止"})
+        save_state(st)
+    if rec:
+        log("常驻服务 %s 已停止（%s）" % (key, why or "手动"))
+
+
+def _stop_services():
+    """调度器退出时把常驻服务一起收掉。
+
+    它们占着端口，留给下一个实例只会互相打架；登录态落盘在任务自己目录
+    （xq_watch 是 data/xq_state.json），重启调度器不必重新扫码。
+    """
+    for key in list(SERVICES.keys()):
+        rec = SERVICES.pop(key, None)
+        if not rec:
+            continue
+        try:
+            _kill_tree(rec["proc"])
+        except OSError:
+            pass
+        try:
+            rec["logf"].close()
+        except OSError:
+            pass
+    try:
+        st = load_state()
+        for _k, ss in (st.get("services") or {}).items():
+            if ss.get("running") or ss.get("pid"):
+                ss.update({"running": False, "pid": None,
+                           "note": "调度器退出，服务随之停止"})
+        save_state(st)
+    except Exception:                                     # noqa: BLE001
+        pass
+
+
+def _tick_services(mods, st):
+    """每 tick 把常驻服务看住：该起的起、退了的按退避重启、声明撤了/人工停了就收掉。"""
+    st.setdefault("services", {})
+    specs = {}
+    for key, m in mods.items():
+        spec = _svc_spec(m)
+        if spec:
+            specs[key] = spec
+    # ① 声明被撤销（或本次 SD_ONLY 没选中）的服务要收掉，否则改完配置进程还在跑
+    for key in list(SERVICES.keys()):
+        if key not in specs:
+            _svc_stop(key, st, why="web.serve 已撤销")
+    # ② 已退出的回收 —— 常驻服务不设 timeout：跑多久都算正常
+    for key in list(SERVICES.keys()):
+        rec = SERVICES.get(key)
+        if not rec:
+            continue
+        rc = rec["proc"].poll()
+        if rc is None:
+            continue
+        _svc_reap(key, rc, st)
+    # ③ 该起的起：人工停用过的不动，退避没到点的等下一个 tick
+    for key, spec in specs.items():
+        if key in SERVICES:
+            continue
+        if (st["services"].get(key) or {}).get("stopped_by_user"):
+            continue
+        if SVC_RETRY.get(key, (0, 0))[1] > time.time():
+            continue
+        _svc_start(key, spec, st)
+
+
 def spawn(key, m, slot, st, pulled=False):
     """起一个模块子进程。已在跑就返回 False（防 tick 与 HTTP 线程双起）。
 
@@ -1199,6 +1427,9 @@ def tick():
     # SD_ONLY：本次进程只调度白名单里的任务。过滤只在这一层，spawn/手动 run 不受影响；
     # 被排除的任务也不参与队列名额计算，避免它们「占着位置但不跑」。
     mods = _apply_only(mods)
+
+    # ⓪ 常驻服务：web.serve 声明的进程不看 sched、不进队列、不设 timeout，只管活着
+    _tick_services(mods, st)
 
     # ① 回收已结束 / 超时的进程
     for key in list(PROCS.keys()):
@@ -1477,6 +1708,7 @@ class Handler(BaseHTTPRequestHandler):
                 "scheduler": st.get("scheduler") or {},
                 "only": list(only_keys()),
                 "modules": mods,
+                "services": st.get("services") or {},
                 "sections": (load_sections().get("sections") or [])}
 
     # ── GET ──
@@ -1948,6 +2180,21 @@ def cmd_status():
                ("⊘" if excluded else ("✓" if on else "✗")) + " " + state[:7],
                ("%ss" % ms["duration"]) if ms.get("duration") else "—",
                ",".join(m.get("domains") or []) or "—"))
+    svcs = st.get("services") or {}
+    if svcs:
+        print()
+        print("  常驻服务（task.json 的 web.serve：不进队列、不受 timeout）")
+        print("  %-11s %-6s %-20s %-8s %s"
+              % ("KEY", "端口", "启动", "已运行", "状态 / 说明"))
+        print("  " + "-" * 96)
+        _nowdt = datetime.now()
+        for _k, _ss in svcs.items():
+            _rec = SERVICES.get(_k)
+            _up = ("%ds" % round((_nowdt - _rec["started"]).total_seconds())) if _rec else "—"
+            _state = "运行中" if _rec else (_ss.get("last_status") or "未跑")
+            print("  %-11s %-6s %-20s %-8s %s" % (
+                _k, _ss.get("port") or "—", _ss.get("started") or "—", _up,
+                (_state + " " + (_ss.get("note") or ""))[:60]))
     return 0
 
 
@@ -1970,6 +2217,16 @@ def cmd_toggle(key, on):
     if not set_enabled(key, on):
         print("没有这个模块：%s" % key)
         return 1
+    # 常驻服务跟着人走：off 要真把它停掉，并记住「人工停用」，否则下一个 tick 又拉起来；
+    # on 清掉这个标记，等 tick 重新拉起。
+    st = load_state()
+    _mod = next((m for m in all_modules(force=True) if m.get("key") == key), None)
+    if _mod is not None and _svc_spec(_mod):
+        ss = st.setdefault("services", {}).setdefault(key, {})
+        ss["stopped_by_user"] = not on
+        save_state(st)
+        if not on:
+            _svc_stop(key, st, why="人工停用（scheduler.py off）")
     print("%s → %s" % (key, "启用" if on else "停用"))
     return 0
 
@@ -2002,6 +2259,7 @@ def _daemon():
                 _kill_tree(PROCS[k]["proc"])
             except OSError:
                 pass
+        _stop_services()          # 常驻服务也占端口，退出时一并收掉
         try:
             os.unlink(PID_PATH)
         except OSError:
@@ -2025,6 +2283,7 @@ def cmd_fg():
     except KeyboardInterrupt:
         _STOP.set()
     finally:
+        _stop_services()
         try:
             os.unlink(PID_PATH)
         except OSError:
