@@ -32,6 +32,9 @@ try:
     from wsenv import WS                     # case/_shared/wide_ens_lib/wsenv.py
 except ImportError:                              # 单独拷出去跑时退到文件所在仓根
     WS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# 2026-12-01：原先这里用「文件往上两级」当 WS（= wide_ens_lib 根），而 wsenv.cache_root()
+# 是 wide_ens_lib/cache；两套口径并存 → RAW 指到 lib/.cache/... 恒缺文件，
+# wide_t1 的 render 因此永远 FileNotFoundError。统一以 wsenv.WS 为准（一行不改下游）。
 OUT = os.path.join(WS, '.cache/chan_zs_t1')
 RAW = os.path.join(WS, '.cache/weekly_forecast/raw')
 
