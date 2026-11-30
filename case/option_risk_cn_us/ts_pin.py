@@ -43,5 +43,10 @@ def call(func, *args, retries=6, **kwargs):
 
 
 def init():
+    # 2026-12-01：case 迁仓后本目录没有 ts_config，统一实现放在 case/_lib。
+    import os as _os
+    _lib = _os.path.normpath(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "_lib"))
+    if _lib not in sys.path:
+        sys.path.insert(0, _lib)
     from ts_config import init_tushare
     return init_tushare()

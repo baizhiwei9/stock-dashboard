@@ -140,6 +140,12 @@ def main():
 
 def im_basis(win, closes, dts):
     """IM 各月年化基差: 当月/次月/当季 + 远月贴水 Z"""
+    # 2026-12-01：IM 期指实盘/合约元数据由东财实时链路产出，当日取数常失败；
+    # 缺文件时把「IM 贴水」段降级为 None（调用处已能承接），不拖垮整条链路。
+    for _fn in ("fut_im_month_hist.json", "fut_basic_im_month.json"):
+        if not os.path.isfile(os.path.join(D, _fn)):
+            print("[warn] 缺 %s，IM 基差段跳过" % _fn, flush=True)
+            return None
     hist = pd.read_json(os.path.join(D, "fut_im_month_hist.json"), orient="records")
     hist["trade_date"] = hist["trade_date"].astype(str)
     basic = pd.read_json(os.path.join(D, "fut_basic_im_month.json"), orient="records")
