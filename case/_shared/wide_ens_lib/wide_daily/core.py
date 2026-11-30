@@ -53,22 +53,16 @@ def rsi(s, n=14):
 
 
 def load_index(fn):
-    p = os.path.join(RAW, fn)
-    if not os.path.exists(p):
-        return None
-    d = pd.read_csv(p, dtype={'trade_date': str})
-    d['trade_date'] = pd.to_datetime(d['trade_date'], format='%Y%m%d', errors='coerce')
-    d = d.dropna(subset=['trade_date']).set_index('trade_date').sort_index()
-    d = d[~d.index.duplicated(keep='last')]
-    return d
+    # 2026-12-01 去 CSV：读数据层 index_daily（库空时 datastore 一次性迁移历史 csv）
+    import datastore
+    d = datastore.load_index(fn)
+    return d if len(d) else None
 
 
 def load_macro():
     """利差/QVIX 因子（可缺失，缺失则该组特征为 NaN → 填 0）"""
-    p = os.path.join(RAW, 'spread_factors.csv')
-    if not os.path.exists(p):
-        return pd.DataFrame()
-    return pd.read_csv(p, index_col=0, parse_dates=True)
+    import datastore
+    return datastore.load_feat_wide('spread_factors.csv')
 
 
 MACRO_COLS = ['ts_10y1y', 'ts_10y1y_p250', 'cn_cs_3y', 'cn_cs_3y_p250',

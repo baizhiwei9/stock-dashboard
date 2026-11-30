@@ -127,13 +127,14 @@ def fetch_index_csv(start="20130101", end="", force=False) -> dict:
             continue
         sub = sub.sort_values("trade_date")
         cols = [c for c in need if c in sub.columns]
-        p = os.path.join(raw_dir(), fn)
-        sub[cols].to_csv(p, index=False)
+        # 2026-12-01 去 CSV：直接落数据层（wide_ens.db 的 index_daily），不再写 raw csv
+        import datastore as _DS
+        _DS.save_index(code, sub[cols])
         out["ok"] += 1
         out["files"].append(fn)
         out["dates"][fn] = str(sub["trade_date"].iloc[-1])
-        print("  [idx] %-16s %5d 行 → %s（末年 %s）"
-              % (fn, len(sub), os.path.basename(p), out["dates"][fn]))
+        print("  [idx] %-16s %5d 行 → index_daily(%s)（末年 %s）"
+              % (fn, len(sub), code, out["dates"][fn]))
     return out
 
 
@@ -159,12 +160,12 @@ def fetch_spread_factors() -> dict:
     for c in list(F.columns):
         if c.endswith("_10y") or c in ("ts_10y1y", "cn_cs_3y", "us_cs_baa10y"):
             F[c + "_p250"] = F[c].rolling(250, min_periods=60).rank(pct=True)
-    p = os.path.join(raw_dir(), "spread_factors.csv")
-    F.index.name = "date"
-    F.to_csv(p)
-    print("  [spread] %d 列 → %s（%s ~ %s），缺列：%s"
-          % (len(F.columns), os.path.basename(p), F.index[0].date(),
-             F.index[-1].date(), ",".join(SPREAD_MISSING)))
+    # 2026-12-01 去 CSV：落数据层 feat 表（series_id = "spread_factors|<列名>"）
+    import datastore as _DS
+    _DS.save_feat_wide(F, prefix="spread_factors|")
+    print("  [spread] %d 列 → feat(spread_factors)（%s ~ %s），缺列：%s"
+          % (len(F.columns), F.index[0].date(), F.index[-1].date(),
+             ",".join(SPREAD_MISSING)))
     return {"cols": list(F.columns), "missing": list(SPREAD_MISSING),
             "n": len(F), "last": str(F.index[-1].date())}
 
@@ -239,11 +240,11 @@ def fetch_cross_market() -> dict:
         return {"cols": 0, "tags": [], "note": "DataHub 跨市场序列全不可用"}
     F = pd.concat(frames, axis=1).sort_index()
     F.index.name = "trade_date"
-    p = os.path.join(raw_dir(), "cross_market_factors.csv")
-    F.to_csv(p, date_format="%Y-%m-%d")
-    print("  [xm] %d 列 / %d 个市场 → %s（%s ~ %s）"
-          % (len(F.columns), len(tags), os.path.basename(p),
-             F.index[0].date(), F.index[-1].date()))
+    # 2026-12-01 去 CSV：落数据层 feat 表（series_id = "cross_market_factors|<列名>"）
+    import datastore as _DS
+    _DS.save_feat_wide(F, prefix="cross_market_factors|")
+    print("  [xm] %d 列 / %d 个市场 → feat(cross_market_factors)（%s ~ %s）"
+          % (len(F.columns), len(tags), F.index[0].date(), F.index[-1].date()))
     return {"cols": len(F.columns), "tags": tags, "n": len(F),
             "last": str(F.index[-1].date()),
             "missing_markets": ["a50", "hsi", "hstech", "kweb", "fxi", "cqqq"]}

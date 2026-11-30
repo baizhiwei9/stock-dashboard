@@ -53,7 +53,10 @@ AC_GATE = 0.10
 
 
 def load_raw(fn):
-    d = pd.read_csv(os.path.join(RAW, fn), dtype={'trade_date': str})
+    # 2026-12-01 去 CSV：改读数据层（<WS>/.cache/wide_ens.db 的 index_daily），
+    # 库空时 datastore 会把历史 csv 迁一次再读，之后只走库。
+    import datastore
+    d = datastore.load_index_raw(fn)
     # 2026-11-30：取数侧换了数据源后，列名可能是中文或只有收盘价，
     # 直接 raw['high'] 会 KeyError（wide_t1 render 即此因）。这里统一折算：
     # 中文列名 → 英文；缺 high/low 时用 close 代替（保守，不改变走势判断）。
@@ -120,9 +123,11 @@ def main():
         high = pd.to_numeric(raw['high'], errors='coerce').astype(float)
         low = pd.to_numeric(raw['low'], errors='coerce').astype(float)
 
-        # panel（含历史 pred）
-        p = os.path.join(OUT, 'panel_%s.csv' % nm)
-        panel = pd.read_csv(p, index_col=0, parse_dates=True)
+        # panel（含历史 pred）—— 2026-12-01 去 CSV：读数据层 panel 表
+        import datastore
+        panel = datastore.load_panel(nm)
+        if not len(panel):
+            raise RuntimeError("panel_%s 在数据层没有记录（wide_ens.db 的 panel 表为空）" % nm)
 
         # 补算最新一天 pred
         pred_today, psd_today = np.nan, np.nan

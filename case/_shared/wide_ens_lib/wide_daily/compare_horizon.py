@@ -150,10 +150,11 @@ def main():
     for H in HORIZONS:
         result[H] = {}
         for code, name, fn in C.INDICES:
-            p = os.path.join(C.STATE_DIR, 'h%d_%s.csv' % (H, code))
-            if not os.path.exists(p):
+            # 2026-12-01 去 CSV：候选曲线读数据层 forecast 表（库空且磁盘有 h*_*.csv 时自动迁移）
+            import datastore
+            df = datastore.load_forecast(code, H)
+            if not len(df):
                 continue
-            df = pd.read_csv(p, index_col=0, parse_dates=True)
             gis = gate_stats(df, IS_LO, IS_HI, 25)
             goos = gate_stats(df, OOS_LO, OOS_HI, 15)
             # IS 选：p 最小且胜率>55% 且净收益>0

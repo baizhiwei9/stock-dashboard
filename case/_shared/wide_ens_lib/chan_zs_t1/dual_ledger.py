@@ -171,7 +171,9 @@ def build_hist_rows(nm):
     import pandas as pd
 
     fn = [f for f, n, _ in IDX if n == nm][0]
-    raw = pd.read_csv(os.path.join(RAW, fn), dtype={'trade_date': str})
+    # 2026-12-01 去 CSV：raw 与 panel 都读数据层（库空时 datastore 一次性迁移历史 csv）
+    import datastore
+    raw = datastore.load_index_raw(fn)
     raw['dt'] = pd.to_datetime(raw['trade_date'], format='%Y%m%d', errors='coerce')
     raw = raw.dropna(subset=['dt']).set_index('dt').sort_index()
     raw = raw[~raw.index.duplicated(keep='last')]
@@ -179,7 +181,9 @@ def build_hist_rows(nm):
     lr = np.log(c / c.shift(1))
     rv20 = lr.rolling(20).std()
 
-    p = pd.read_csv(os.path.join(OUT, 'panel_%s.csv' % nm), index_col=0, parse_dates=True)
+    p = datastore.load_panel(nm)
+    if not len(p):
+        raise RuntimeError("panel_%s 在数据层没有记录（wide_ens.db 的 panel 表为空）" % nm)
     p = p[~p.index.duplicated(keep='last')].sort_index()
     # ⚠️ panel 里的 chan/zd/zg/rel 是 chan_state.py（老 v1 口径）算的，与实盘 today_dual.py
     #    用的 zhongshu_v3.chan_v3 一致率只有 ~79%（实测沪深300 0.790 / 科创50 0.858）。

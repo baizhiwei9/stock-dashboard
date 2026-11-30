@@ -310,6 +310,17 @@ def emit(ctx):
         raise RuntimeError("emit 拿不到 render 结果")
     as_of = st.get("as_of") or ""
     stale = bool(st.get("stale"))          # 2026-12-01 历史数据 → quality=stale（页面标红+日期）
+    # 2026-12-01 兜底适配层（用户口径）：库是第一优先级；库里没有、靠 csv 兜底回填的批次
+    # 一律标黄色（quality=estimated），不冒充库内数据。
+    try:
+        import datastore as _DS
+        _fb = _DS.fallback_hits(hours=24)
+    except Exception:                                   # noqa: BLE001
+        _fb = []
+    if _fb:
+        ctx.warn("部分数据来自 csv 兜底",
+                 ["%d 个序列：%s" % (len(_fb), ",".join(_fb[:5])),
+                  "指标按 estimated 落库 → 页面标黄"], "warn")
     points = []
     for code in CODES:
         nm = NM[code]
@@ -320,7 +331,8 @@ def emit(ctx):
                            "name": "%s %s 最优模型" % (nm, "T+1" if h == "1" else "T+5"),
                            "value_text": cand or "",
                            "quality": ("stale" if (cand and stale)
-                                       else ("ok" if cand else "missing")),
+                                       else ("estimated" if (cand and _fb)
+                                             else ("ok" if cand else "missing"))),
                            "meta_json": {"mode": r.get("mode"),
                                          "status": r.get("status"),
                                          "oos_hit": (r.get("oos") or {}).get("hit"),

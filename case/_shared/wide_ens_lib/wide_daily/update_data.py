@@ -32,13 +32,14 @@ def ts_call(*a, **k):
 
 
 def update_index(fn, code, days=30):
-    p = os.path.join(C.RAW, fn)
-    old = None
-    if os.path.exists(p) and os.path.getsize(p) > 500:
-        old = pd.read_csv(p, dtype={'trade_date': str})
+    # 2026-12-01 去 CSV：增量起点与写回都走数据层（wide_ens.db 的 index_daily）
+    import datastore
+    old = datastore.load_index_raw(fn)
+    if old is not None and len(old):
         last = pd.to_datetime(old['trade_date'], format='%Y%m%d', errors='coerce').max()
         start = (last - pd.Timedelta(days=3)).strftime('%Y%m%d')
     else:
+        old = None
         start = '20130101'
     end = datetime.date.today().strftime('%Y%m%d')
     try:

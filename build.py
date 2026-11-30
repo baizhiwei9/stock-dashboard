@@ -398,8 +398,11 @@ def stale_tag(vv) -> str:
     slack = _FREQ_SLACK.get(f, 1)
     if q in ("stale", "estimated") or (gap is not None and gap > slack):
         d = html.escape(str(obs)[:10])
-        why = ("旧值回填" if q == "stale"
-               else ("估算值" if q == "estimated" else "落后 %d 天" % (gap or 0)))
+        if q == "estimated":
+            # 2026-12-01 用户口径：数据层没有、由 csv 兜底适配层回填 → 标黄（区别于历史标红）
+            return (' <em class="estimated" title="该指标来自 csv 兜底（数据库无记录），观测日 %s">'
+                    '兜底 %s</em>' % (d, d))
+        why = ("旧值回填" if q == "stale" else "落后 %d 天" % (gap or 0))
         return (' <em class="stale" title="该指标观测日 %s（%s），不是最新数据">'
                 '历史 %s</em>' % (d, why, d))
     return ""
@@ -531,8 +534,11 @@ def stale_obs_html(mkey: Optional[str], obs: Optional[str],
     ref = _FREQ_REF.get(f) or _PAGE_OBS
     gap = _obs_gap_days(o, ref) if ref else None
     if quality in ("stale", "estimated") or (gap is not None and gap > _FREQ_SLACK.get(f, 1)):
-        why = ("旧值回填" if quality == "stale"
-               else ("估算值" if quality == "estimated" else "落后 %d 天" % (gap or 0)))
+        if quality == "estimated":
+            # 2026-12-01：csv 兜底回填 → 黄色（与历史数据的红色区分）
+            return ('<em class="estimated" title="该观测日来自 csv 兜底（数据库无记录）">'
+                    '%s</em>' % html.escape(o))
+        why = ("旧值回填" if quality == "stale" else "落后 %d 天" % (gap or 0))
         return ('<em class="stale" title="该指标观测日 %s（%s），不是最新数据">'
                 '%s</em>' % (html.escape(o), why, html.escape(o)))
     return '<span class="sm">%s</span>' % html.escape(o)
@@ -1049,6 +1055,11 @@ nav.jump a:hover{border-color:var(--blue);color:var(--blue)}
 .stale{color:var(--up);font-style:normal;font-size:10.5px;line-height:1.4;
   margin-left:5px;padding:0 4px;border:1px solid rgba(255,77,94,.45);
   border-radius:3px;background:rgba(255,77,94,.12);white-space:nowrap;
+  font-family:ui-monospace,monospace;letter-spacing:.2px}
+/* 库无记录、由 csv 兜底适配层回填：值后黄色「兜底 YYYY-MM-DD」（2026-12-01 用户口径） */
+.estimated{color:#E6A23C;font-style:normal;font-size:10.5px;line-height:1.4;
+  margin-left:5px;padding:0 4px;border:1px solid rgba(230,162,60,.45);
+  border-radius:3px;background:rgba(230,162,60,.12);white-space:nowrap;
   font-family:ui-monospace,monospace;letter-spacing:.2px}
 /* 顶部数据新鲜度说明条：解释标红含义，避免被当成风险告警 */
 .fresh-bar{margin:0 0 14px;padding:9px 14px;background:rgba(255,77,94,.06);
