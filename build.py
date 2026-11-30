@@ -53,7 +53,7 @@ TREND_KEYS = ["trend.ma20_slope", "trend.ma60_dist", "trend.pct_20d", "trend.vol
 
 # 宏观 / 流动性 / 两融（全市场口径，security 用虚拟标的）
 MACRO_CN_KEYS = ["macro.m2_yoy", "macro.m1m2_scissor", "macro.gdp_yoy",
-                 "macro.cpi_yoy", "macro.ppi_yoy", "macro.tsf_inc", "macro.tsf_stock"]
+                 "macro.cpi_yoy", "macro.ppi_yoy", "macro.tsf_inc"]
 MACRO_GL_KEYS = ["macro.dxy", "macro.cnh", "macro.usdcny"]
 LIQ_KEYS = ["liquidity.dr001", "liquidity.dr007", "liquidity.shibor_3m",
             "liquidity.omo_net", "liquidity.gc001", "liquidity.cn10y",
@@ -131,6 +131,10 @@ LIB_TAB_DEF = [
         ("macro.rev.yoy", [""]), ("macro.ar.days", [""]),
         ("macro.inv.days", [""]), ("macro.inv.real", [""]),
         ("macro.inv.yoy", [""]),
+        ("macro.tsf_inc", [""]), ("macro.tsf.rmb_loan", [""]),
+        ("macro.tsf.entrust_loan", [""]), ("macro.tsf.trust_loan", [""]),
+        ("macro.tsf.undiscounted", [""]), ("macro.tsf.corp_bond", [""]),
+        ("macro.tsf.equity", [""]),
         ("inv.cn.g", [""]), ("inv.cn.slope_demand", [""]),
         ("inv.cn.slope_inv", [""]), ("inv.us.g", [""]),
         ("inv.us.slope_demand", [""]), ("inv.us.slope_inv", [""]),
@@ -306,7 +310,7 @@ class _StaleNum(float):
 # 有值就展示的质量档：missing 表示「该有但没取到」，其余三档都有真实数值。
 # 2026-11-30：stale/estimated 不再被吞成 NA —— 用户要求「没最新数据就用历史数据，
 # 但必须标红」，吞掉就等于整页空白，反而看不出结构。
-_SHOW_QUALITY = ("ok", "stale", "estimated")
+_SHOW_QUALITY = ("ok", "stale", "estimated", "file")
 
 # 历史兜底：某个 (指标, 标的) 最新一行没值（或质量档不可展示）时，回退到库里
 # 该指标**最后一个有值的历史行**，并把 quality 标成 stale —— 页面据此标红并写日期。
@@ -330,11 +334,49 @@ def _hist_last(key: str, sid: str) -> Optional[Dict]:
     return row
 
 
+_FILE_CACHE: Dict = {}
+
+
+def _file_last(key: str, sid: str) -> Optional[Dict]:
+    """适配层（2026-12-01 用户要求）：数据库是第一优先级，库里没有才读文件源。
+
+    只用于展示兜底，写入口径仍然是数据库（计算层落 metric_points）。
+    返回 quality="file" → 页面渲染成黄色「文件源 日期」，与红色历史值区分。
+    """
+    try:
+        if key.startswith("option.") and sid in OPT_IDS:
+            snap = _opt_snap().get(sid) or {}
+            f = {"option.atm_iv": "atm_iv", "option.iv_skew": "iv_skew",
+                 "option.pcr_oi": "pcr_oi", "option.pcr_vol": "pcr_vol",
+                 "option.vix": "vix"}.get(key)
+            if f and snap.get(f) is not None:
+                return {"value_num": snap[f], "value_text": None,
+                        "obs_date": snap.get("trade_date") or "",
+                        "quality": "file"}
+        if key == "option.atm_iv" and sid == "399006.SZ":
+            import glob
+            import json as _json
+            fp = os.path.join(HERE, "case", "vol_monitor_daily", "output",
+                              "iv_history.json")
+            if os.path.exists(fp):
+                hist = (_json.load(open(fp, encoding="utf-8")) or {}).get("159915") or {}
+                if hist:
+                    day = max(hist)
+                    return {"value_num": hist[day], "value_text": None,
+                            "obs_date": "%s-%s-%s" % (day[:4], day[4:6], day[6:8]),
+                            "quality": "file"}
+    except Exception:                                    # noqa: BLE001
+        return None
+    return None
+
+
 def v(latest: Dict, key: str, sid: str):
     """取数值；最新一行没值时回退到历史最后一个有值行（标红由 quality=stale 决定）。"""
     r = g(latest, key, sid)
     if not r or r.get("quality") not in _SHOW_QUALITY or r.get("value_num") is None:
         r = _hist_last(key, sid)
+        if not r:
+            r = _file_last(key, sid)        # 适配层：库没有才读文件，标黄
         if not r:
             return None
     return _StaleNum(r.get("value_num"), r.get("obs_date"), key, r.get("quality"))
@@ -396,6 +438,10 @@ def stale_tag(vv) -> str:
     ref = _FREQ_REF.get(f) or _PAGE_OBS
     gap = _obs_gap_days(obs, ref) if ref else None
     slack = _FREQ_SLACK.get(f, 1)
+    if q == "file":
+        d = html.escape(str(obs)[:10])
+        return (' <em class="file" title="数据库无该指标，当前取自文件源 %s（已标黄）">'
+                '文件源 %s</em>' % (d, d))
     if q in ("stale", "estimated") or (gap is not None and gap > slack):
         d = html.escape(str(obs)[:10])
         why = ("旧值回填" if q == "stale"
@@ -1056,6 +1102,8 @@ nav.jump a:hover{border-color:var(--blue);color:var(--blue)}
   color:var(--tx2);line-height:1.75}
 .fresh-bar b{color:var(--tx);font-weight:600}
 .fresh-bar .stale{margin:0 2px}
+.file{color:#e0a33e;font-style:normal;font-size:10.5px;line-height:1.4}
+em.file{color:#e0a33e;font-style:normal}
 .na{color:#4d5866;font-style:italic}
 .tx{color:#c8d2e0}
 .kv-long{flex-direction:column;align-items:flex-start;gap:3px}
@@ -1665,7 +1713,10 @@ _LIB_FALLBACK = {
     "macro.m1": "M1 同比", "macro.opm": "工业企业利润", "macro.ppi": "PPI 同比",
     "macro.rev.yoy": "营收同比", "macro.ar.days": "应收周转天数",
     "macro.inv.days": "库存周转天数", "macro.inv.real": "实际库存",
-    "macro.inv.yoy": "库存同比",
+    "macro.inv.yoy": "库存同比", "macro.tsf_inc": "社融增量",
+    "macro.tsf.rmb_loan": "社融·人民币贷款", "macro.tsf.entrust_loan": "社融·委托贷款",
+    "macro.tsf.trust_loan": "社融·信托贷款", "macro.tsf.undiscounted": "社融·未贴现票据",
+    "macro.tsf.corp_bond": "社融·企业债券", "macro.tsf.equity": "社融·股票融资",
     "inv.cn.g": "中国库存增速", "inv.cn.slope_demand": "中国需求斜率",
     "inv.cn.slope_inv": "中国库存斜率",
     "inv.us.g": "美国库存增速", "inv.us.slope_demand": "美国需求斜率",

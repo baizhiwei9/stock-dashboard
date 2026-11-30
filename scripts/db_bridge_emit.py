@@ -208,6 +208,53 @@ def vol_points() -> List[Dict]:
     return out
 
 
+
+
+TSF_COLS = [
+    ("社会融资规模增量", "macro.tsf_inc", "社融增量"),
+    ("其中-人民币贷款", "macro.tsf.rmb_loan", "人民币贷款"),
+    ("其中-委托贷款", "macro.tsf.entrust_loan", "委托贷款"),
+    ("其中-信托贷款", "macro.tsf.trust_loan", "信托贷款"),
+    ("其中-未贴现银行承兑汇票", "macro.tsf.undiscounted", "未贴现票据"),
+    ("其中-企业债券", "macro.tsf.corp_bond", "企业债券"),
+    ("其中-非金融企业境内股票融资", "macro.tsf.equity", "股票融资"),
+]
+
+
+def tsf_points() -> List[Dict]:
+    """社融：直接调 DataHub 的 cn_detail 采集器（akshare 社融增量全表）。
+    2026-12-01：该采集器原来调已改名的 macro_china_shrzgm，长期空转；
+    修好后这里把最新一期增量与分项落成指标。存量无公开接口，不造。"""
+    import sys as _sys
+    hub = os.environ.get("DATA_HUB_PATH") or os.path.normpath(
+        os.path.join(ROOT, "..", "datahub-multi-tier"))
+    if hub not in _sys.path:
+        _sys.path.insert(0, hub)
+    from data_hub.collectors.macro.cn_detail import get_social_financing
+    df = get_social_financing()
+    if df is None or len(df) == 0:
+        return []
+    row = df.iloc[-1]
+    raw = str(row.get("月份") or "")
+    if len(raw) != 6:
+        return []
+    obs = "%s-%s-01" % (raw[:4], raw[4:6])
+    out = []
+    for col, key, _name in TSF_COLS:
+        val = row.get(col)
+        try:
+            val = float(val)
+        except (TypeError, ValueError):
+            continue
+        if val != val:
+            continue
+        out.append({"metric_key": key, "security_id": "", "obs_date": obs,
+                    "value_num": val, "quality": "ok",
+                    "meta_json": {"src": "cn_detail.get_social_financing",
+                                  "period": raw}})
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
@@ -215,7 +262,7 @@ def main() -> int:
     conn = sqlite3.connect(db_path())
     try:
         rows = (option_points(conn) + liquidity_points(conn) + margin_points(conn)
-                + vol_points())
+                + vol_points() + tsf_points())
     finally:
         conn.close()
     if not rows:
