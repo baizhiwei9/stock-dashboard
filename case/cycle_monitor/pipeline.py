@@ -53,7 +53,9 @@ JUDGE_KEYS = [
     "cycle.judgment",               # 文本：综合判断（长句，仅供 latest.json/接口，不进页面）
 ]
 
-KEYS = [k for k, _ in IND.values()] + JUDGE_KEYS
+# 交回 runner 的键：判定 4 项 + 19 个数值指标。`cycle.judgment` 是上百字长句，
+# 只写库供接口取用，不进 out/latest.json —— 否则 publish 会把它回填成页面一格。
+KEYS = [k for k, _ in IND.values()] + [k for k in JUDGE_KEYS if k != "cycle.judgment"]
 
 
 def _opt(conn: sqlite3.Connection, sql: str, args=()):
