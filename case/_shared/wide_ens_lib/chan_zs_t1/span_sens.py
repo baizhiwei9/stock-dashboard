@@ -204,22 +204,30 @@ VARIANTS = [
 
 
 def main():
-    # 预载 raw
+    # 2026-12-01 去 CSV：raw 与 panel 都从数据层（<WS>/.cache/wide_ens.db）取。
+    # 库空时 datastore 会把历史 csv 迁一次，之后只走库。
+    import datastore
     raws = {}
     for fn, nm in IDX:
-        d = pd.read_csv(os.path.join(RAW, fn), dtype={'trade_date': str})
+        d = datastore.load_index_raw(fn)
+        if not len(d):
+            continue
         d['dt'] = pd.to_datetime(d['trade_date'], format='%Y%m%d', errors='coerce')
         d = d.dropna(subset=['dt']).set_index('dt').sort_index()
         d = d[~d.index.duplicated(keep='last')]
-        raws[nm] = dict(close=pd.to_numeric(d['close'], errors='coerce').astype(float),
-                        high=pd.to_numeric(d['high'], errors='coerce').astype(float),
-                        low=pd.to_numeric(d['low'], errors='coerce').astype(float))
+
+        def _c(name):
+            return (pd.to_numeric(d[name], errors='coerce').astype(float)
+                    if name in d.columns
+                    else pd.to_numeric(d['close'], errors='coerce').astype(float))
+
+        raws[nm] = dict(close=_c('close'), high=_c('high'), low=_c('low'))
 
     panels = {}
     for fn, nm in IDX:
-        p = os.path.join(OUT, 'panel_%s.csv' % nm)
-        if os.path.exists(p):
-            panels[nm] = pd.read_csv(p, index_col=0, parse_dates=True)
+        pn = datastore.load_panel(nm)
+        if len(pn):
+            panels[nm] = pn
 
     allrep = {}
     for vname, kw in VARIANTS:

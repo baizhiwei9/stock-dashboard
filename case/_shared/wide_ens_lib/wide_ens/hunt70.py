@@ -30,10 +30,10 @@ IDX={'000300_SH':('沪深300','idx_hs300.csv'),'000688_SH':('科创50','idx_kc50
 HORIZONS={'D':1,'W':5,'M':20}
 
 def load_close(fn):
-    d=pd.read_csv(os.path.join(RAW,fn),dtype={'trade_date':str})
-    d['trade_date']=pd.to_datetime(d['trade_date'],format='%Y%m%d',errors='coerce')
-    d=d.dropna(subset=['trade_date']).set_index('trade_date').sort_index()
-    d=d[~d.index.duplicated(keep='last')]
+    # 2026-12-01 去 CSV：读数据层 index_daily（库空则一次性迁移历史 csv）
+    import datastore
+    d=datastore.load_index(fn)
+    if not len(d): return pd.Series(dtype=float)
     return pd.to_numeric(d['close'],errors='coerce').astype(float)
 
 def load_panel(code):

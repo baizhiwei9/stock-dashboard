@@ -22,6 +22,11 @@ from scipy.stats import binomtest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hunt70 as H
+try:                                             # 数据层（lib 目录，调用方已注入；兜底再插父级）
+    import datastore
+except ImportError:
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    import datastore
 
 try:
     from wsenv import WS                     # case/_shared/wide_ens_lib/wsenv.py
@@ -50,17 +55,19 @@ FULL = {
 
 
 def load_close_full(code):
-    """优先用全历史文件"""
+    """优先用全历史文件（2026-12-01 起走数据层 misc 表，不再读 csv）"""
+    import datastore
     fn = FULL.get(code)
-    if fn and os.path.exists(os.path.join(RAW, fn)):
-        d = pd.read_csv(os.path.join(RAW, fn), dtype={'trade_date': str})
+    d = datastore.load_daily_raw(fn) if fn else pd.DataFrame()
+    if len(d):
         d['trade_date'] = pd.to_datetime(d['trade_date'], format='%Y%m%d', errors='coerce')
         d = d.dropna(subset=['trade_date']).set_index('trade_date').sort_index()
         d = d[~d.index.duplicated(keep='last')]
         return pd.to_numeric(d['close'], errors='coerce').astype(float), d
-    # 回退原函数
-    c, _ = None, None
-    d = pd.read_csv(os.path.join(RAW, H.IDX[code][1]), dtype={'trade_date': str})
+    # 回退：五大指数原始日线（同走数据层）
+    d = datastore.load_index_raw(H.IDX[code][1])
+    if not len(d):
+        return pd.Series(dtype=float), pd.DataFrame()
     d['trade_date'] = pd.to_datetime(d['trade_date'], format='%Y%m%d', errors='coerce')
     d = d.dropna(subset=['trade_date']).set_index('trade_date').sort_index()
     d = d[~d.index.duplicated(keep='last')]
@@ -99,8 +106,11 @@ def etf_feats(code):
     pair = ETF_MAP.get(code, [None, None])
     dfn, shn = pair[0], pair[1]
     F = {}
-    if dfn and os.path.exists(os.path.join(RAW, dfn)):
-        d = pd.read_csv(os.path.join(RAW, dfn), dtype={'trade_date': str})
+    if dfn:
+        d = datastore.load_daily_raw(dfn)
+    else:
+        d = pd.DataFrame()
+    if len(d):
         d['trade_date'] = pd.to_datetime(d['trade_date'], format='%Y%m%d', errors='coerce')
         d = d.dropna(subset=['trade_date']).set_index('trade_date').sort_index()
         d = d[~d.index.duplicated(keep='last')]
@@ -130,8 +140,8 @@ def etf_feats(code):
         ec = pd.to_numeric(d['close'], errors='coerce')
         for k in (5, 20):
             F['ETF_ret_%d' % k] = ec / ec.shift(k) - 1
-    if shn and os.path.exists(os.path.join(RAW, shn)):
-        s = pd.read_csv(os.path.join(RAW, shn), dtype={'trade_date': str})
+    s = datastore.load_daily_raw(shn) if shn else pd.DataFrame()
+    if len(s):
         s['trade_date'] = pd.to_datetime(s['trade_date'], format='%Y%m%d', errors='coerce')
         s = s.dropna(subset=['trade_date']).set_index('trade_date').sort_index()
         s = s[~s.index.duplicated(keep='last')]

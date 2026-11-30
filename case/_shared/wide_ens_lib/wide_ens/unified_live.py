@@ -99,11 +99,15 @@ def _pct_of(hist_abs, live_abs):
 
 
 def _hist_abs(family, fname_tag, h):
-    """读训练期已落盘的 csv，取历史 |score| 序列（作为分位基准）"""
-    p = os.path.join(WS, '.cache/wide_ens', family, fname_tag + '.csv')
-    if not os.path.exists(p):
+    """训练期 |score| 序列（分位基准）。
+
+    2026-12-01 去 CSV：从数据层 misc 表取（键 = wide_ens/<family>/<tag>.csv），
+    库空且磁盘有该 csv 时 datastore 会一次性迁移后再读。
+    """
+    import datastore
+    d = datastore.load_misc("wide_ens/%s/%s.csv" % (family, fname_tag))
+    if d is None or not len(d.columns):
         return None
-    d = pd.read_csv(p)
     col = next((c for c in ('score', 'proba', 'bagged') if c in d.columns), None)
     if col is None:
         return None

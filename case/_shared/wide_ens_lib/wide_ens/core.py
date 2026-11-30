@@ -52,10 +52,11 @@ INDICES = {
 
 def load_price(code):
     fn = INDICES[code][3]
-    d = pd.read_csv(os.path.join(RAW, fn), dtype={'trade_date': str})
-    d['trade_date'] = pd.to_datetime(d['trade_date'], format='%Y%m%d', errors='coerce')
-    d = d.dropna(subset=['trade_date']).set_index('trade_date').sort_index()
-    d = d[~d.index.duplicated(keep='last')]
+    # 2026-12-01 去 CSV：读数据层 index_daily（库空则一次性迁移历史 csv）
+    import datastore
+    d = datastore.load_index(fn)
+    if not len(d):
+        return pd.Series(dtype=float)
     return pd.to_numeric(d['close'], errors='coerce').astype(float)
 
 

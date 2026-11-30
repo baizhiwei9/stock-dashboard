@@ -97,15 +97,19 @@ def enabled():
 
 
 def _load(name):
+    """2026-12-01 去 CSV：特征宽表改读数据层（wide_ens.db 的 feat 表）。
+
+    库内没有该文件对应的序列、而磁盘上还有 csv 时，datastore 会一次性迁移后再读；
+    之后只走库。缺数据返回空表（调用方按「特征缺失」处理，不抛异常）。
+    """
     if name in _CACHE:
         return _CACHE[name]
-    p = os.path.join(RAW, name)
-    if not os.path.exists(p):
-        _CACHE[name] = pd.DataFrame()
-        return _CACHE[name]
-    d = pd.read_csv(p, index_col=0)
-    d.index = pd.to_datetime(d.index, errors='coerce')
-    d = d[~d.index.duplicated(keep='last')].sort_index()
+    import datastore
+    d = datastore.load_feat_wide(name if name.endswith(".csv") else name + ".csv")
+    if d is None or not len(d.columns):
+        d = pd.DataFrame()
+    else:
+        d = d[~d.index.duplicated(keep="last")].sort_index()
     _CACHE[name] = d
     return d
 

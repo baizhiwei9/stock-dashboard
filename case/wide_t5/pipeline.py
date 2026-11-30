@@ -309,6 +309,17 @@ def emit(ctx):
     if not st:
         raise RuntimeError("emit 拿不到 render 结果")
     as_of = st.get("as_of") or ""
+    # 2026-12-01 兜底适配层：库第一优先；库里没有、靠 csv 兜底 → 标黄（estimated）
+    try:
+        import datastore as _DS
+        _fb = _DS.fallback_hits(hours=24)
+    except Exception:                                   # noqa: BLE001
+        _fb = []
+    _stale = bool(st.get("stale"))
+    if _fb:
+        ctx.warn("部分数据来自 csv 兜底",
+                 ["%d 个序列：%s" % (len(_fb), ",".join(_fb[:5])),
+                  "指标按 estimated 落库 → 页面标黄"], "warn")
     points = []
     for r in st.get("rows") or []:
         code, nm = r.get("code"), r.get("name")
@@ -322,6 +333,9 @@ def emit(ctx):
             sig, q = (1 if sc > 0 else -1), "ok"
         else:
             sig, q = 0, "ok"
+        # 2026-12-01 标注口径：历史→stale（红）；库无记录靠 csv 兜底→estimated（黄）
+        if q == "ok":
+            q = "stale" if _stale else ("estimated" if _fb else "ok")
         points.append({"key": "wd.t5.signal", "sec": SEC.get(code, code), "obs_date": as_of,
                        "name": "%s T+5 方向" % nm, "value": sig, "dec": 0,
                        "quality": q,
@@ -333,7 +347,9 @@ def emit(ctx):
                        "name": "%s T+5 信心度" % nm,
                        "value": (round(hit * 100, 1) if hit is not None else None),
                        "dec": 1, "unit": "%",
-                       "quality": "ok" if hit is not None else "missing",
+                       "quality": ("missing" if hit is None
+                                   else ("stale" if _stale
+                                         else ("estimated" if _fb else "ok"))),
                        "meta_json": {"basis": "OOS 真实命中率", "n": r.get("n"),
                                      "net": r.get("net"), "cand": r.get("cand")}})
     n_ok = sum(1 for p in points if p.get("quality") == "ok")

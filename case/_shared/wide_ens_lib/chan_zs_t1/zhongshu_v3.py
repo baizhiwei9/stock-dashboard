@@ -124,18 +124,26 @@ def chan_v3(close, high, low, span=3):
 
 
 def load():
+    # 2026-12-01 去 CSV：raw 与 panel 改读数据层 wide_ens.db（库空时一次性迁移）
+    import datastore
     raws, panels = {}, {}
     for fn, nm in IDX:
-        d = pd.read_csv(os.path.join(RAW, fn), dtype={'trade_date': str})
+        d = datastore.load_index_raw(fn)
+        if not len(d):
+            continue
         d['dt'] = pd.to_datetime(d['trade_date'], format='%Y%m%d', errors='coerce')
         d = d.dropna(subset=['dt']).set_index('dt').sort_index()
         d = d[~d.index.duplicated(keep='last')]
-        raws[nm] = dict(close=pd.to_numeric(d['close'], errors='coerce').astype(float),
-                        high=pd.to_numeric(d['high'], errors='coerce').astype(float),
-                        low=pd.to_numeric(d['low'], errors='coerce').astype(float))
-        p = os.path.join(OUT, 'panel_%s.csv' % nm)
-        if os.path.exists(p):
-            panels[nm] = pd.read_csv(p, index_col=0, parse_dates=True)
+
+        def _c(name):
+            return (pd.to_numeric(d[name], errors='coerce').astype(float)
+                    if name in d.columns
+                    else pd.to_numeric(d['close'], errors='coerce').astype(float))
+
+        raws[nm] = dict(close=_c('close'), high=_c('high'), low=_c('low'))
+        pn = datastore.load_panel(nm)
+        if len(pn):
+            panels[nm] = pn
     return raws, panels
 
 
