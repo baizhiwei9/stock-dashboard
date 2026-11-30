@@ -35,6 +35,44 @@ def fetch(ctx):
         ctx.warn("归档失败，月度报告继续", [str(e)[:200]])
 
 
+def _monthend(m):
+    import calendar
+    s = str(m or "").replace("-", "")
+    if len(s) < 6 or not s[:6].isdigit():
+        return ""
+    y, mm = int(s[:4]), int(s[4:6])
+    return "%04d-%02d-%02d" % (y, mm, calendar.monthrange(y, mm)[1]) if 1 <= mm <= 12 else ""
+
+
+def _ingest(ctx, conn):
+    """把 fetch 落的 forecast2.json 按日期写进 SQLite（series 存历史月份，points 存当期）。"""
+    import json
+    import os
+    import casedb
+    f = os.path.join(ctx.dir, "data", "forecast2.json")
+    if not os.path.exists(f):
+        return 0
+    d = json.load(open(f, encoding="utf-8"))
+    rows = []
+    for region, tag in (("china", "cn"), ("us", "us")):
+        base = ((d.get(region) or {}).get("base") or {})
+        obs = _monthend(base.get("current_month"))
+        if not obs:
+            continue
+        for src, key in (("current_g", "g"), ("slope_demand", "slope_demand"), ("slope_inv", "slope_inv")):
+            v = base.get(src)
+            if isinstance(v, (int, float)) and v == v:
+                rows.append({"key": "inv.%s.%s" % (tag, key), "value_num": float(v), "obs_date": obs})
+        hist = []
+        for r in (base.get("table") or []):
+            g, m = r.get("g"), _monthend(r.get("month"))
+            if m and isinstance(g, (int, float)) and g == g:
+                hist.append((m, float(g)))
+        if hist:
+            casedb.upsert_series(conn, "inv.%s.g" % tag, hist)
+    return casedb.upsert_points(conn, rows, source="forecast2.json")
+
+
 def _points_from_forecast():
     """2026-12-01：本任务只在 data/ 落 forecast2.json，out/ 没有报告 json，
     auto_extract 恒返回空 → 页面无格。这里直接把已算好的库存周期数值交出去。"""
@@ -73,7 +111,18 @@ def ctx_data_dir():
 
 def emit(ctx):
     from extract import auto_extract
-    points = auto_extract(ctx, sec=SEC) or _points_from_forecast()
+    import casedb
+    KEYS = ["inv.cn.g", "inv.cn.slope_demand", "inv.cn.slope_inv",
+            "inv.us.g", "inv.us.slope_demand", "inv.us.slope_inv"]
+    conn = casedb.connect(ctx.dir, ctx.key)
+    try:
+        n = _ingest(ctx, conn)
+        points = casedb.read_latest(conn, KEYS)
+        ctx.log("入库 %d 行，读库输出 %d 条指标（一律带 obs_date）" % (n, len(points)))
+    finally:
+        conn.close()
+    if not points:
+        points = auto_extract(ctx, sec=SEC) or []
     if not points:
         ctx.warn("没有抽到可展示的指标", [
             "out/ 下没有可解析的 json 产物",

@@ -1,19 +1,16 @@
 # -*- coding: utf-8 -*-
-"""credit_spread_weekly 的 emit 钩子：把 monitor.db 里最新一批告警搬成指标点。
+"""credit_spread_weekly 的 emit 钩子（2026-12-01 统一标准：SQLite）。
 
-2026-12-01：原 metrics 为空；这里读 alerts 表每个 indicator_key 的最新一行，
-把 "1318.0bp" / "0.99%" / "2.96T" / "0B" 这类字符串里的数值取出来当 value_num，
-单位在 task.json 的 metrics 定义里声明；单位换算（T/B/%/bp）在这里做，
-不改变原值量级：% 与 bp 直接取数值，T/B 只去后缀。
+本任务原本已有 SQLite（data/monitor.db 的 alerts 表，含 alert_date）。
+这里在同一库里建 points/series 标准表：把 alerts 的字符串值（"1318.0bp"）解析成
+数值、按 alert_date 写进 points，emit 只读 points。原 alerts 表保留不动。
 """
 import os
 import re
 import sqlite3
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-D = os.path.join(HERE, "data")
+import casedb   # case/_lib 已在 sys.path
 
-# indicator_key -> 指标 key（与 task.json 的 metrics 对齐）
 MAP = {
     "us_credit_l2_ig_oas": "credit.us.ig_oas",
     "us_credit_l2_hy_oas": "credit.us.hy_oas",
@@ -30,31 +27,37 @@ def _num(s):
     return float(m.group()) if m else None
 
 
-def emit(ctx):
-    db = os.path.join(D, "monitor.db")
+def _ingest(ctx, conn):
+    db = os.path.join(ctx.dir, "data", "monitor.db")
     if not os.path.exists(db):
-        ctx.log("缺 data/monitor.db，无点可交")
-        return []
-    conn = sqlite3.connect(db)
+        return 0
+    src = sqlite3.connect(db)
     try:
-        rows = conn.execute(
-            "SELECT indicator_key, current_value, alert_date FROM alerts "
-            "ORDER BY id DESC").fetchall()
-    except sqlite3.Error as e:
-        ctx.log("读 alerts 失败：%s" % e)
-        return []
+        rows = src.execute(
+            "SELECT indicator_key, current_value, alert_date FROM alerts ORDER BY id DESC").fetchall()
     finally:
-        conn.close()
-    seen, pts = set(), []
+        src.close()
+    pts, seen = [], set()
     for key, val, d in rows:
         mk = MAP.get(key)
-        if not mk or mk in seen:
-            continue
-        v = _num(val)
         obs = str(d or "")[:10]
-        if v is None or not obs:
+        v = _num(val)
+        if not mk or mk in seen or v is None or len(obs) != 10:
             continue
         seen.add(mk)
         pts.append({"key": mk, "value_num": v, "obs_date": obs})
-    ctx.log("信用利差/流动性 %d 条" % len(pts))
-    return pts
+    n = casedb.upsert_points(conn, pts, source="monitor.db/alerts")
+    for p in pts:
+        casedb.upsert_series(conn, "credit.series.%s" % p["key"], [(p["obs_date"], p["value_num"])])
+    return n
+
+
+def emit(ctx):
+    conn = casedb.connect(ctx.dir, ctx.key, path=os.path.join(ctx.dir, "data", "monitor.db"))
+    try:
+        n = _ingest(ctx, conn)
+        pts = casedb.read_latest(conn, list(MAP.values()))
+        ctx.log("入库 %d 行，读库输出 %d 条指标" % (n, len(pts)))
+        return pts
+    finally:
+        conn.close()

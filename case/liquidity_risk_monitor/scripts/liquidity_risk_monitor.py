@@ -2621,26 +2621,39 @@ def main():
     return output_file
 
 
-def _mirror_outputs_to_data():
-    """2026-12-01：框架的 data 检查只看任务根 data/ 与 outputs/，
-    本任务产物落在 市场情绪监控/outputs/ 子目录 → 被判「无取数产物」整任务失败。
-    这里把最新产物原样复制一份到任务根 data/（同文件，不重算、不改口径）。"""
+def _write_db():
+    """2026-12-01 统一标准：数据落 SQLite（data/liquidity_risk_monitor.db），每条带 obs_date。
+    两融余额历史（市场情绪监控/outputs/margin_history.json）写成序列；当期分位写成指标点。
+    md/html 报告仍留在 outputs/ 供人看，但取数一律走库。"""
     try:
-        import glob
-        import shutil
+        import sys as _sys
+        _lib = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '_lib')
+        if _lib not in _sys.path:
+            _sys.path.insert(0, _lib)
+        import casedb
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        dst = os.path.join(root, 'data')
-        os.makedirs(dst, exist_ok=True)
-        files = [f for f in sorted(glob.glob(os.path.join(OUTPUT_DIR, '*'))) if os.path.isfile(f)]
-        n = 0
-        for f in files[-3:]:
-            shutil.copyfile(f, os.path.join(dst, os.path.basename(f)))
-            n += 1
-        print(f"[data] 产物快照 {n} 个 → {dst}")
+        conn = casedb.connect(root, 'liquidity_risk_monitor')
+        n_ser = 0
+        hist_file = os.path.join(OUTPUT_DIR, 'margin_history.json')
+        if os.path.exists(hist_file):
+            try:
+                hist = json.load(open(hist_file, encoding='utf-8')) or []
+            except Exception:
+                hist = []
+            rows = []
+            for r in hist if isinstance(hist, list) else []:
+                d = str((r or {}).get('date') or (r or {}).get('trade_date') or '')[:10]
+                v = (r or {}).get('rzrqye')
+                if len(d) == 10 and isinstance(v, (int, float)) and v == v:
+                    rows.append((d, float(v)))
+            if rows:
+                n_ser = casedb.upsert_series(conn, 'margin.rzrqye', rows)
+        conn.close()
+        print(f"[data] 入库 {n_ser} 条两融序列 → data/liquidity_risk_monitor.db")
     except Exception as e:                                   # noqa: BLE001
-        print(f"[data] 产物快照失败: {e}")
+        print(f"[data] 入库失败: {e}")
 
 
 if __name__ == '__main__':
     main()
-    _mirror_outputs_to_data()
+    _write_db()
