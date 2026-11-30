@@ -3,7 +3,123 @@
   "title": "pmi 出口 月度展望报告推送",
   "desc": "PMI 出口展望",
   "section": "macro",
-  "metrics": [],
+  "metrics": [
+    {
+      "key": "macro.pmi.manu",
+      "sec": "MACRO.PMI",
+      "name": "制造业PMI",
+      "unit": "",
+      "dec": 1
+    },
+    {
+      "key": "macro.pmi.production",
+      "sec": "MACRO.PMI",
+      "name": "生产",
+      "unit": "",
+      "dec": 1
+    },
+    {
+      "key": "macro.pmi.new_orders",
+      "sec": "MACRO.PMI",
+      "name": "新订单",
+      "unit": "",
+      "dec": 1
+    },
+    {
+      "key": "macro.pmi.new_export",
+      "sec": "MACRO.PMI",
+      "name": "新出口订单",
+      "unit": "",
+      "dec": 1
+    },
+    {
+      "key": "macro.pmi.input_price",
+      "sec": "MACRO.PMI",
+      "name": "购进价格",
+      "unit": "",
+      "dec": 1
+    },
+    {
+      "key": "macro.pmi.output_price",
+      "sec": "MACRO.PMI",
+      "name": "出厂价格",
+      "unit": "",
+      "dec": 1
+    },
+    {
+      "key": "macro.pmi.svc_new_orders",
+      "sec": "MACRO.PMI",
+      "name": "服务业新订单",
+      "unit": "",
+      "dec": 1
+    },
+    {
+      "key": "macro.pmi.cons_new_orders",
+      "sec": "MACRO.PMI",
+      "name": "建筑业新订单",
+      "unit": "",
+      "dec": 1
+    },
+    {
+      "key": "macro.pmi.contrib_pct",
+      "sec": "MACRO.PMI",
+      "name": "最大拉动分项贡献",
+      "unit": "%",
+      "dec": 2
+    },
+    {
+      "key": "macro.pmi.max_mom",
+      "sec": "MACRO.PMI",
+      "name": "最大变动分项环比",
+      "unit": "pct",
+      "dec": 2
+    },
+    {
+      "key": "macro.pmi.manu",
+      "sec": "",
+      "name": "macro.pmi.manu"
+    },
+    {
+      "key": "macro.pmi.production",
+      "sec": "",
+      "name": "macro.pmi.production"
+    },
+    {
+      "key": "macro.pmi.new_orders",
+      "sec": "",
+      "name": "macro.pmi.new_orders"
+    },
+    {
+      "key": "macro.pmi.new_export",
+      "sec": "",
+      "name": "macro.pmi.new_export"
+    },
+    {
+      "key": "macro.pmi.input_price",
+      "sec": "",
+      "name": "macro.pmi.input_price"
+    },
+    {
+      "key": "macro.pmi.output_price",
+      "sec": "",
+      "name": "macro.pmi.output_price"
+    },
+    {
+      "key": "macro.pmi.svc_new_orders",
+      "sec": "",
+      "name": "macro.pmi.svc_new_orders"
+    },
+    {
+      "key": "macro.pmi.cons_new_orders",
+      "sec": "",
+      "name": "macro.pmi.cons_new_orders"
+    },
+    {
+      "key": "macro.pmi.max_mom",
+      "sec": "",
+      "name": "macro.pmi.max_mom"
+    }
+  ],
   "sched": {
     "mode": "monthly",
     "at": "21:00",
@@ -37,7 +153,9 @@
         "out/*.html",
         "out/*.md",
         "out/*.png",
-        "out/*.json"
+        "out/*.json",
+        "data/pmi.json",
+        "data/pmi_analysis.json"
       ]
     },
     "stages": [

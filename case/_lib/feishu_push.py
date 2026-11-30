@@ -204,3 +204,87 @@ def send_report(img_path: str, header: str, markdown: str) -> bool:
     for seg in _chunk_markdown(markdown):
         _send_app(tk, target, "interactive", markdown_to_card(seg, header))
     return True
+
+# ──────────────────────────────────────────────────────────────────────
+# 2026-12-01：补齐两个被多个任务调用、但共享模块里没有的入口
+#   push_image_to_feishu        —— 单图投递（cycle_monitor / oil_monitor /
+#                                  circulation_daily 都在用）
+#   push_report_full_to_feishu  —— 整份 md 报告全文投递，表格先转成文本行
+#                                  （避免 lark_md 把 |管道符| 表格渲染成乱码）
+# 两个入口都遵守本模块既有约定：**投递失败不抛异常**，只打印并返回 False，
+# 取数/落库不因推送失败整体失败。
+# ──────────────────────────────────────────────────────────────────────
+def _md_tables_to_text(md: str) -> str:
+    """把 markdown 表格块转成「a ｜ b ｜ c」文本行，其余原样保留。"""
+    out, buf = [], []
+
+    def flush():
+        if not buf:
+            return
+        rows = [r for r in buf if not set(r.replace("|", "").strip()) <= {"-", ":", " "}]
+        for r in rows:
+            cells = [c.strip() for c in r.strip().strip("|").split("|")]
+            out.append(" ｜ ".join(c for c in cells if c))
+        buf.clear()
+
+    for line in (md or "").splitlines():
+        if line.strip().startswith("|"):
+            buf.append(line)
+        else:
+            flush()
+            out.append(line)
+    flush()
+    return "\n".join(out)
+
+
+def push_image_to_feishu(img_path: str, chat_id=None) -> bool:
+    """发单张图片卡片。失败不抛异常，返回 False。"""
+    if not img_path or not os.path.exists(str(img_path)):
+        return _noop("图片不存在：%s" % img_path)
+    try:
+        mode, target, cred = _resolve_target(chat_id)
+        if mode == "":
+            return _noop("未配置飞书凭据（app_id/app_secret/chat_id 或 webhook）")
+        if mode == "webhook":
+            return _noop("webhook 模式不支持发图")
+        tk = _tenant_token(*cred)
+        key = upload_image(tk, str(img_path))
+        return _send_app(tk, target, "interactive", {
+            "config": {"wide_screen_mode": True},
+            "elements": [{"tag": "img", "img_key": key,
+                          "alt": {"tag": "plain_text",
+                                  "content": os.path.basename(str(img_path))[:50]}}],
+        })
+    except Exception as e:                                   # noqa: BLE001
+        print("[feishu_push] 图片推送失败，已忽略：%s" % str(e)[:160], flush=True)
+        return False
+
+
+def push_report_full_to_feishu(report_path: str, chat_id=None) -> bool:
+    """整份 md 报告全文投递（表格转文本行，长文按段拆，每段都带标题卡头）。"""
+    if not report_path or not os.path.exists(str(report_path)):
+        return _noop("报告不存在：%s" % report_path)
+    try:
+        with open(str(report_path), encoding="utf-8") as f:
+            md = f.read()
+        if not md.strip():
+            return _noop("报告为空：%s" % report_path)
+        txt = _md_tables_to_text(md)
+        header = _extract_title_from_content(md) or os.path.basename(str(report_path))
+        mode, target, cred = _resolve_target(chat_id)
+        if mode == "":
+            return _noop("未配置飞书凭据（app_id/app_secret/chat_id 或 webhook）")
+        if mode == "webhook":
+            for seg in _chunk_markdown(txt):
+                if not push_to_feishu(header + "\n\n" + seg):
+                    return False
+            return True
+        tk = _tenant_token(*cred)
+        ok = True
+        for i, seg in enumerate(_chunk_markdown(txt)):
+            title = header if i == 0 else "%s（续 %d）" % (header, i)
+            ok = _send_app(tk, target, "interactive", markdown_to_card(seg, title)) and ok
+        return ok
+    except Exception as e:                                   # noqa: BLE001
+        print("[feishu_push] 全文报告推送失败，已忽略：%s" % str(e)[:160], flush=True)
+        return False

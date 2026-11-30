@@ -15,8 +15,16 @@ warnings.filterwarnings('ignore')
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
-RAW = os.path.join(ROOT, '.cache', 'weekly_forecast', 'raw')
-STATE_DIR = os.path.join(ROOT, '.cache', 'wide_daily')
+# 2026-12-01：缓存根只有一个口径 —— wsenv.cache_root()（默认 <lib>/cache，
+# 可用 WIDE_WS 覆盖）。原来这里用「文件往上两级」= <lib>，与 wsenv 差一层，
+# RAW 指到 <lib>/.cache/... 恒不存在 → load_index 全返回 None →
+# wide_ens_weekly / wide_t5 / wide_t1 的 render 永远 0/10 失败。
+try:
+    from wsenv import WS as _WS                    # noqa: E402
+except Exception:                                   # 单独拷出去跑时退回原口径
+    _WS = ROOT
+RAW = os.path.join(_WS, '.cache', 'weekly_forecast', 'raw')
+STATE_DIR = os.path.join(_WS, '.cache', 'wide_daily')
 os.makedirs(STATE_DIR, exist_ok=True)
 
 import numpy as np

@@ -680,7 +680,29 @@ def main(argv: List[str]) -> int:
 
     # 收尾校验：报告与指标是面板与投递的前提，跑完再核一次（check 阶段排在它们之前时靠这里兜底）
     final_check = None
-    if ("render" in ctx.done or "emit" in ctx.done) and not a.dry_run:
+    # 2026-12-01 degrade 约定：out/latest.json 的 status=degraded/skipped 且 points 为空
+    # = 「合法的缺数据跳过」，不按「指标缺失」判失败（缺数据不许崩，也不许造假）。
+    _deg = None
+    if "render" in ctx.done or "emit" in ctx.done:
+        try:
+            with open(os.path.join(task.get("_dir") or "", "out", "latest.json"),
+                      encoding="utf-8") as _f:
+                _lj = json.load(_f)
+            if (isinstance(_lj, dict)
+                    and str(_lj.get("status") or "").lower() in ("degraded", "skipped")
+                    and not (_lj.get("points") or [])):
+                _deg = _lj
+        except (OSError, ValueError):
+            pass
+    if _deg is not None and not a.dry_run:
+        final_check = {"ok": True, "degraded": True, "items": [
+            {"name": "degraded", "ok": True, "fatal": False,
+             "detail": "降级跳过：%s%s" % (_deg.get("reason") or "缺前置数据",
+                                      ("（缺 %s）" % ",".join(_deg.get("missing") or []))
+                                      if _deg.get("missing") else "")}]}
+        ctx.save_json("check.json", final_check)
+        ctx.log("  [OK  ] degraded %s" % final_check["items"][0]["detail"])
+    elif ("render" in ctx.done or "emit" in ctx.done) and not a.dry_run:
         pipe2 = task.get("pipeline") or {}
         final_check = check_mod.artifacts(
             task, started,

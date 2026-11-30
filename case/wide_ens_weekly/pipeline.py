@@ -37,6 +37,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from datetime import date
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.normpath(os.path.join(HERE, "..", "_lib"))
@@ -60,14 +61,28 @@ def _q(s):
     return "'%s'" % str(s).replace("'", "'\"'\"'")
 
 
-def _py(ctx, code: str, timeout: int, tag: str) -> int:
+def _stale_of(as_of: str, days: int = 3) -> bool:
+    """2026-12-01 历史数据口径：as_of 落后今天超过 days 天 → 标 stale（页面标红+带日期）。
+
+    缺仓外特征（orth_feats/opt_feat）时 unified_live 全失败，候选曲线尾部停在旧日期，
+    本周信号仍是上周的——数据可用但必须让读者一眼看出不是最新。
+    """
+    try:
+        d = date.fromisoformat((as_of or "")[:10])
+    except (TypeError, ValueError):
+        return True
+    return (date.today() - d).days > days
+
+
+def _py(ctx, code: str, timeout: int, tag: str, check: bool = True) -> int:
     env = P.env_for_child()
     env["PYTHONPATH"] = os.pathsep.join(P.py_paths())
     os.makedirs(ctx.data_dir, exist_ok=True)
     script = os.path.join(ctx.data_dir, "_step_%s.py" % tag)
     with open(script, "w", encoding="utf-8") as f:
         f.write(code)
-    return ctx.sh("%s -u %s" % (_q(sys.executable), _q(script)), timeout=timeout, env=env)
+    return ctx.sh("%s -u %s" % (_q(sys.executable), _q(script)), timeout=timeout,
+                  env=env, check=check)
 
 
 def _state(ctx, name, obj=None):
@@ -127,6 +142,7 @@ def render(ctx):
     rc = _py(ctx, (
         "import sys, subprocess, os\n"
         "sys.path.insert(0, %r)\n"
+        "os.environ['WD_SKIP_IF_FRESH_HOURS'] = '6'\n"      # 2026-12-01 当天已算过不重训
         "p = os.path.join(%r, 'wide_ens', 'wd_refresh.py')\n"
         "r = subprocess.run([sys.executable, p, '--h', '1,5', '-p', '4'],\n"
         "                   capture_output=True, text=True)\n"
@@ -158,7 +174,7 @@ def render(ctx):
         "                    bad += 1\n"
         "print('unified_live %%d/%%d 完成，失败 %%d' %% (n - bad, n, bad))\n"
         "sys.exit(1 if bad else 0)   # 有失败就让 rc 非零，外层 ctx.warn 才不是死代码\n"
-    ) % (P.lib_dir(), P.lib_dir()), timeout=3000, tag="live")
+    ) % (P.lib_dir(), P.lib_dir()), timeout=3000, tag="live", check=False)
     if rc != 0:
         ctx.warn("unified_live 异常", ["个别组合失败，候选曲线尾部可能少一天"], "warn")
     ctx.log("live 尾部补算完成")
@@ -222,9 +238,20 @@ def render(ctx):
                     okn += 1
             cov["%s_%s" % (h, mode)] = n
 
-    as_of = (sig.get("updated") or sel.get("updated") or "")[:10]
+    # 数据日优先取信号自身 sig_date（候选曲线尾部那天），其次才用生成时间；
+    # 用 updated 当 obs_date 会让页面把「运行日」当成数据日（12-01 跑、数据其实是 11-30）。
+    _sigs = sig.get("signals") or []
+    _ds = sorted({str(r.get("sig_date")) for r in _sigs if r.get("sig_date")})
+    as_of = _ds[-1] if _ds else (sig.get("updated") or sel.get("updated") or "")[:10]
+    # 2026-12-01 候选曲线尾部旧日期 → 信号属历史数据，标 stale（页面标红+日期）
+    stale = _stale_of(as_of)
+    if stale:
+        ctx.warn("信号为历史数据（非最新）",
+                 ["as_of=%s 落后今天超过 3 天（unified_live 未补上最新一天）" % as_of,
+                  "指标按 stale 落库：页面标红并带日期，不算最新"], "warn")
 
-    md = ["# 宽基集成周报（统一选模 · 四张表）· %s" % as_of, "",
+    md = ["# 宽基集成周报（统一选模 · 四张表）· %s%s"
+          % (as_of, "（历史数据）" if stale else ""), "",
           "**四张表** = T+1/T+5 × 普适（覆盖 35~65%）/ 高精度（覆盖 3~22%）",
           "｜ 候选家族 ms / enh / train / wd，各家族分数统一换成滚动 500 日分位", "",
           "## 一、每个指数的最优槽位", "",
@@ -282,6 +309,7 @@ def emit(ctx):
     if not st:
         raise RuntimeError("emit 拿不到 render 结果")
     as_of = st.get("as_of") or ""
+    stale = bool(st.get("stale"))          # 2026-12-01 历史数据 → quality=stale（页面标红+日期）
     points = []
     for code in CODES:
         nm = NM[code]
@@ -291,7 +319,8 @@ def emit(ctx):
             points.append({"key": key, "sec": SEC[code], "obs_date": as_of,
                            "name": "%s %s 最优模型" % (nm, "T+1" if h == "1" else "T+5"),
                            "value_text": cand or "",
-                           "quality": "ok" if cand else "missing",
+                           "quality": ("stale" if (cand and stale)
+                                       else ("ok" if cand else "missing")),
                            "meta_json": {"mode": r.get("mode"),
                                          "status": r.get("status"),
                                          "oos_hit": (r.get("oos") or {}).get("hit"),
@@ -305,7 +334,7 @@ def emit(ctx):
         points.append({"key": "wd.ens.acc", "sec": SEC[code], "obs_date": as_of,
                        "name": "%s 选模覆盖率" % nm,
                        "value": round(n_ok / 2.0 * 100, 1), "dec": 1, "unit": "%",
-                       "quality": "ok",
+                       "quality": ("stale" if stale else "ok"),
                        "meta_json": {"basis": "T+1/T+5 两个周期里 status=ok 的比例",
                                      "n_ok": n_ok, "n_total": 2}})
     n_ok = sum(1 for p in points if p.get("quality") == "ok")

@@ -28,7 +28,13 @@ try:
     from wsenv import WS                     # case/_shared/wide_ens_lib/wsenv.py
 except ImportError:                              # 单独拷出去跑时退到文件所在仓根
     WS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(WS, 'bin/wide_daily'))
+# 2026-12-01：compare_horizon.py 在 <WS>/wide_daily（不是 <WS>/bin/wide_daily），
+# 原来只插了旧路径 → import compare_horizon 直接 ModuleNotFoundError，
+# wide_ens_weekly / wide_t5 的 render 全挂在第一步。两个位置都插，兼容两种布局。
+for _sub in ('wide_daily', 'bin/wide_daily'):
+    _p = os.path.join(WS, _sub)
+    if os.path.isdir(_p) and _p not in sys.path:
+        sys.path.insert(0, _p)
 
 import warnings
 warnings.filterwarnings('ignore')
@@ -78,6 +84,29 @@ def main():
     a = ap.parse_args()
     hs = [int(x) for x in a.h.split(',') if x.strip()]
     jobs = [(code, name, fn, H) for H in hs for code, name, fn in CH.C.INDICES]
+    # 2026-12-01 幂等：同一天重复调用（如补跑 select/signal）不必重训 15 分钟。
+    # WD_SKIP_IF_FRESH_HOURS>0 时，输出 csv 的 mtime 在窗口内即跳过该 (code,H)。
+    skip_h = float(os.environ.get('WD_SKIP_IF_FRESH_HOURS') or 0)
+    if skip_h > 0:
+        keep, skipped = [], 0
+        for job in jobs:
+            code, name, fn, H = job
+            p = os.path.join(CH.C.STATE_DIR, 'h%d_%s.csv' % (H, code))
+            try:
+                fresh = (time.time() - os.path.getmtime(p)) < skip_h * 3600
+            except OSError:
+                fresh = False
+            if fresh:
+                skipped += 1
+            else:
+                keep.append(job)
+        if skipped:
+            print('[wd_refresh] 跳过 %d 个（%.1f 小时内已算过）' % (skipped, skip_h),
+                  flush=True)
+        jobs = keep
+    if not jobs:
+        print('[wd_refresh] 全部命中新鲜缓存，无需重算', flush=True)
+        return 0
     print('[wd_refresh] %d 任务（%d 指数 × H=%s），%d 并发' % (
         len(jobs), len(CH.C.INDICES), hs, a.procs), flush=True)
     t0 = time.time()

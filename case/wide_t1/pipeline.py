@@ -152,8 +152,42 @@ def fetch(ctx):
                      "error")
     else:
         ctx.log("今日休市 → render 只写「休市跳过」说明")
+
+    # 2026-12-01 前置面板检查：缺 panel_<指数>.csv 走「缺数据」降级。
+    # 面板是跨天保留状态（walk-forward 历史预测面板），本机无生成脚本；
+    # 在 fetch 阶段落 degraded 记录，让 check 阶段判「合法跳过」，render 只写说明。
+    if gate.get("market_open") is not False:
+        _panel_dir = os.path.join(P.cache_root(), ".cache", "chan_zs_t1")
+        _miss = [nm for nm in ("沪深300", "中证500", "中证1000", "科创50", "创业板")
+                 if not os.path.isfile(os.path.join(_panel_dir, "panel_%s.csv" % nm))]
+        if _miss:
+            _miss_items = ["panel_%s.csv" % n for n in _miss]
+            gate["degraded"] = True
+            gate["missing"] = _miss_items
+            ctx.warn("缺前置历史面板，降级跳过",
+                     ["缺 %d 个：%s" % (len(_miss_items), ",".join(_miss_items)),
+                      "面板需从宿主机迁入或重建后重跑；本次不写指标"], "warn")
+            _dg = {"task": KEY, "as_of": "", "status": "degraded", "degraded": True,
+                   "reason": "缺 walk-forward 历史预测面板（本机无生成脚本）",
+                   "missing": _miss_items, "points": []}
+            os.makedirs(ctx.out_dir, exist_ok=True)
+            for _fn in ("degraded.json", "latest.json"):
+                with open(os.path.join(ctx.out_dir, _fn), "w", encoding="utf-8") as f:
+                    json.dump(_dg, f, ensure_ascii=False, indent=1)
     _state(ctx, "fetch", gate)
     return 0
+
+
+# ── check ─────────────────────────────────────────────────────────────────
+def check(ctx):
+    """2026-12-01 降级放行：fetch 落 degraded 时按「合法跳过」，正常走框架 artifacts。"""
+    import checks                                               # noqa: E402
+    st = _state(ctx, "fetch") or {}
+    if st.get("degraded"):
+        return {"ok": True, "degraded": True, "items": [
+            {"name": "degraded", "ok": True, "fatal": False,
+             "detail": "降级跳过：缺 %s" % ",".join(st.get("missing") or [])}]}
+    return checks.artifacts(ctx.task, ctx.started, freshness_days=5, min_ok_ratio=0.5)
 
 
 # ── render ────────────────────────────────────────────────────────────────
@@ -172,6 +206,36 @@ def render(ctx):
             f.write(txt)
         ctx.log("休市跳过报告 → %s" % os.path.relpath(rp, ctx.dir))
         _state(ctx, "render", {"market_open": False, "rows": [], "as_of": st.get("data_day")})
+        return 0
+
+    # 2026-12-01 缺前置历史面板时按「缺数据」降级：不崩、不造假、不拿旧面板冒充当日信号。
+    # panel_<指数>.csv 是 walk-forward 历史预测面板（跨天保留状态），本机无生成脚本。
+    _panel_dir = os.path.join(P.cache_root(), ".cache", "chan_zs_t1")
+    _miss = [nm for nm in ("沪深300", "中证500", "中证1000", "科创50", "创业板")
+             if not os.path.isfile(os.path.join(_panel_dir, "panel_%s.csv" % nm))]
+    if _miss:
+        txt = ("# 宽基 T+1 双轨预测 · 缺前置面板，本次跳过\n\n"
+               "**缺数据（降级），不生成信号。** 数据日 %s\n\n"
+               "缺以下 walk-forward 历史预测面板（`%s`）：\n\n%s\n\n"
+               "> 面板为跨天保留状态，需从宿主机迁入或重建后重跑；"
+               "本次不写指标，避免用旧面板冒充当日信号。\n"
+               % (st.get("data_day") or "", _panel_dir,
+                  "\n".join("- `panel_%s.csv`" % nm for nm in _miss)))
+        with open(rp, "w", encoding="utf-8") as f:
+            f.write(txt)
+        ctx.log("缺前置面板 %d 个，降级跳过 → %s"
+                % (len(_miss), os.path.relpath(rp, ctx.dir)))
+        _state(ctx, "render", {"market_open": True, "degraded": True,
+                               "missing": ["panel_%s.csv" % n for n in _miss],
+                               "rows": [], "as_of": st.get("data_day") or ""})
+        # 按 case/_lib/degrade.py 约定补 degrade 记录（points 恒空，不造假）
+        _miss_items = ["panel_%s.csv" % n for n in _miss]
+        _dg = {"task": KEY, "as_of": "", "status": "degraded", "degraded": True,
+               "reason": "缺 walk-forward 历史预测面板（本机无生成脚本）",
+               "missing": _miss_items, "points": []}
+        for _fn in ("degraded.json", "latest.json"):
+            with open(os.path.join(ctx.out_dir, _fn), "w", encoding="utf-8") as f:
+                json.dump(_dg, f, ensure_ascii=False, indent=1)
         return 0
 
     jp = os.path.join(ctx.data_dir, "today_dual.json")
@@ -268,6 +332,10 @@ def emit(ctx):
     if st.get("market_open") is False:
         ctx.log("休市，无指标")
         return []
+    if st.get("degraded"):
+        # 2026-12-01 缺前置面板降级：明确不写指标（页面显示为缺数据/标红），不造假
+        ctx.log("降级：缺 %s，本次不写指标" % ",".join(st.get("missing") or []))
+        return []
     as_of = st.get("as_of") or ""
     points = []
     for r in st.get("rows") or []:
@@ -315,6 +383,9 @@ def dispatch(ctx):
     st = _state(ctx, "render") or {}
     if st.get("market_open") is False:
         ctx.log("休市，dispatch 跳过")
+        return 0
+    if st.get("degraded"):
+        ctx.log("降级（缺面板），台账/推送跳过")
         return 0
 
     try:

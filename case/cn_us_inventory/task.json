@@ -3,7 +3,80 @@
   "title": "中美库存周期月度预测与切换提醒",
   "desc": "中美库存周期",
   "section": "macro",
-  "metrics": [],
+  "metrics": [
+    {
+      "key": "inv.cn.g",
+      "sec": "INV.CN",
+      "name": "中国库存周期增速",
+      "unit": "%",
+      "dec": 2
+    },
+    {
+      "key": "inv.cn.slope_demand",
+      "sec": "INV.CN",
+      "name": "中国需求斜率",
+      "unit": "",
+      "dec": 3
+    },
+    {
+      "key": "inv.cn.slope_inv",
+      "sec": "INV.CN",
+      "name": "中国库存斜率",
+      "unit": "",
+      "dec": 3
+    },
+    {
+      "key": "inv.us.g",
+      "sec": "INV.US",
+      "name": "美国库存周期增速",
+      "unit": "%",
+      "dec": 2
+    },
+    {
+      "key": "inv.us.slope_demand",
+      "sec": "INV.US",
+      "name": "美国需求斜率",
+      "unit": "",
+      "dec": 3
+    },
+    {
+      "key": "inv.us.slope_inv",
+      "sec": "INV.US",
+      "name": "美国库存斜率",
+      "unit": "",
+      "dec": 3
+    },
+    {
+      "key": "inv.cn.g",
+      "sec": "",
+      "name": "inv.cn.g"
+    },
+    {
+      "key": "inv.cn.slope_demand",
+      "sec": "",
+      "name": "inv.cn.slope_demand"
+    },
+    {
+      "key": "inv.cn.slope_inv",
+      "sec": "",
+      "name": "inv.cn.slope_inv"
+    },
+    {
+      "key": "inv.us.g",
+      "sec": "",
+      "name": "inv.us.g"
+    },
+    {
+      "key": "inv.us.slope_demand",
+      "sec": "",
+      "name": "inv.us.slope_demand"
+    },
+    {
+      "key": "inv.us.slope_inv",
+      "sec": "",
+      "name": "inv.us.slope_inv"
+    }
+  ],
   "sched": {
     "mode": "monthly",
     "at": "09:00",
@@ -39,7 +112,8 @@
         "out/*.html",
         "out/*.md",
         "out/*.png",
-        "out/*.json"
+        "out/*.json",
+        "data/forecast2.json"
       ]
     },
     "stages": [

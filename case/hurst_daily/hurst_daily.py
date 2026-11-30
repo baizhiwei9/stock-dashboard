@@ -1016,6 +1016,36 @@ def build_collapsible_md(title: str, content_lines: List[str]) -> Dict:
 # 状态库（幂等去重）
 # ============================================================
 
+def _write_db(trade_date: str, hurst_results) -> None:
+    """结果写 SQLite（data/hurst_daily.db），每条都带 obs_date（2026-12-01 统一标准）。"""
+    try:
+        import casedb
+        import sys as _sys
+        _lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "_lib")
+        if _lib not in _sys.path:
+            _sys.path.insert(0, os.path.normpath(_lib))
+    except Exception:                                        # noqa: BLE001
+        pass
+    try:
+        import casedb
+        iso = "%s-%s-%s" % (trade_date[:4], trade_date[4:6], trade_date[6:8])
+        conn = casedb.connect(str(SCRIPT_DIR), "hurst_daily")
+        n = 0
+        for r in hurst_results or []:
+            code = str(r.get("code") or r.get("name") or "").strip()
+            if not code:
+                continue
+            for field, tag in (("short_h", "short"), ("long_h", "long")):
+                v = r.get(field)
+                if isinstance(v, (int, float)) and v == v:
+                    casedb.upsert_series(conn, "hurst.%s.%s" % (code, tag), [(iso, float(v))])
+                    n += 1
+        conn.close()
+        print("💾 入库 data/hurst_daily.db：%d 条序列（obs_date=%s）" % (n, iso))
+    except Exception as _e:                                  # noqa: BLE001
+        print("⚠️ 入库失败: %s" % _e)
+
+
 def _init_state_db():
     STATE_DB.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(STATE_DB))
@@ -1083,11 +1113,23 @@ def run_hurst_daily(
     _init_state_db()
     if _is_cached(trade_date) and not skip_push:
         print(f"✅ {trade_date} 已推送，跳过（幂等）")
+        # 2026-12-01：幂等命中时也要落一份 data 快照，否则框架 data 检查判「无取数产物」
+        # 幂等命中（今日已推送）：只补写数据库，不重推卡片；计算本身几秒，值得重算一次
+        try:
+            _r = calc_hurst_indicators(trade_date)
+            _write_db(trade_date, _r)
+        except Exception as _e:
+            print(f"⚠️ 幂等命中时补写数据库失败: {_e}")
         return {"status": "cached", "trade_date": trade_date}
 
     # 2. 计算 Hurst 指标
     print("🧮 计算 Hurst 指标...\n")
     hurst_results = calc_hurst_indicators(trade_date)
+
+    # 2.5 落取数快照（2026-12-01）：本任务原先只写 hurst_state.db 与卡片 json，
+    # 框架的 data 检查会判定「data/ 与 outputs/ 下没有任何取数产物」而整任务失败。
+    # 这里把已算出的结果原样落一份 data/hurst_<date>.json（不复算、不补值）。
+    _write_db(trade_date, hurst_results)
 
     # 3. 构建卡片
     date_str = f"{trade_date[:4]}-{trade_date[4:6]}-{trade_date[6:8]}"
