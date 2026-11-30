@@ -144,6 +144,28 @@ def cn_block():
     # 土狗地产日报框架（中性利率 5.5% / 贴现率 / 状态机）——只读上游任务产物
     tg = _read_json(os.path.normpath(TUGOU_LATEST), {}) or {}
     pts = {p.get("key"): p for p in (tg.get("points") or [])}
+    _need = [k for k in ("re.neutral_rate", "re.discount_rate", "re.kill_spread",
+                         "re.tugou_state")
+             if not (pts.get(k) or {}).get("value")
+             and not (pts.get(k) or {}).get("value_text")]
+    if _need:
+        # 上游 realestate_daily 的报告文件不在或值为空 → 逐键退回 DataHub 库内 re.*
+        try:
+            import sys as _sys
+            _hub = os.environ.get("DATA_HUB_PATH") or os.path.normpath(
+                os.path.join(HERE, "..", "..", "..", "datahub-multi-tier"))
+            if _hub not in _sys.path:
+                _sys.path.insert(0, _hub)
+            from data_hub.tech import read_latest as _rl
+            got = _rl(["re.neutral_rate", "re.discount_rate", "re.kill_spread",
+                       "re.tugou_state"], ["CN.REALESTATE"])
+            for (_k, _s), _r in got.items():
+                if not (pts.get(_k) or {}).get("value") and not (pts.get(_k) or {}).get("value_text"):
+                    pts[_k] = {"value": _r.get("value_num"),
+                               "value_text": _r.get("value_text"),
+                               "obs_date": _r.get("obs_date")}
+        except Exception as _e:                     # noqa: BLE001
+            print("[土狗] 库内回退失败：%s" % _e)
     for src_key, key, name, unit, dec in (
         ("re.neutral_rate", "rate.cn.tugou_neutral", "土狗中性利率", "%", 2),
         ("re.discount_rate", "rate.cn.tugou_discount", "风险资产贴现率（FFTR+1Y掉期年化）", "%", 3),
