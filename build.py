@@ -199,17 +199,107 @@ def g(latest: Dict, key: str, sid: str) -> Optional[Dict]:
     return latest.get((key, sid))
 
 
+class _StaleNum(float):
+    """带观测日的数值：渲染时据此判断「非最新」并标红。
+
+    为什么用 float 子类：全文件几百处 ``num(v(latest, k, s))``，改签名要逐处传参；
+    子类把 obs_date/metric_key 搭在数值上，num()/signed() 一处判断就全覆盖。
+    """
+    __slots__ = ("obs", "mkey", "quality")
+
+    def __new__(cls, val, obs=None, mkey=None, quality=None):
+        o = float.__new__(cls, val)
+        o.obs = obs
+        o.mkey = mkey
+        o.quality = quality
+        return o
+
+
+# 有值就展示的质量档：missing 表示「该有但没取到」，其余三档都有真实数值。
+# 2026-11-30：stale/estimated 不再被吞成 NA —— 用户要求「没最新数据就用历史数据，
+# 但必须标红」，吞掉就等于整页空白，反而看不出结构。
+_SHOW_QUALITY = ("ok", "stale", "estimated")
+
+
 def v(latest: Dict, key: str, sid: str):
     """取数值；缺失返回 None。"""
     r = g(latest, key, sid)
-    if not r or r.get("quality") != "ok":
+    if not r or r.get("quality") not in _SHOW_QUALITY:
         return None
-    return r.get("value_num")
+    val = r.get("value_num")
+    if val is None:
+        return None
+    return _StaleNum(val, r.get("obs_date"), key, r.get("quality"))
+
+
+# ── 数据新鲜度：非最新数据标红并注明日期（2026-11-30 用户要求）──
+# 每个指标在 DataHub registry 里带 freq（D/W/M/Q/Y）与 lag。按各自周期给容忍窗口：
+# 日频落后 1 天以上、周频 7 天、月频 31 天以上 → 判「历史数据」，值后标红日期。
+# 不能拿全页最新日当唯一基准：宏观/财政是月频，用日频基准会把整页标红、信号失效。
+_FREQ_SLACK = {"D": 1, "W": 7, "M": 31, "Q": 92, "Y": 366}
+_FREQ_REF: Dict[str, str] = {}      # freq -> 该频率下页面内最新观测日
+_PAGE_OBS = ""                      # 全页最新观测日
+
+
+def _freq_of(mkey: Optional[str]) -> str:
+    md = REGISTRY.get(mkey) if mkey else None
+    f = getattr(md, "freq", None) or "D"
+    return str(f).upper()[:1]
+
+
+def _obs_gap_days(obs: str, ref: str) -> Optional[int]:
+    try:
+        a = datetime.strptime(str(obs)[:10], "%Y-%m-%d").date()
+        b = datetime.strptime(str(ref)[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    return (b - a).days
+
+
+def mark_stale_refs(latest: Dict) -> str:
+    """按频率算出标红基准；返回全页最新观测日。"""
+    global _FREQ_REF, _PAGE_OBS
+    refs: Dict[str, str] = {}
+    allobs: List[str] = []
+    for (mkey, _sid), r in latest.items():
+        od = r.get("obs_date")
+        if not od:
+            continue
+        allobs.append(str(od))
+        f = _freq_of(mkey)
+        if f not in refs or str(od) > refs[f]:
+            refs[f] = str(od)
+    _FREQ_REF = refs
+    _PAGE_OBS = max(allobs) if allobs else ""
+    return _PAGE_OBS
+
+
+def stale_tag(vv) -> str:
+    """非最新数据 → 值后红色「历史 YYYY-MM-DD」；最新数据返回空串。
+
+    两条判红依据取其一：①观测日落后超过该频率的容忍窗口；②该行 quality 本身
+    不是 ok（旧值回填 stale / 估算 estimated）—— 后者无论日期多新都不可信。
+    """
+    obs = getattr(vv, "obs", None)
+    if not obs:
+        return ""
+    q = getattr(vv, "quality", None)
+    f = _freq_of(getattr(vv, "mkey", None))
+    ref = _FREQ_REF.get(f) or _PAGE_OBS
+    gap = _obs_gap_days(obs, ref) if ref else None
+    slack = _FREQ_SLACK.get(f, 1)
+    if q in ("stale", "estimated") or (gap is not None and gap > slack):
+        d = html.escape(str(obs)[:10])
+        why = ("旧值回填" if q == "stale"
+               else ("估算值" if q == "estimated" else "落后 %d 天" % (gap or 0)))
+        return (' <em class="stale" title="该指标观测日 %s（%s），不是最新数据">'
+                '历史 %s</em>' % (d, why, d))
+    return ""
 
 
 def t(latest: Dict, key: str, sid: str) -> Optional[str]:
     r = g(latest, key, sid)
-    if not r or r.get("quality") != "ok":
+    if not r or r.get("quality") not in _SHOW_QUALITY:
         return None
     return r.get("value_text")
 
@@ -293,7 +383,7 @@ def num(vv, dec=2, unit="", cls=""):
     if s.lstrip("-").strip("0.") == "" and s.startswith("-"):
         s = s[1:]                    # -0.0 → 0.0，别让负零难看
     c = (' class="%s"' % cls) if cls else ""
-    return '<span%s>%s%s</span>' % (c, s, unit)
+    return '<span%s>%s%s</span>%s' % (c, s, unit, stale_tag(vv))
 
 
 def signed(vv, dec=2, unit=""):
@@ -301,7 +391,7 @@ def signed(vv, dec=2, unit=""):
         return NA
     cls = "up" if vv > 0 else ("down" if vv < 0 else "flat")
     s = ("%+." + str(dec) + "f") % vv
-    return '<span class="%s">%s%s</span>' % (cls, s, unit)
+    return '<span class="%s">%s%s</span>%s' % (cls, s, unit, stale_tag(vv))
 
 
 _OPT_SNAP: Optional[Dict] = None
@@ -316,6 +406,28 @@ def _opt_snap() -> Dict:
         except Exception:                                    # noqa: BLE001
             _OPT_SNAP = {}
     return _OPT_SNAP
+
+
+def stale_obs_html(mkey: Optional[str], obs: Optional[str],
+                   quality: Optional[str] = None) -> str:
+    """指标行尾的观测日：非最新时红框，最新时灰色小字。
+
+    指标行（registered model）本身就把 obs_date 摆在值后面，这里只决定颜色，
+    不再重复「历史」二字，避免一行里出现两遍日期。quality 非 ok 的旧值/估算值
+    一律标红（与 stale_tag 同一套判定）。
+    """
+    o = str(obs or "—")
+    if not obs or o == "—":
+        return '<span class="sm">—</span>'
+    f = _freq_of(mkey)
+    ref = _FREQ_REF.get(f) or _PAGE_OBS
+    gap = _obs_gap_days(o, ref) if ref else None
+    if quality in ("stale", "estimated") or (gap is not None and gap > _FREQ_SLACK.get(f, 1)):
+        why = ("旧值回填" if quality == "stale"
+               else ("估算值" if quality == "estimated" else "落后 %d 天" % (gap or 0)))
+        return ('<em class="stale" title="该指标观测日 %s（%s），不是最新数据">'
+                '%s</em>' % (html.escape(o), why, html.escape(o)))
+    return '<span class="sm">%s</span>' % html.escape(o)
 
 
 def kvh(label_html, val_html):
@@ -820,6 +932,17 @@ nav.jump a:hover{border-color:var(--blue);color:var(--blue)}
 
 /* 状态色 */
 .up{color:var(--up)} .down{color:var(--down)} .flat{color:var(--tx2)}
+/* 非最新数据：值后红色「历史 YYYY-MM-DD」小标（不是报警，是数据新鲜度提示） */
+.stale{color:var(--up);font-style:normal;font-size:10.5px;line-height:1.4;
+  margin-left:5px;padding:0 4px;border:1px solid rgba(255,77,94,.45);
+  border-radius:3px;background:rgba(255,77,94,.12);white-space:nowrap;
+  font-family:ui-monospace,monospace;letter-spacing:.2px}
+/* 顶部数据新鲜度说明条：解释标红含义，避免被当成风险告警 */
+.fresh-bar{margin:0 0 14px;padding:9px 14px;background:rgba(255,77,94,.06);
+  border:1px solid rgba(255,77,94,.25);border-radius:8px;font-size:12.5px;
+  color:var(--tx2);line-height:1.75}
+.fresh-bar b{color:var(--tx);font-weight:600}
+.fresh-bar .stale{margin:0 2px}
 .na{color:#4d5866;font-style:italic}
 .tx{color:#c8d2e0}
 .kv-long{flex-direction:column;align-items:flex-start;gap:3px}
@@ -2621,7 +2744,7 @@ def render_registered_model(w: Dict, latest: Dict, series: Dict) -> tuple:
             vs = "—"
         else:
             vs = (("%." + str(dec) + "f") % vnum) + unit
-        _row = kv(nm, '<b>%s</b> <span class="sm">%s</span>' % (vs, o))
+        _row = kv(nm, '<b>%s</b> %s' % (vs, stale_obs_html(k, o, d.get("quality"))))
         rows.append(_row)
         # 主子项（2026-11-28）：指标声明带 group 时按组出多个子块（h4=组名），
         # 不带 group 的任务仍是原来那一块，行为不变。
@@ -3009,6 +3132,8 @@ def render_modules_panel(cfg_path: str, st: Optional[Dict]) -> str:
 
 def build(out_path: str, asof: Optional[str] = None) -> str:
     latest, series, obs = load_all(asof)
+    # 先定「非最新数据」的标红基准，之后所有 num()/signed() 自动带上日期标
+    mark_stale_refs(latest)
     st = stats()
     # 先加载风险标签：卡片打标与排序都要用
     load_risk(ALERT_DAYS)
@@ -3266,6 +3391,11 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
     <div><b>{st['total_points']}</b><span>指标点位数</span></div>
   </div>
 </header>
+
+<div class="fresh-bar">数据新鲜度：全页最新观测日 <b>{obs or "—"}</b>。
+  带 <em class="stale">历史 YYYY-MM-DD</em> 标记的数值<b>不是最新</b> —— 按各自指标频率判定，
+  日频落后 1 天、周频 7 天、月频 31 天以上即标红；旧值回填/估算值一律标红。
+  点右上角「管理」可隐藏无数据的板块。构建 {datetime.now().strftime("%Y-%m-%d %H:%M")}。</div>
 
 <nav class="jump">{jump}<span class="jump-sep"></span>{idx_jump}</nav>
 
