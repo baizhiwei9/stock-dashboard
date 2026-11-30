@@ -31,7 +31,40 @@ import importlib.util
 import os
 import sys
 
-_CANON = _cp('/opt/coze/.fuse_drive/dataHub_三级体系/options/alert/notifier/feishu_push.py')
+_CANON_REL = ("options", "alert", "notifier", "feishu_push.py")
+
+
+def _find_canon():
+    """定位统一推送实现：FEISHU_PUSH_CANON → DataHub 仓库根（hub_root）→ 同级
+    datahub-multi-tier → 云盘挂载视图兜底。迁机后不强制依赖云盘。"""
+    env = (os.environ.get("FEISHU_PUSH_CANON") or "").strip()
+    if env and os.path.exists(env):
+        return env
+    try:
+        from hub_root import hub_root as _hr
+        cand = os.path.join(_hr(__file__), *_CANON_REL)
+        if os.path.exists(cand):
+            return cand
+    except Exception:
+        pass
+    d = os.path.dirname(os.path.abspath(__file__))
+    for _ in range(8):
+        for base in (os.path.join(d, ".."), d):
+            cand = os.path.normpath(os.path.join(base, "datahub-multi-tier", *_CANON_REL))
+            if os.path.exists(cand):
+                return cand
+        nd = os.path.dirname(d)
+        if nd == d:
+            break
+        d = nd
+    for p in (_cp("/opt/coze/.fuse_drive/dataHub_三级体系/options/alert/notifier/feishu_push.py"),
+              _cp("/Coze/Drive/dataHub_三级体系/options/alert/notifier/feishu_push.py")):
+        if os.path.exists(p):
+            return p
+    return ""
+
+
+_CANON = _find_canon()
 
 
 def _load_canonical(path=_CANON):

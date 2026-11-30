@@ -77,8 +77,10 @@ import pandas as pd
 # ============================================================
 # Configuration
 # ============================================================
-BASE_DIR = Path(_cp("/Coze/Drive/两融季节同比"))
-SCRIPT_DIR = BASE_DIR / "codeact" / "scripts"
+# 任务根目录：默认取本任务目录（codeact/scripts/ 上两级），不再依赖云盘；
+# 迁机/自测可用 MARGIN_SEASON_DIR 覆盖到已有缓存的历史目录。
+BASE_DIR = Path(os.environ.get("MARGIN_SEASON_DIR") or Path(__file__).resolve().parents[2])
+SCRIPT_DIR = Path(__file__).resolve().parent
 CACHE_DIR = BASE_DIR / "codeact" / "output" / "micro_timing_cache"
 
 # Email config

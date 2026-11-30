@@ -412,38 +412,39 @@ def safe_submit_result(**kwargs):
         print(f"  ⚠️  submit_result失败(非CodeAct环境正常): {e}")
 
 # ============ 路径配置 ============
-BASE_DIR = _cp('/Coze/Drive/蓁宝/所有对话/主对话')
-CFC_DIR = os.path.join(BASE_DIR, 'CFC结构因子')
-OPTION_DIR = os.path.join(BASE_DIR, '市场情绪监控', 'scripts')
-FEISHU_DIR = BASE_DIR
-# 2026-11-30 去云盘化：CFC / 期权脚本已随仓库迁进 case/ 下，云盘旧根不可达时
-# 回落到仓库内相对路径，否则 `from cfc_calculator_v2 import ...` 直接 ModuleNotFound。
+# 2026-11-30 去云盘化：依赖模块全部从仓库内任务目录解析，云盘旧根只作最后兜底。
 _CASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_TASK_DIR = os.path.dirname(os.path.abspath(__file__))
+BASE_DIR = _cp('/Coze/Drive/蓁宝/所有对话/主对话')  # 仅作兜底，不再直接进 sys.path
+# CFC 因子脚本：MIDLINE_CFC_DIR > 仓库内 cfc_structure_factor/scripts > 云盘兜底
+CFC_DIR = os.environ.get('MIDLINE_CFC_DIR') or os.path.join(
+    _CASE_DIR, 'cfc_structure_factor', 'scripts')
 if not os.path.isdir(CFC_DIR):
-    _local_cfc = os.path.join(_CASE_DIR, 'cfc_structure_factor', 'scripts')
-    if os.path.isdir(_local_cfc):
-        CFC_DIR = _local_cfc
+    CFC_DIR = os.path.join(BASE_DIR, 'CFC结构因子')
+# 期权监控脚本：MIDLINE_OPTION_DIR > risk_forecast_daily/scripts > 云盘兜底
+OPTION_DIR = os.environ.get('MIDLINE_OPTION_DIR') or os.path.join(
+    _CASE_DIR, 'risk_forecast_daily', 'scripts')
 if not os.path.isdir(OPTION_DIR):
-    for _cand in (os.path.join(_CASE_DIR, '_shared'),
-                  os.path.join(_CASE_DIR, 'options_close_monitor', 'scripts')):
-        if os.path.isdir(_cand):
-            OPTION_DIR = _cand
-            break
+    OPTION_DIR = os.path.join(BASE_DIR, '市场情绪监控', 'scripts')
+# 飞书推送/卡片工具：仓库内 case/_lib（feishu_push.py / feishu_card_utils.py）
+FEISHU_DIR = os.path.join(_CASE_DIR, '_lib')
 
 # ============ data_hub 统一数据采集层 ============
-DATAHUB_DIR = os.path.join(BASE_DIR, 'codeact', 'scripts')
-if DATAHUB_DIR not in sys.path:
-    sys.path.insert(0, DATAHUB_DIR)
-# 2026-11-25: /Coze/Drive/dataHub_三级体系 在云盘根、本会话不可达，改为探测式挂载
-# 真源按优先级：$DATAHUB_ROOT > .fuse_drive 视图 > 云盘根视图
-for _p in (os.environ.get('DATAHUB_ROOT', ''),
-           _HUB_ROOT,
+# 2026-11-30 去云盘化：不再拼 BASE_DIR/codeact/scripts，统一走 hub_root 口径。
+# 优先 hub_root（DATA_HUB_PATH/EDB_REPO/同级 checkout），再退 $DATAHUB_ROOT、云盘，
+# 只挂第一个真实存在的根，避免多个副本互相遮挡。
+DATAHUB_DIR = ''
+for _p in (_HUB_ROOT,
+           os.environ.get('DATAHUB_ROOT', ''),
            _cp('/Coze/Drive/dataHub_三级体系')):
     try:
-        if _p and os.path.isdir(_p) and _p not in sys.path:
-            sys.path.insert(0, _p)
+        if _p and os.path.isdir(os.path.join(_p, 'data_hub')):
+            DATAHUB_DIR = _p
+            break
     except Exception:
         pass
+if DATAHUB_DIR and DATAHUB_DIR not in sys.path:
+    sys.path.insert(0, DATAHUB_DIR)
 
 # 从 data_hub 导入需要的函数
 try:
@@ -2831,7 +2832,9 @@ def main(target_date=None):
         target_date = datetime.now().strftime('%Y%m%d')
 
     # 2026-11-25 新增：崩溃检测（必须在跑任何重活之前，才能抓住上次被 SIGKILL 的残留标记）
-    _RUN_FLAG = os.path.join(BASE_DIR, 'codeact', 'output', '.midline_running.json')
+    # 2026-11-30 去云盘化：运行标记落到任务数据目录（CASE_DATA_DIR）而不是云盘 codeact/output
+    _data_dir = os.environ.get('CASE_DATA_DIR') or os.path.join(_TASK_DIR, 'data')
+    _RUN_FLAG = os.path.join(_data_dir, '.midline_running.json')
     _check_previous_crash(_RUN_FLAG)
     _mark_running(_RUN_FLAG, target_date)
 
