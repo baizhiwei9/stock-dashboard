@@ -230,6 +230,12 @@ def backfill_metrics(key: str, rows: List[Dict], pts: List[Dict]) -> int:
         pair = (r["metric_key"], r.get("security_id") or "")
         if pair in seen:
             continue
+        # 2026-12-01 修：task.json 里已按分组声明过（如 sec="CYCLE.PHASE"），回填却拿
+        # (key, "") 比对，永远不命中 → 同一个 key 被追加成裸条目（sec 空、name 就是 key），
+        # metrics 成倍膨胀（cycle_monitor 23 个变 47 个，页面出现重复格）。
+        # 空 sec 只是「不知道分组」的兜底，已有同 key 声明时不该再追加。
+        if not r.get("security_id") and any(k == r["metric_key"] for k, _ in seen):
+            continue
         m = {"key": r["metric_key"], "sec": r.get("security_id") or "",
              "name": name_of.get(r["metric_key"]) or r["metric_key"]}
         for src, dst in (("unit", "unit"), ("dec", "dec"), ("color", "color")):
