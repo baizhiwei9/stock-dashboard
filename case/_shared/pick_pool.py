@@ -56,6 +56,15 @@ pick_pool —— 各算法「自选股 / 选股结果」的统一落盘契约
   from pick_pool import load_picks
   data = load_picks(task_root)        # -> dict 或 None（None=该算法今天没出票）
 
+落盘位置（2026-12-01 起）
+--------------------------
+**库为主、文件兜底**：算法写 picks 时先写统一库 data_hub 的 hub_points
+（data_type='picks'，series_key=algorithm，obs_date=as_of）；库不可用
+（没装 data_hub / 连不上 / 写失败）才退回写 out/picks.json，并打印 [degrade]。
+显示层同一口径：load_picks / load_picks_fallback 先读库，读不到再读文件。
+文件只是过渡期的兜底，页面不再依赖中间文件。
+可用环境变量 PICK_POOL_DB=0 强制走旧的文件路径（排障用）。
+
 设计原则
 --------
 · **fail-safe**：写盘失败只打印警告，绝不打断算法的推送主流程。
@@ -71,6 +80,9 @@ from datetime import datetime
 
 PICKS_FILE = "picks.json"
 SCHEMA_VERSION = 1
+
+#: 统一库读写开关（PICK_POOL_DB=0 时退回纯文件模式，仅排障用）
+_DB_ENABLED = (os.environ.get("PICK_POOL_DB", "1").strip() != "0")
 
 # 只做展示口径的归一，不改变算法自己的数值
 _DIRECTIONS = {"long", "short", "watch", "中性", "看多", "看空"}
@@ -192,13 +204,61 @@ def normalize(payload, algorithm="", title="", as_of="", cadence="", note="",
     return out
 
 
+def _db_write_payload(payload, producer):
+    """写统一库（data_hub.core.picks_store）。成功返回 True，失败打印 [degrade]。"""
+    if not _DB_ENABLED:
+        return False
+    try:
+        from data_hub.core.picks_store import write_picks as _db_write_picks
+    except Exception as e:                       # noqa: BLE001  没装 data_hub
+        print("[degrade] data_hub 不可用（%s），退回写文件" % str(e)[:120])
+        return False
+    try:
+        _db_write_picks(payload, producer=producer)
+    except Exception as e:                       # noqa: BLE001  库连不上/写失败
+        print("[degrade] 写统一库失败（%s），退回写文件" % str(e)[:160])
+        return False
+    print("[pick_pool] wrote db picks/%s/%s（%d 只）"
+          % (payload.get("algorithm"), payload.get("as_of"),
+             len(payload.get("picks") or [])))
+    return True
+
+
+def _algorithm_of(root):
+    """从 task_root（case/<key> 或 case/<key>/out）推算法 key = 目录名。"""
+    if not root:
+        return ""
+    p = os.path.normpath(os.path.abspath(root))
+    if os.path.basename(p) == "out":
+        p = os.path.dirname(p)
+    return os.path.basename(p)
+
+
+def _db_read_payload(algorithm):
+    """读统一库，返回归一后的 payload；没有/不可用返回 None。"""
+    if not _DB_ENABLED or not algorithm:
+        return None
+    try:
+        from data_hub.core.picks_store import read_picks_latest as _db_read
+    except Exception:                            # noqa: BLE001  没装 data_hub
+        return None
+    try:
+        payload = _db_read(algorithm)
+    except Exception:                            # noqa: BLE001
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return normalize(payload) or payload        # 兼容直接写库的原始结构
+
+
 def write_picks(algorithm, title, as_of, picks, *, cadence="", note="",
                 out_dir=None, extra=None, allow_empty=False):
-    """写 `out/picks.json`。失败只警告，绝不抛错打断算法主流程。
+    """写 picks：**先写统一库**，库不可用才退回写 `out/picks.json`。
 
-    out_dir 缺省：环境变量 CASE_OUT_DIR > 脚本同目录下的 out/。
-    allow_empty=True：picks 可以为空（今天没出票），文件照样写，
+    out_dir 缺省：环境变量 CASE_OUT_DIR > 脚本同目录下的 out/（仅兜底写文件时用）。
+    allow_empty=True：picks 可以为空（今天没出票），照样落库/落盘，
     并把 note 带出去，显示层据此区分「没出票」与「没接契约」。
+    返回值：库写成 -> 'db:picks/<algorithm>/<as_of>'；文件兜底 -> 文件路径；失败 -> None。
     """
     d = out_dir or os.environ.get("CASE_OUT_DIR") or \
         os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")
@@ -212,6 +272,10 @@ def write_picks(algorithm, title, as_of, picks, *, cadence="", note="",
         return None
     if extra:
         payload.update({k: v for k, v in extra.items() if k not in payload})
+    # 1) 库为主
+    if _db_write_payload(payload, producer="pick_pool"):
+        return "db:picks/%s/%s" % (payload.get("algorithm"), payload.get("as_of"))
+    # 2) 文件兜底（过渡期保留，页面已不依赖它）
     try:
         os.makedirs(d, exist_ok=True)
         fp = os.path.join(d, PICKS_FILE)
@@ -226,10 +290,25 @@ def write_picks(algorithm, title, as_of, picks, *, cadence="", note="",
         return None
 
 
+def load_picks_db(algorithm):
+    """只读统一库（不退回文件）：按算法 key 取最新一期，没有/不可用 → None。
+
+    给显示层用：它的任务根目录名不一定等于算法 key（可能是运行目录），
+    需要先用 task.json 的 key 问一次库，再走文件兜底。
+    """
+    return _db_read_payload(algorithm)
+
+
 def load_picks(task_root):
-    """显示层读 `out/picks.json`。没有/坏了 → None（表示该算法今天没出票）。"""
+    """显示层读 picks：**先读统一库**，没有才读 `out/picks.json`（过渡兜底）。
+
+    没有/坏了 → None（表示该算法今天没出票）。返回值结构不变（兼容老 json）。
+    """
     if not task_root:
         return None
+    data = _db_read_payload(_algorithm_of(task_root))
+    if data:
+        return data
     fp = os.path.join(task_root, PICKS_FILE)
     if not os.path.isfile(fp):
         fp = os.path.join(task_root, "out", PICKS_FILE)
@@ -260,7 +339,7 @@ def fallback_dir():
 
 def write_picks_fallback(algorithm, title, as_of, picks, *, cadence="", note="",
                          allow_empty=False, extra=None):
-    """写 <WS>/.cache/picks/<algorithm>.json（宿主机脚本用，不依赖 case 目录）。
+    """写 picks（宿主机脚本用）：**先写统一库**，库不可用才写 <WS>/.cache/picks/<algorithm>.json。
 
     多个算法共用同一个目录，所以文件名必须带算法名，不能都叫 picks.json。
     """
@@ -275,6 +354,10 @@ def write_picks_fallback(algorithm, title, as_of, picks, *, cadence="", note="",
         return None
     if extra:
         payload.update({k: v for k, v in extra.items() if k not in payload})
+    # 1) 库为主
+    if _db_write_payload(payload, producer="pick_pool:fallback"):
+        return "db:picks/%s/%s" % (payload.get("algorithm"), payload.get("as_of"))
+    # 2) 文件兜底（过渡期保留）
     try:
         os.makedirs(d, exist_ok=True)
         fp = os.path.join(d, "%s.json" % algorithm)
@@ -290,9 +373,12 @@ def write_picks_fallback(algorithm, title, as_of, picks, *, cadence="", note="",
 
 
 def load_picks_fallback(algorithm):
-    """显示层兜底：读 <WS>/.cache/picks/<algorithm>.json。"""
+    """显示层兜底：**先读统一库**，没有才读 <WS>/.cache/picks/<algorithm>.json。"""
     if not algorithm:
         return None
+    data = _db_read_payload(algorithm)
+    if data:
+        return data
     fp = os.path.join(fallback_dir(), "%s.json" % algorithm)
     if not os.path.isfile(fp):
         return None

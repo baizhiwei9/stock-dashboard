@@ -1110,15 +1110,24 @@ def _pick_block(w: Dict, root: Optional[str], page_dir: str = "") -> str:
        飞书交互卡片 + 当日报告。
 
     原话：「你全量展示还是全量展示啊？但是用那个不更好吗？就是你两头都做」。
+
+    数据来源顺序（2026-12-01 起统一走 pick_pool，页面不再直读中间文件）：
+      ① 统一库 hub_points（data_type='picks'，key=算法 key）
+      ② out/picks.json（任务运行目录，过渡期兜底）
+      ③ <WS>/.cache/picks/<key>.json（还没迁进 case 的脚本）
     """
     import pick_pool
-    data = pick_pool.load_picks(root) if root else None
+    key = w.get("key") or ""
+    # ① 先按算法 key 读库（root 可能指向运行目录，目录名不一定等于算法 key）
+    data = pick_pool.load_picks_db(key)
+    # ② out/picks.json（过渡期兜底）
+    if not data and root:
+        data = pick_pool.load_picks(root)
+    # ③ <WS>/.cache/picks/<key>.json
     if not data:
-        # 脚本还没迁进 case 时，结果写在统一落盘目录 <WS>/.cache/picks/<key>.json
-        data = pick_pool.load_picks_fallback(w.get("key") or "")
+        data = pick_pool.load_picks_fallback(key)
     title_raw = w.get("title") or w.get("key") or ""
     title = html.escape(title_raw)
-    key = w.get("key") or ""
     if not data:
         return ('<div class="pk-algo"><div class="pk-hd"><span class="nm">%s</span>'
                 '<span class="meta">%s</span></div>'
