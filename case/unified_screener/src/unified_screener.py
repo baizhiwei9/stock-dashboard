@@ -111,7 +111,24 @@ _HUB_ROOT = _hub_root_path()
 
 
 # ===================== 路径配置 =====================
-BASE = _cp('/Coze/Drive/蓁宝/所有对话/主对话')
+def _screener_base(_f=__file__):
+    """选股器基座目录（下辖 缠论主升浪/成长股选股器/A股选股器/MAD选股器）。
+
+    去云盘化：UNIFIED_SCREENER_BASE 显式指定 → 任务目录/上级目录里已有子项目
+    （迁机后的推荐布局）→ 老云盘路径兜底。四个子项目尚未全部入库，纯仓库内
+    无法独立运行，因此保留最后一个兜底。
+    """
+    env = (os.environ.get("UNIFIED_SCREENER_BASE") or "").strip()
+    if env:
+        return env
+    here = os.path.dirname(os.path.abspath(_f))          # .../unified_screener/src
+    for cand in (os.path.dirname(here),                    # .../unified_screener
+                 os.path.dirname(os.path.dirname(here))):  # .../case
+        if os.path.isdir(os.path.join(cand, '长期计划', '缠论主升浪')):
+            return cand
+    return _cp('/Coze/Drive/蓁宝/所有对话/主对话')
+
+BASE = _screener_base()
 def _latest_trade_date():
     """最近交易日（YYYY-MM-DD）。优先 tushare trade_cal，失败则退化为跳过周末。"""
     from datetime import timedelta
@@ -153,11 +170,8 @@ TUSHARE_TOKEN = os.environ.get(
 )
 
 # ── DataHub 统一数据入口（禁止直连 tushare/akshare 取数） ──
-_HUB_PATHS = [
-    _HUB_ROOT,
-    os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
-        os.path.dirname(os.path.abspath(__file__))))), 'codeact', 'scripts'),
-]
+# 单一口径：case/_lib/hub_root.py（环境变量 → 同级 checkout → 云盘兜底）
+_HUB_PATHS = [_HUB_ROOT]
 for _hp in _HUB_PATHS:
     if os.path.isdir(os.path.join(_hp, 'data_hub')) and _hp not in sys.path:
         sys.path.insert(0, _hp)

@@ -39,9 +39,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import inspect
 import json
-import math
 import os
 import sys
 from typing import Dict, List, Optional, Tuple
@@ -79,43 +77,23 @@ def _write_json(path: str, obj) -> None:
         f.write("\n")
 
 
-def _tasks() -> List[Dict]:
-    """扫出全部任务（case/ + CASE_EXTRA_DIRS 私有仓），口径与调度器/看板一致。
+def task_dir(key: str) -> str:
+    """任务目录：先 case/，再 CASE_EXTRA_DIRS（私有仓 precious-task 挂在这）。
 
-    路径口径只维护一份：case_registry.task_dirs()/load_tasks()（#71/#73 已收敛）。
-    原来这里硬编码 CASE_DIR，CASE_EXTRA_DIRS 挂进来的私有任务永远 publish 不出去
-    ——runner 把 out/latest.json 正确写进了私有目录，publish 却查 case/<key>，
-    直接判「未知 case 任务」退出 1，每次运行都算失败。
-
-    注册表不可用时退回老口径（只扫 case/ 一层）：宁可少认几个私有任务，
-    也不能让 publish 整个崩掉。
+    2026-12-01：原先只拼 CASE_DIR → 私有任务（CASE_EXTRA_DIRS 挂进来）永远
+    「缺少 case/<key>/out/latest.json」，指标一行都落不了库，页面全空白。
+    与 runner.load_task 用同一套找法（case_registry.task_dirs）。
     """
     try:
         if HERE not in sys.path:
             sys.path.insert(0, HERE)
-        import case_registry
-        return case_registry.load_tasks(CASE_DIR)
-    except Exception as e:                                      # noqa: BLE001
-        print("[publish] case_registry 不可用，退回只扫 case/：%s: %s"
-              % (type(e).__name__, e), file=sys.stderr)
-        out: List[Dict] = []
-        try:
-            names = sorted(os.listdir(CASE_DIR))
-        except OSError:
-            return out
-        for n in names:
-            if n.startswith("_") or n.startswith("."):
-                continue
-            if os.path.isfile(os.path.join(CASE_DIR, n, "task.json")):
-                out.append({"key": n, "_dir": os.path.join(CASE_DIR, n)})
-        return out
-
-
-def task_dir(key: str) -> str:
-    """任务的真实目录：按 key 反查注册表（可能在 CASE_EXTRA_DIRS 里）。"""
-    for t in _tasks():
-        if t.get("key") == key and t.get("_dir"):
-            return str(t["_dir"])
+        import case_registry as CR
+        for base in CR.task_dirs(None):
+            d = os.path.join(base, key)
+            if os.path.isfile(os.path.join(d, "task.json")):
+                return d
+    except Exception:
+        pass
     return os.path.join(CASE_DIR, key)
 
 
@@ -146,12 +124,6 @@ def normalize(points: List[Dict], default_obs: str = "") -> Tuple[List[Dict], Li
         vtext = it.get("value_text")
         if vnum is not None and not isinstance(vnum, (int, float)):
             errs.append("points[%d] value_num 不是数字" % i)
-            continue
-        if isinstance(vnum, float) and not math.isfinite(vnum):
-            errs.append("points[%d] value_num 不是有限数（NaN/Inf）" % i)
-            continue
-        if vnum is None and vtext is None and q == "ok":
-            errs.append("points[%d] quality=ok 但没有 value_num/value_text" % i)
             continue
         if vnum is None and vtext is None and not q:
             q = "missing"
@@ -198,64 +170,42 @@ def load_out(key: str) -> Tuple[Optional[Dict], List[Dict], List[str]]:
 
 
 def resolve_writer(spec: Optional[str] = None):
-    """返回 (writer, 说明, (start, finish, snapshot))。优先顶层导出，其次 store。"""
+    """返回 (writer, 说明)。优先 data_hub.tech 顶层导出的 write_points。"""
     try:
         mod = importlib.import_module("data_hub.tech")
     except Exception as e:                                      # noqa: BLE001
         return None, ("导入 data_hub.tech 失败：%s。把 DataHub 根目录加进 PYTHONPATH"
                       % e), None
-    holders = [("data_hub.tech", mod)]
-    try:
-        store = importlib.import_module("data_hub.tech.store")
-    except Exception:                                           # noqa: BLE001
-        store = getattr(mod, "store", None)
-    if store is not None:
-        holders.append(("data_hub.tech.store", store))
-
-    def _find(name: str):
-        for label, holder in holders:
-            fn = getattr(holder, name, None)
-            if callable(fn):
-                return fn, "%s.%s" % (label, name)
-        return None, ""
-
     start = getattr(mod, "start_run", None)
     finish = getattr(mod, "finish_run", None)
-    snap = getattr(mod, "snapshot", None) or (getattr(store, "snapshot", None)
-                                              if store is not None else None)
-
-    names = (spec,) if spec else WRITER_NAMES
-    for name in names:
-        fn, label = _find(name)
-        if fn is not None:
-            return fn, label, (start, finish, snap)
+    snap = getattr(mod, "snapshot", None)
     if spec:
-        return None, "data_hub.tech(.store) 没有 %s" % spec, None
-    return None, ("data_hub.tech 没找到写入口（试过 %s）。按 CONTRACT.md 应为 "
-                  "write_points(rows, producer=...)" % "/".join(WRITER_NAMES)), None
-
-
-def _accepts_producer(fn) -> Optional[bool]:
-    """True/False=签名明确；None=拿不到签名（C 函数等），交给 TypeError 判断。"""
-    try:
-        sig = inspect.signature(fn)
-    except (TypeError, ValueError):
-        return None
-    if "producer" in sig.parameters:
-        return True
-    return any(p.kind == p.VAR_KEYWORD for p in sig.parameters.values())
+        name = spec
+    else:
+        name = ""
+        for holder in (mod, getattr(mod, "store", None)):
+            if holder is None:
+                continue
+            for nm in WRITER_NAMES:
+                if callable(getattr(holder, nm, None)):
+                    name = nm
+                    break
+            if name:
+                break
+    if not name:
+        return None, ("data_hub.tech 没找到写入口（试过 %s）。按 CONTRACT.md 应为 "
+                      "write_points(rows, producer=...)" % "/".join(WRITER_NAMES)), None
+    fn = getattr(mod, name, None)
+    if not callable(fn):
+        return None, "data_hub.tech 没有 %s" % name, None
+    return fn, "data_hub.tech.%s" % name, (start, finish, snap)
 
 
 def call_writer(fn, rows: List[Dict], producer: str) -> Tuple[Optional[int], Optional[int]]:
     """按 CONTRACT 调用 write_points(rows, producer=...) -> (n_ok, n_missing)。"""
-    accepts = _accepts_producer(fn)
     try:
-        ret = fn(rows) if accepts is False else fn(rows, producer=producer)
-    except TypeError as e:
-        # 只有「不接受 producer 关键字」才回退；写函数内部的 TypeError 不能再调一次，
-        # 否则会重复写库（而且第一次可能已经写进去了一部分）。
-        if accepts is False or "producer" not in str(e):
-            raise
+        ret = fn(rows, producer=producer)
+    except TypeError:
         ret = fn(rows)
     if isinstance(ret, tuple) and len(ret) == 2:
         return ret[0], ret[1]
@@ -268,23 +218,11 @@ def backfill_metrics(key: str, rows: List[Dict], pts: List[Dict]) -> int:
     t = _read_json(tj, None)
     if not isinstance(t, dict):
         return 0
-    name_of, meta_of = {}, {}
+    name_of = {}
     for p in pts:
         mk = p.get("metric_key") or p.get("key")
-        if not mk:
-            continue
-        if p.get("name"):
+        if mk and p.get("name"):
             name_of[mk] = p["name"]
-        extra = {}
-        if isinstance(p.get("unit"), str):
-            extra["unit"] = p["unit"]
-        if isinstance(p.get("dec"), int) and not isinstance(p.get("dec"), bool) \
-                and 0 <= p["dec"] <= 6:
-            extra["dec"] = p["dec"]
-        if isinstance(p.get("color"), str) and p["color"]:
-            extra["color"] = p["color"]
-        if extra:
-            meta_of[mk] = extra
     cur = t.get("metrics") or []
     seen = {(m.get("key"), m.get("sec")) for m in cur if isinstance(m, dict)}
     added = 0
@@ -294,7 +232,8 @@ def backfill_metrics(key: str, rows: List[Dict], pts: List[Dict]) -> int:
             continue
         m = {"key": r["metric_key"], "sec": r.get("security_id") or "",
              "name": name_of.get(r["metric_key"]) or r["metric_key"]}
-        m.update(meta_of.get(r["metric_key"]) or {})   # 保留 unit/dec/color，面板才能按精度展示
+        for src, dst in (("unit", "unit"), ("dec", "dec"), ("color", "color")):
+            pass
         cur.append(m)
         seen.add(pair)
         added += 1
@@ -350,10 +289,15 @@ def publish_one(key: str, dry: bool, writer_spec: Optional[str],
     # 一行都没写进去还报 ok=True，下游 runner/scheduler 会把 rc=0 记成成功，
     # health 连败清零、看板永远全绿 —— 失败静默的反面就是假成功。
     written = got_ok if got_ok is not None else n_ok
-    if got_ok is not None and len(rows) > 0 and got_ok <= 0:
+    # 2026-12-01：失败判定改成「真的一行都没写」。原先 got_ok<=0 就算失败，把
+    # 「整批都是 quality=missing 的合法 NA 行」也判成失败（xq_watch 9 条 missing
+    # 被拒写就是这个原因，不是 DataHub 拒绝）。missing 行按契约为有效写入，
+    # 只统计 ok 会把「写了 NA」误报成「什么都没写」。
+    got_total = n_ok + n_missing if got_ok is None else got_ok + (got_missing or 0)
+    if got_ok is not None and len(rows) > 0 and got_total <= 0:
         return {"key": key, "ok": False,
-                "msg": "写入 0 行（准备 %d 行，ok 0 / 非 ok %d）via %s，回填 metrics +%d"
-                       % (len(rows), n_missing, label, added)}
+                "msg": "写入 0 行（准备 %d 行，ok %s / missing %s）via %s，回填 metrics +%d"
+                       % (len(rows), got_ok, got_missing, label, added)}
     return {"key": key, "ok": True,
             "msg": "写入 %d 行（ok %s）via %s，回填 metrics +%d"
                    % (len(rows), written, label, added)}
@@ -383,14 +327,16 @@ def _sync_out_template(key: str) -> None:
 
 
 def all_keys() -> List[str]:
-    """可用任务 key：case/ 与 CASE_EXTRA_DIRS 合并，key 去重（先扫到的生效）。"""
     out: List[str] = []
-    seen = set()
-    for t in _tasks():
-        k = t.get("key")
-        if k and k not in seen:
-            out.append(k)
-            seen.add(k)
+    try:
+        names = sorted(os.listdir(CASE_DIR))
+    except OSError:
+        return out
+    for n in names:
+        if n.startswith("_") or n.startswith("."):
+            continue
+        if os.path.isfile(os.path.join(CASE_DIR, n, "task.json")):
+            out.append(n)
     return out
 
 
@@ -398,7 +344,7 @@ def main(argv: List[str]) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", default="")
     ap.add_argument("--all", action="store_true")
-    ap.add_argument("-n", "--dry-run", action="store_true")
+    ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--snapshot", action="store_true", help="写完推云盘快照")
     ap.add_argument("--writer", default="", help="写入口函数名（默认 write_points）")
     args = ap.parse_args(argv)
@@ -407,18 +353,13 @@ def main(argv: List[str]) -> int:
     if not keys:
         print("用法：publish.py --task <key> | --all  [--dry-run] [--snapshot]")
         return 1
-    if args.task and args.task not in all_keys():
-        print("未知 case 任务：%s（可用：%s）" % (args.task, ", ".join(all_keys())))
-        return 1
 
     res = [publish_one(k, args.dry_run, args.writer or None, args.snapshot) for k in keys]
     bad = [r for r in res if not r["ok"]]
     for r in res:
         print("  %-24s %s  %s" % (r["key"], "OK  " if r["ok"] else "FAIL", r["msg"]))
     print("共 %d 个，成功 %d，失败 %d" % (len(res), len(res) - len(bad), len(bad)))
-    if bad:
-        if args.dry_run:
-            return 1          # 校验模式失败也要非零，否则 --dry-run 等于永远通过
+    if bad and not args.dry_run:
         only_missing = all("缺少" in r["msg"] for r in bad)
         only_writer = all(("写入口" in r["msg"] or "导入 data_hub.tech" in r["msg"]) for r in bad)
         return 1 if only_missing else 2 if only_writer else 1

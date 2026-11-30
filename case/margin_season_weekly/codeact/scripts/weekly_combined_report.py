@@ -82,8 +82,10 @@ import pandas as pd
 # ============================================================
 # 路径配置
 # ============================================================
-SCRIPT_DIR = Path(_cp("/Coze/Drive/两融季节同比/codeact/scripts"))
-PROJECT_DIR = Path(_cp("/Coze/Drive/两融季节同比"))
+# 任务根目录：默认取本任务目录（codeact/scripts/ 上两级），不再依赖云盘；
+# 迁机/自测可用 MARGIN_SEASON_DIR 覆盖到已有缓存的历史目录。
+PROJECT_DIR = Path(os.environ.get("MARGIN_SEASON_DIR") or Path(__file__).resolve().parents[2])
+SCRIPT_DIR = Path(__file__).resolve().parent
 CACHE_DIR = PROJECT_DIR / "codeact" / "output" / "micro_timing_cache"
 DEFAULT_OUTPUT_DIR = PROJECT_DIR / "reports"
 FEISHU_PUSH_SCRIPT = SCRIPT_DIR / "feishu_push.py"

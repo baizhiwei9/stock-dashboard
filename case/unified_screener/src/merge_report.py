@@ -62,10 +62,22 @@ _HUB_ROOT = _hub_root_path()
 DATA_HUB_PATH = _HUB_ROOT
 sys.path.insert(0, DATA_HUB_PATH)
 
-BASE = _cp('/Coze/Drive/蓁宝/所有对话/主对话')
+def _screener_base(_f=__file__):
+    """选股器基座目录：UNIFIED_SCREENER_BASE → 任务目录/上级目录已有子项目 → 云盘兜底。"""
+    env = (os.environ.get("UNIFIED_SCREENER_BASE") or "").strip()
+    if env:
+        return env
+    here = os.path.dirname(os.path.abspath(_f))
+    for cand in (os.path.dirname(here), os.path.dirname(os.path.dirname(here))):
+        if os.path.isdir(os.path.join(cand, '长期计划', '缠论主升浪')):
+            return cand
+    return _cp('/Coze/Drive/蓁宝/所有对话/主对话')
+
+BASE = _screener_base()
 sys.path.insert(0, BASE)
 OUTPUT_DIR = os.path.join(BASE, '长期计划/缠论主升浪/outputs/股票筛选')
-PROJ_DIR = _cp('/Coze/Drive/选股/四策略综合选股_20261102')
+PROJ_DIR = (os.environ.get("UNIFIED_SCREENER_PROJ_DIR") or
+            _cp('/Coze/Drive/选股/四策略综合选股_20261102'))
 CACHE_DIR = os.path.join(BASE, 'cache')
 os.makedirs(CACHE_DIR, exist_ok=True)
 

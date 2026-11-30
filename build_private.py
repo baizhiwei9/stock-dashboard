@@ -83,6 +83,23 @@ SKIP_DIRS = {"thumb", "__pycache__", ".git", "venv", "node_modules"}
 GALLERY_DAYS = 30
 
 PRIVATE_CSS = """
+/* ── 内嵌入口（登录页 / 看板 tab）── */
+.emb-edge{border:1px solid var(--line);border-radius:14px;background:var(--card);
+  padding:12px 14px 14px}
+.emb-head{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin-bottom:10px}
+.emb-head b{font-size:15px}
+.emb-hint{font-size:12px;color:var(--tx3)}
+.emb-head a.btn{margin-left:auto}
+.emb-mixed{margin:0 0 10px;padding:10px 12px;border:1px solid #6b4a1f;border-radius:10px;
+  background:#241a0d;color:#e8c07a;font-size:12.5px;line-height:1.6}
+.emb-frame{display:block;width:100%;height:min(78vh,1100px);min-height:640px;
+  border:1px solid var(--line);border-radius:10px;background:#0b0e14}
+
+/* ── 登录入口（需要人工登录的任务，如雪球扫码）── */
+.blk a.btn{display:inline-block;margin-top:6px;padding:6px 14px;border-radius:20px;
+  border:1px solid var(--blue);color:var(--blue);font-size:12.5px}
+.blk a.btn:hover{background:var(--blue);color:#fff}
+
 /* ── 图片区：缩略网格 + 灯箱 ── */
 .shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));
   gap:12px;margin:14px 0 2px}
@@ -191,6 +208,19 @@ nav.jump a.gal-link{font-weight:600;border-color:#2a6df5;color:#dbe7ff}
   -webkit-user-drag:none;max-width:none}
 .lb-tip{position:absolute;left:14px;bottom:12px;font-size:11.5px;color:var(--tx3);
   background:rgba(10,14,20,.7);padding:5px 10px;border-radius:8px;pointer-events:none}
+"""
+
+# 内嵌入口：https 父页面里 iframe 指向 http 会被浏览器当混合内容拦掉，
+# 直接换成提示 + 新窗口链接，别让人对着空白框发呆。
+EMBED_JS = """
+(function(){
+  if(location.protocol!=='https:'){return;}
+  document.querySelectorAll('.emb-edge').forEach(function(box){
+    var f=box.querySelector('.emb-frame'), m=box.querySelector('.emb-mixed');
+    if(f){f.remove();}
+    if(m){m.hidden=false;}
+  });
+})();
 """
 
 PRIVATE_JS = """
@@ -352,6 +382,171 @@ def _task_root(w: Dict) -> str:
         ws = os.path.dirname(parent) if os.path.basename(parent) == "projects" else parent
     cand = raw.replace("{WS}", ws)
     return cand if os.path.isdir(cand) else d
+
+
+def _run_status_html(w: Dict) -> str:
+    """无指标的任务也给出「最后运行日期 + 结果」，非今天的日期标红。
+
+    私有任务在数据源不可用时常常 emit 不出指标，页面原先只剩一句「暂无指标」，
+    读者看不出这任务到底跑没跑、跑成没成。这里补一张紧凑状态卡。
+    """
+    root = _task_root(w)
+    if not root:
+        return ""
+    fp = os.path.join(root, "out", "status.json")
+    try:
+        d = json.load(open(fp, encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    fin = str(d.get("finished") or "")[:16]
+    if not fin:
+        return ""
+    ok = bool(d.get("ok"))
+    day = fin[:10]
+    today = datetime.now().strftime("%Y-%m-%d")
+    cls = "stale" if day != today else "sm"
+    why = ""
+    if not ok:
+        for st in (d.get("stages") or []):
+            if not st.get("ok"):
+                why = str(st.get("detail") or "")[:60]
+                break
+    tail = ('：<span class="sm">%s</span>' % html.escape(why)) if why else ""
+    return ('<div class="blk mini"><h4>%s <span class="tag">运行状态</span></h4>'
+            '<p class="note">最后运行 <em class="%s">%s</em> · %s%s</p></div>'
+            % (html.escape(str(w.get("title") or w.get("key") or "")), cls,
+               html.escape(fin), "通过" if ok else "失败", tail))
+
+
+def _lan_host() -> str:
+    """页面里引用的主机名：局域网 IP（手机 / Pad 打开要能访问）。
+
+    ``CASE_PAGE_HOST`` 显式指定优先；否则自动探测本机对外的 IPv4（UDP connect
+    不会真的发包），探测不到才退回 localhost。
+    """
+    env = (os.environ.get("CASE_PAGE_HOST") or "").strip()
+    if env:
+        return env
+    try:
+        import socket
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("10.255.255.255", 1))
+            ip = s.getsockname()[0]
+        finally:
+            s.close()
+        if ip and not ip.startswith("127."):
+            return ip
+    except Exception:                                    # noqa: BLE001
+        pass
+    return "localhost"
+
+
+def _login_meta(w: Dict) -> Dict:
+    """任务的「登录页」声明（task.json 的 ``web`` 字段）。
+
+    需要人工登录的任务（xq_watch 的雪球扫码就是典型）在登录态失效时，页面
+    只能显示「missing」，人还得自己去开命令行扫码。这里让任务在 task.json 里
+    声明一个登录页地址，页面直接给按钮：
+
+        "web": {"login_url": "http://{HOST}:10110/",
+                "login_check": {"key": "xq.token_days_left", "sec": "XQ.AUTH"}}
+
+    ``{HOST}`` 由 ``CASE_PAGE_HOST`` 环境变量展开（默认 localhost），这样同一个
+    task.json 在开发机和线上都能用。没声明就直接返回空 dict，页面不出按钮。
+    """
+    d = w.get("dir") or ""
+    if not d:
+        return {}
+    try:
+        meta = json.load(open(os.path.join(d, "task.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    web = meta.get("web") or {}
+    if not isinstance(web, dict):
+        return {}
+    url = str(web.get("login_url") or "").strip()
+    if not url:
+        return {}
+    url = url.replace("{HOST}", _lan_host())
+    chk = web.get("login_check") or {}
+    if not isinstance(chk, dict):
+        chk = {}
+    return {"url": url, "key": chk.get("key") or "", "sec": chk.get("sec") or "",
+            "missing_need": bool(chk.get("missing_means_need_login")),
+            "embed": bool(web.get("embed")),
+            "tab": str(web.get("tab_title") or w.get("title") or w.get("key") or "")}
+
+
+def _embed_section(ws: List[Dict]) -> Tuple[str, str, int]:
+    """任务声明 ``web.embed`` 时，在私有页里开一个 tab，直接内嵌它的页面。
+
+    登录态失效时内嵌页自己会显示登录界面（xq_watch 就是这么做的），所以不需要
+    额外判断；旁边始终给一个「新窗口打开」，企业微信 / 部分浏览器禁 iframe 时用。
+    """
+    items = []
+    for w in ws:
+        m = _login_meta(w)
+        if m.get("embed"):
+            items.append((w, m))
+    if not items:
+        return "", "", 0
+    cards = []
+    for w, m in items:
+        u = html.escape(m["url"], quote=True)
+        cards.append(
+            '<div class="emb-edge">'
+            '<div class="emb-head"><b>%s</b>'
+            '<span class="emb-hint">没登录会自动出登录界面；内嵌不出来就点这里</span>'
+            '<a class="btn" href="%s" target="_blank" rel="noopener">新窗口打开 →</a></div>'
+            '<div class="emb-mixed" hidden>当前页面走的是 https，浏览器会拦掉 http 的内嵌页'
+            '（混合内容）。点上面的「新窗口打开」即可；手机 / Pad 连同一局域网都能开。</div>'
+            '<iframe class="emb-frame" src="%s" loading="lazy"'
+            ' referrerpolicy="no-referrer" title="%s"></iframe>'
+            '</div>'
+            % (html.escape(m["tab"]), u, u, html.escape(m["tab"], quote=True)))
+    block = ('<div class="sec-wrap" data-sec="p_embed" id="p_embed">'
+             '<div class="sec-head"><span class="sec-num">🔗</span>'
+             '<div><h2>实盘登录 / 看板</h2>'
+             '<p>需要人工登录的任务直接内嵌在这里，登录态失效就显示登录页</p></div>'
+             '<span class="sec-obs">%d 个入口</span></div>'
+             '<div class="sec-grid">%s</div></div>' % (len(items), "".join(cards)))
+    nav = '<a href="#p_embed">实盘登录</a>'
+    return nav, block, len(items)
+
+
+def _login_html(w: Dict, latest: Dict) -> str:
+    """登录态失效时给一个「去登录」入口；登录正常就不出（不占位）。
+
+    判定口径与任务自己的 emit 一致：login_check 指定的指标 quality != ok（
+    或 value_num <= 0）就算「需要登录」。指标没记录（库还没跑过）默认不算失效，
+    避免把「没数据」误报成「登录过期」；任务若声明 missing_means_need_login，
+    则没记录也算需要登录（登录类任务没数据基本就是没登录态）。
+    """
+    m = _login_meta(w)
+    if not m:
+        return ""
+    d = latest.get((m["key"], m["sec"])) if (m["key"] and m["sec"]) else None
+    if not d:
+        if not m.get("missing_need"):
+            return ""
+        why = "库里还没有登录态记录（任务未登录或未跑过），点下面按钮扫码登录"
+        return ('<div class="blk mini"><h4>%s <span class="tag">需要登录</span></h4>'
+                '<p class="note">%s</p>'
+                '<p><a class="btn" href="%s" target="_blank" rel="noopener">🔑 去登录</a></p>'
+                '</div>'
+                % (html.escape(str(w.get("title") or w.get("key") or "")),
+                   html.escape(why), html.escape(m["url"], quote=True)))
+    need = (d.get("quality") != "ok") or ((d.get("value_num") or 0) <= 0)
+    if not need:
+        return ""
+    why = str(d.get("value_text") or "") or "登录态已失效或即将到期"
+    return ('<div class="blk mini"><h4>%s <span class="tag">需要登录</span></h4>'
+            '<p class="note">%s</p>'
+            '<p><a class="btn" href="%s" target="_blank" rel="noopener">🔑 去登录</a></p>'
+            '</div>'
+            % (html.escape(str(w.get("title") or w.get("key") or "")),
+               html.escape(why[:120]), html.escape(m["url"], quote=True)))
 
 
 def _find_images(task_dir: str, limit: Optional[int] = None,
@@ -1076,15 +1271,24 @@ def _pick_block(w: Dict, root: Optional[str], page_dir: str = "") -> str:
        飞书交互卡片 + 当日报告。
 
     原话：「你全量展示还是全量展示啊？但是用那个不更好吗？就是你两头都做」。
+
+    数据来源顺序（2026-12-01 起统一走 pick_pool，页面不再直读中间文件）：
+      ① 统一库 hub_points（data_type='picks'，key=算法 key）
+      ② out/picks.json（任务运行目录，过渡期兜底）
+      ③ <WS>/.cache/picks/<key>.json（还没迁进 case 的脚本）
     """
     import pick_pool
-    data = pick_pool.load_picks(root) if root else None
+    key = w.get("key") or ""
+    # ① 先按算法 key 读库（root 可能指向运行目录，目录名不一定等于算法 key）
+    data = pick_pool.load_picks_db(key)
+    # ② out/picks.json（过渡期兜底）
+    if not data and root:
+        data = pick_pool.load_picks(root)
+    # ③ <WS>/.cache/picks/<key>.json
     if not data:
-        # 脚本还没迁进 case 时，结果写在统一落盘目录 <WS>/.cache/picks/<key>.json
-        data = pick_pool.load_picks_fallback(w.get("key") or "")
+        data = pick_pool.load_picks_fallback(key)
     title_raw = w.get("title") or w.get("key") or ""
     title = html.escape(title_raw)
-    key = w.get("key") or ""
     if not data:
         return ('<div class="pk-algo"><div class="pk-hd"><span class="nm">%s</span>'
                 '<span class="meta">%s</span></div>'
@@ -1179,6 +1383,8 @@ def build_private(out_path: str, with_images: bool = True,
               file=sys.stderr)
     latest = _latest_for(ws)
     series = _series_for(ws)
+    # 标红基准：非最新指标的观测日在指标行尾用红框显示（与公开页同一套判定）
+    B.mark_stale_refs(latest)
 
     page_dir = os.path.dirname(os.path.abspath(out_path))
     assets_root = assets or os.path.join(page_dir, "assets", "private")
@@ -1204,6 +1410,9 @@ def build_private(out_path: str, with_images: bool = True,
     if gallery_html:
         nav.append('<a class="gal-link" href="#gallery">图库 · %d 张</a>'
                    % len(gallery_entries))
+    _emb_nav, _emb_block, _emb_n = _embed_section(ws)
+    if _emb_nav:
+        nav.append(_emb_nav)
     for sec in SECTION_ORDER:
         items = by_sec.get(sec) or []
         if not items:
@@ -1219,6 +1428,10 @@ def build_private(out_path: str, with_images: bool = True,
                 cards.append(pg)
             if sec == PICK_SEC:
                 # 自选股：一个算法一块，统一表（代码·行业·理由·分数）
+                # 需要人工登录的算法（雪球实盘）先给登录入口，再给 picks
+                _lg = _login_html(w, latest)
+                if _lg:
+                    cards.append(_lg)
                 cards.append(_pick_block(w, _task_root(w), page_dir))
                 if with_report:
                     ex = _excerpt_html(w)
@@ -1233,7 +1446,14 @@ def build_private(out_path: str, with_images: bool = True,
                     if not gallery_entries:                  # 图库没启用时退回计数
                         n_img += shots.count('class="shot"')
                     cards.append(shots)
+            _lg = _login_html(w, latest)
+            if _lg:
+                cards.append(_lg)
             _blk, _charts = B.render_registered_model(w, latest, series)
+            if "blk mini" in _blk:            # 无指标任务：补一张运行状态卡
+                _rs = _run_status_html(w)
+                if _rs:
+                    cards.append(_rs)
             cards.append(_blk)
             for _cid, _key, _nm, _color, _unit, _dec in (_charts or []):
                 _js = B.chart_payload(_cid, series.get(_key) or [], _nm,
@@ -1261,6 +1481,8 @@ def build_private(out_path: str, with_images: bool = True,
                len(items), "".join(cards)))
 
     n_with = sum(1 for w in ws if w.get("metrics"))
+    if _emb_block:
+        blocks.append(_emb_block)
     dates = [r.get("obs_date") for r in latest.values() if r.get("obs_date")]
     asof = max(dates) if dates else "—"
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -1292,6 +1514,10 @@ def build_private(out_path: str, with_images: bool = True,
         '    <div><b>' + str(n_page) + '</b><span>完整页面</span></div>\n'
         '    <div><b><a href="index.html">公开看板 →</a></b><span>另一套页面</span></div>\n'
         '  </div>\n' + gal_btn + '</header>\n\n'
+        '<div class="fresh-bar">数据新鲜度：私有任务最新观测日 <b>' + html.escape(str(asof)) + '</b>。'
+        '带 <em class="stale">历史 YYYY-MM-DD</em> 标记的数值<b>不是最新</b> —— 按各指标频率判定，'
+        '旧值回填/估算值一律标红。没有指标的卡片是任务尚未跑出数值（跑一次后自动回填）。'
+        '构建 ' + now + '。</div>\n\n'
         '<nav class="jump">' +
         ("".join(nav) or '<span class="sm">（没有可显示的板块）</span>') +
         '</nav>\n\n'
@@ -1310,6 +1536,7 @@ def build_private(out_path: str, with_images: bool = True,
         '构建时间 ' + now + '。</p>\n'
         '</footer>\n\n</div>\n'
         + (_lightbox_html() + "\n<script>" + PRIVATE_JS + "</script>\n" if with_images else "") +
+        (("\n<script>" + EMBED_JS + "</script>\n") if _emb_block else "") +
         # 趋势图：公开页的 drawChart 在 B.JS_CORE 里，私有页原来没引入 →
         # 图表 div 有了也没人画。这里补上 JS_CORE 和各图表的 drawChart 调用。
         (("\n<script>" + B.JS_CORE + "</script>\n" +

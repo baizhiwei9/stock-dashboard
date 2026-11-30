@@ -26,6 +26,18 @@ def _cloud_translate(_f=__file__):
 _cp = _cloud_translate()
 
 
+def _case_lib_dir(_f=__file__):
+    """向上找 case/_lib（feishu_push / feishu_card_utils 所在），迁机后不再依赖云盘。"""
+    import os as _o
+    _d = _o.path.dirname(_o.path.abspath(_f))
+    for _ in range(8):
+        _c = _o.path.join(_d, "_lib")
+        if _o.path.isfile(_o.path.join(_c, "feishu_card_utils.py")):
+            return _c
+        _d = _o.path.dirname(_d)
+    return ""
+
+
 import akshare as ak
 
 # ---- 统一配置（DataHub config / notify；真实值在本机 config.local.json，不入库）----
@@ -444,10 +456,16 @@ def main():
     print("✅ 任务完成！")
     print("=" * 60)
 
-    # 推送飞书
-    sys.path.insert(0, _cp('/Coze/Drive/蓁宝/所有对话/主对话'))
-    from feishu_push import push_to_feishu
-    push_to_feishu(file_path=output_file)
+    # 推送飞书（case/_lib 统一实现，去云盘化）
+    _lib = _case_lib_dir()
+    if _lib and _lib not in sys.path:
+        sys.path.insert(0, _lib)
+    try:
+        from feishu_push import push_to_feishu
+        with open(output_file, 'r', encoding='utf-8') as _f:
+            push_to_feishu(text=_f.read())
+    except Exception as _e:  # noqa: BLE001
+        print(f"  ⚠️ 飞书推送失败（不影响报告落盘）: {_e}")
 
 
 if __name__ == '__main__':

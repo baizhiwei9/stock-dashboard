@@ -15,7 +15,93 @@
       5
     ]
   },
-  "metrics": [],
+  "metrics": [
+    {
+      "key": "clearance.ma_state",
+      "sec": "000300.SH",
+      "name": "出清周期状态"
+    },
+    {
+      "key": "clearance.days",
+      "sec": "000300.SH",
+      "name": "出清持续交易日",
+      "unit": "交易日",
+      "dec": 0
+    },
+    {
+      "key": "clearance.ma_gap_pct",
+      "sec": "000300.SH",
+      "name": "MA40−MA80 缺口",
+      "unit": "%",
+      "dec": 2
+    },
+    {
+      "key": "clearance.flat_days",
+      "sec": "000300.SH",
+      "name": "横盘修复测算（交易日）",
+      "unit": "交易日",
+      "dec": 0
+    },
+    {
+      "key": "clearance.passive_pct",
+      "sec": "000300.SH",
+      "name": "被动化率（自由流通市值分母）",
+      "unit": "%",
+      "dec": 2
+    },
+    {
+      "key": "clearance.passive_pct_dog",
+      "sec": "000300.SH",
+      "name": "被动化率（土狗锚点刻度）",
+      "unit": "%",
+      "dec": 2
+    },
+    {
+      "key": "clearance.basis_annual_pct",
+      "sec": "IF.CFFEX",
+      "name": "IF2703 年化基差",
+      "unit": "%",
+      "dec": 2
+    },
+    {
+      "key": "clearance.basis_drop_pp",
+      "sec": "IF.CFFEX",
+      "name": "基差距5日高点回落",
+      "unit": "pp",
+      "dec": 2
+    },
+    {
+      "key": "emotion.heat",
+      "sec": "000300.SH",
+      "name": "情绪温度（0-100）",
+      "unit": "分",
+      "dec": 0
+    },
+    {
+      "key": "emotion.stage",
+      "sec": "000300.SH",
+      "name": "情绪阶段"
+    },
+    {
+      "key": "clearance.alert_state",
+      "sec": "000300.SH",
+      "name": "双分位告警状态"
+    },
+    {
+      "key": "clearance.qvix_pct",
+      "sec": "000300.SH",
+      "name": "QVIX 250日分位",
+      "unit": "%",
+      "dec": 1
+    },
+    {
+      "key": "clearance.basis_pct",
+      "sec": "IF.CFFEX",
+      "name": "IF 年化基差 250日分位",
+      "unit": "%",
+      "dec": 1
+    }
+  ],
   "depends_on": [],
   "enabled": true,
   "timeout": 1800,

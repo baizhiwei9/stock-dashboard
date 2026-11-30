@@ -25,6 +25,18 @@ def _cloud_translate(_f=__file__):
 _cp = _cloud_translate()
 
 
+def _case_lib_dir(_f=__file__):
+    """向上找 case/_lib（feishu_push / feishu_card_utils 所在），迁机后不再依赖云盘。"""
+    import os as _o
+    _d = _o.path.dirname(_o.path.abspath(_f))
+    for _ in range(8):
+        _c = _o.path.join(_d, "_lib")
+        if _o.path.isfile(_o.path.join(_c, "feishu_card_utils.py")):
+            return _c
+        _d = _o.path.dirname(_d)
+    return ""
+
+
 import requests
 import json
 import pandas as pd
@@ -263,7 +275,9 @@ def main():
         # 飞书推送（交互式卡片）
         try:
             import sys as _sys
-            _sys.path.insert(0, _cp('/Coze/Drive/蓁宝/所有对话/主对话'))
+            _lib = _case_lib_dir()
+            if _lib and _lib not in _sys.path:
+                _sys.path.insert(0, _lib)
             from feishu_card_utils import build_chanlun_card
             from feishu_push import push_card_to_feishu
             
