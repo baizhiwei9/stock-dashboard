@@ -1179,6 +1179,8 @@ def build_private(out_path: str, with_images: bool = True,
               file=sys.stderr)
     latest = _latest_for(ws)
     series = _series_for(ws)
+    # 标红基准：非最新指标的观测日在指标行尾用红框显示（与公开页同一套判定）
+    B.mark_stale_refs(latest)
 
     page_dir = os.path.dirname(os.path.abspath(out_path))
     assets_root = assets or os.path.join(page_dir, "assets", "private")
