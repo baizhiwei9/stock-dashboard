@@ -88,6 +88,40 @@ export CASE_EXTRA_DIRS=/srv/private-tasks/case:/srv/another/case
 | `deliver` | — | `{"report":bool,"email":bool}`，仅声明与牌面标注，框架不代发 |
 | `desc` | `""` | 一句话说明 |
 
+### 常驻服务（`web.serve`，可选）
+
+任务需要**一直占着端口、持有登录态**时（扫码登录页、持仓看板这类），用 `web.serve`
+声明一条常驻通道，别塞进 `sched`：
+
+```json
+"web": {
+  "login_url": "http://{HOST}:10110/",
+  "embed": true,
+  "tab_title": "雪球实盘 · 扫码登录 / 持仓",
+  "serve": {"cmd": "{PYTHON} -u web/app.py", "port": 10110}
+}
+```
+
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| `cmd` | — | 必填，`bash -c` 跑起来的命令；`{PYTHON}` 展开为调度器自己的解释器 |
+| `cwd` | 任务目录 | 相对路径按任务目录解析 |
+| `port` | — | 只用于「端口已被占用就不重复启动」的判断和状态表展示 |
+| `enabled` | `true` | 写 `false` 可临时不启这条服务 |
+
+与 `sched` 的边界（三条都是刻意的，不是漏做）：
+
+1. **不看 `sched`，也不看任务的 `enabled`**：常驻服务是「页面要用」，与「到点跑报告」是两件事。
+   私有任务为了防误发消息常年 `enabled=false`，服务照跑。要停服务用
+   `scheduler.py off <key>`，它会停掉进程并记住「人工停用」，重启调度器也不会自己又起来。
+2. **不进并发队列、不受 `timeout`**：跑多久都算正常，不与到点任务抢名额。
+3. **退出即重启**：按 5 / 15 / 60 / 180 秒退避；跑满 10 分钟再退的算健康退出，不计失败、不等待。
+   调度器 `stop` / `restart` 时一并收掉（登录态落盘在任务自己目录，重启不必重新扫码）。
+   端口已有人监听时不重复启动，只在状态里注明「已有实例在跑」。
+
+状态看 `scheduler.py status` 的「常驻服务」段，日志在 `logs/<key>_service.log`；
+`/api/state` 的 `services` 字段给管理页/私有页取用。
+
 ### pipeline 结构
 
 ```json
