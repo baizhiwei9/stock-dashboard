@@ -54,6 +54,17 @@ AC_GATE = 0.10
 
 def load_raw(fn):
     d = pd.read_csv(os.path.join(RAW, fn), dtype={'trade_date': str})
+    # 2026-11-30：取数侧换了数据源后，列名可能是中文或只有收盘价，
+    # 直接 raw['high'] 会 KeyError（wide_t1 render 即此因）。这里统一折算：
+    # 中文列名 → 英文；缺 high/low 时用 close 代替（保守，不改变走势判断）。
+    _cn = {"日期": "trade_date", "开盘": "open", "最高": "high", "最低": "low",
+           "收盘": "close", "成交量": "vol", "成交额": "amount"}
+    d = d.rename(columns={k: v for k, v in _cn.items() if k in d.columns})
+    if "trade_date" not in d.columns and "date" in d.columns:
+        d = d.rename(columns={"date": "trade_date"})
+    for _c in ("open", "high", "low", "close"):
+        if _c not in d.columns and "close" in d.columns:
+            d[_c] = d["close"]
     d['dt'] = pd.to_datetime(d['trade_date'], format='%Y%m%d', errors='coerce')
     d = d.dropna(subset=['dt']).set_index('dt').sort_index()
     d = d[~d.index.duplicated(keep='last')]

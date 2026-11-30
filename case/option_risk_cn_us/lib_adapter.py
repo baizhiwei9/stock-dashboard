@@ -77,9 +77,18 @@ for _b in _BASE_CANDS:
         if os.path.isdir(_p) and _p not in _LIB_PATHS:
             _LIB_PATHS.append(_p)
 for _p in _LIB_PATHS:
-    if _p not in sys.path:
-        # 追加到末尾而不是插到最前：链路自身的模块（如 macro_monthly_report/config.py）
-        # 必须优先被解析，第三方库只做补充。
+    # 2026-11-30：期权库根同时含 calc/ 与 alert/ 两个包。``case/_lib`` 里有个同名
+    # ``alert.py`` 模块，若把它排在前面，``from alert.trigger import trigger`` 会解析到
+    # 那个单文件模块并报「'alert' is not a package」。期权库根必须**前置**，即使它
+    # 已由 PYTHONPATH 出现在 sys.path 里，也要提到最前覆盖 ``alert.py``。
+    if os.path.isdir(os.path.join(_p, "alert")) and os.path.isdir(os.path.join(_p, "calc")):
+        try:
+            sys.path.remove(_p)
+        except ValueError:
+            pass
+        sys.path.insert(0, _p)
+    elif _p not in sys.path:
+        # 其余第三方库只做补充，追加到末尾：链路自身的模块必须优先解析。
         sys.path.append(_p)
 
 # ---------------- DataHub（取数） ----------------

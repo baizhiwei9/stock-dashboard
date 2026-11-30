@@ -123,13 +123,27 @@ def gate_stats(df, lo, hi, minn=15):
     return out
 
 
+def _imap_jobs(func, jobs, procs):
+    """优先多进程；沙箱 /dev/shm 不可用（SemLock PermissionError）时降级线程池。"""
+    try:
+        with Pool(procs) as pool:
+            for r in pool.imap_unordered(func, jobs):
+                yield r
+        return
+    except (PermissionError, OSError) as exc:
+        print('多进程不可用（%r），降级线程池' % (exc,), flush=True)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=procs) as ex:
+        for r in ex.map(func, jobs):
+            yield r
+
+
 def main():
     t_all = time.time()
     jobs = [(code, name, fn, H) for H in HORIZONS for code, name, fn in C.INDICES]
-    print('共 %d 个训练任务（%d 指数 × %d 周期），4 进程并行' % (len(jobs), len(C.INDICES), len(HORIZONS)))
-    with Pool(4) as pool:
-        for r in pool.imap_unordered(train_one, jobs):
-            pass
+    print('共 %d 个训练任务（%d 指数 × %d 周期），最多 4 并发' % (len(jobs), len(C.INDICES), len(HORIZONS)))
+    for r in _imap_jobs(train_one, jobs, 4):
+        pass
     print('训练全部完成 %.0fs\n' % (time.time() - t_all))
 
     result = {}

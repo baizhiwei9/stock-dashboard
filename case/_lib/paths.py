@@ -239,6 +239,35 @@ def font_path(name="NotoSansSC-Regular.ttf"):
     return ""
 
 
+# ── 期权库兼容别名（2026-11-30）────────────────────────────────────────────
+# option_risk_cn_us 的脚本原本 ``from paths import US_DATA_DIR``，其 ``paths``
+# 指 options_utility/config/paths.py。迁进 case 后 ``case/_lib`` 的 paths.py
+# 会先被解析，缺这个常量就直接 ImportError。这里代为透出，目录仍沿用期权库口径。
+def _options_paths_module():
+    """惰性装载期权库的 ``config/paths.py``（找不到返回 None，不抛）。"""
+    import importlib.util as _ilu
+    hub = datahub_root()
+    cands = []
+    if hub:
+        cands.append(os.path.join(hub, "options", "config", "paths.py"))
+    for p in cands:
+        if os.path.isfile(p):
+            try:
+                spec = _ilu.spec_from_file_location("_options_paths", p)
+                mod = _ilu.module_from_spec(spec)
+                spec.loader.exec_module(mod)          # type: ignore[union-attr]
+                return mod
+            except Exception:                         # noqa: BLE001
+                return None
+    return None
+
+
+_OP_NS = _options_paths_module()
+US_DATA_DIR = str(getattr(_OP_NS, "US_DATA_DIR", "")) if _OP_NS else ""
+CN_DATA_DIR = str(getattr(_OP_NS, "CN_DATA_DIR", "")) if _OP_NS else ""
+OPTIONS_OUTPUTS_DIR = str(getattr(_OP_NS, "OUTPUTS_DIR", "")) if _OP_NS else ""
+
+
 # ── 自检 ─────────────────────────────────────────────────────────────────
 if __name__ == "__main__":
     rows = [

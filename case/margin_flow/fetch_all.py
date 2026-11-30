@@ -7,6 +7,7 @@
 import json
 import os
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -45,8 +46,23 @@ def main():
     # 4) 逐日明细（两融明细 / 每日指标）
     def bulk(fetch, keep, name):
         out = []
+        dead = threading.Event()
+
+        def _fetch_one(d):
+            if dead.is_set():
+                return None
+            try:
+                return fetch(str(d))
+            except Exception as e:
+                msg = str(e)
+                if any(k in msg for k in ("冷却中", "IP 数量超限", "IP数量超限",
+                                          "全部数据源失败", "token", "权限")):
+                    dead.set()          # 上游不可用：熔断本轮，别把超时耗光
+                print("  ERR", d, msg[:100])
+                return None
+
         with ThreadPoolExecutor(max_workers=4) as ex:
-            futs = {ex.submit(fetch, str(d)): d for d in days}
+            futs = {ex.submit(_fetch_one, d): d for d in days}
             for k, fu in enumerate(as_completed(futs)):
                 try:
                     df = fu.result()

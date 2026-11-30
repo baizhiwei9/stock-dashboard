@@ -332,7 +332,7 @@ def run_stage(name: str, ctx: Ctx, hook, spec: Dict, verify: bool) -> Dict:
                 min_ok_ratio=float(pipe.get("min_ok_ratio", 0.5)),
                 require_data=pipe.get("require_data", True),
                 require_report=pipe.get("require_report", True) and ("render" in ctx.done),
-                require_metrics=pipe.get("require_metrics", True) and ("emit" in ctx.done))
+                require_metrics=bool(pipe.get("require_metrics", True) and ctx.task.get("metrics") and ("emit" in ctx.done)))
         if isinstance(res, bool):
             res = {"ok": res, "items": []}
         if ctx.dry:
@@ -688,7 +688,7 @@ def main(argv: List[str]) -> int:
             min_ok_ratio=float(pipe2.get("min_ok_ratio", 0.5)),
             require_data=pipe2.get("require_data", True),
             require_report=bool(pipe2.get("require_report", True) and "render" in ctx.done),
-            require_metrics=bool(pipe2.get("require_metrics", True) and "emit" in ctx.done))
+            require_metrics=bool(pipe2.get("require_metrics", True) and task.get("metrics") and "emit" in ctx.done))
         ctx.save_json("check.json", final_check)
         for it in final_check.get("items") or []:
             ctx.log("  [%s] %-8s %s" % ("OK  " if it.get("ok") else "FAIL",

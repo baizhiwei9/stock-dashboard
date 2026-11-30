@@ -96,7 +96,17 @@ def artifacts(task: Dict, run_start: Optional[float] = None, *,
             items.append(_item("data", False, "取数产物全是空文件：%s" % ", ".join(
                 os.path.basename(p) for p in found[:5])))
         else:
-            items.append(_item("data", False, "data/ 下没有任何取数产物"))
+            # 2026-11-30：legacy 任务的产物落在 outputs/（如 bond_four_factor、
+            # factor_daily、five_strategy），data/ 永远是空目录 → check 恒失败，
+            # 面板格子也就永远填不上。data/ 空时回看 outputs/，有货照样算取到产物。
+            legacy = [p for p in _files([os.path.join(tdir, "outputs/**/*"),
+                                         os.path.join(tdir, "outputs/*")])
+                      if os.path.isfile(p) and os.path.getsize(p) > 0]
+            if legacy:
+                items.append(_item("data", True, "outputs/ 下 %d 个产物，最新 %s（legacy 落盘）" % (
+                    len(legacy), os.path.basename(max(legacy, key=os.path.getmtime)))))
+            else:
+                items.append(_item("data", False, "data/ 与 outputs/ 下均没有任何取数产物"))
 
     # 2) 报告产物
     if require_report:
