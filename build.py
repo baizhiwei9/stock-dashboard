@@ -6,8 +6,8 @@
 
 设计约束
 ════════════════════════════════════════════════════════════════
-· 只读不写：不 import 任何任务的算法脚本；例外只有期货快照 fut_snapshot()
-  （联网取近 12 日行情，命中磁盘缓存则不发请求），其余指标一律只读库渲染
+· 只读不写：不 import 任何任务的算法脚本；**所有数据一律从 DataHub 指标库读**，
+  不再读 JSON/CSV/parquet 等文件产物（2026-12-01 用户要求，原期货快照例外已移除）
 · 取不到值 → 显示 NA，绝不用 0 或上期值顶替
 · 按指数分栏：每栏从上到下 = 缠论 → RMT → DFA → 趋势/偏多
 · 流动性/风控/期权单独一栏（tech 库暂未覆盖的域显示 NA）
@@ -752,11 +752,11 @@ def render_index_card(sid: str, latest: Dict, series: Dict, obs: Optional[str]) 
     tr.append(kv("距 MA60", signed(v(latest, "trend.ma60_dist", sid), 2, "%")))
     tr.append(kv("20 日涨跌", signed(v(latest, "trend.pct_20d", sid), 2, "%")))
     tr.append(kv("20 日波动", num(v(latest, "trend.vol_20d", sid), 2, "%")))
-    _o = dict(_opt_snap().get(sid) or {})
-    # 期权快照缓存常为空；库里 option.* 有值就用库（用户要求：一律从库读）
+    # 2026-12-01：指数卡期权行只读 DataHub 指标库（不再读 parquet 快照缓存）
+    _o = {}
     for _k2 in ("atm_iv", "iv_skew", "pcr_oi"):
         _vv2 = v(latest, "option." + _k2, sid)
-        if _o.get(_k2) is None and _vv2 is not None:
+        if _vv2 is not None:
             _o[_k2] = float(_vv2)
     if _o and _o.get("atm_iv") is not None:
         _pk = _o.get("atm_iv_pk")
@@ -1795,80 +1795,14 @@ def _fwan(v) -> str:
 
 
 def render_futures_section() -> str:
-    """期货栏 —— 品种主连为主，配期限结构（主力−次主力）与基差。
+    """期货板块（只读库）。
 
-    key 一律是品种主连（AU.SHF）；具体合约 AU2412 / AU0 都是它的别名。
+    2026-12-01 用户要求：页面数据一律从 DataHub 指标库读，
+    不再调用 fut_snapshot() 联网/读本地 JSON 缓存。
+    期货相关的库内指标（股指基差率、CFTC 持仓）由 build 的
+    「期货 · 库指标」板块统一渲染，这里返回空串。
     """
-    try:
-        snap = fut_snapshot()
-        groups = fut_groups()
-    except Exception:                                    # noqa: BLE001
-        snap, groups = {}, {}
-
-    if not snap:
-        # 整块没数据 → 整块不显示，不留「取数失败」空壳
-        return ""
-
-    obs = next(iter(snap.values())).get("date") or "—"
-    blocks = []
-    for g, keys in groups.items():
-        ks = [k for k in keys if k in snap]
-        if not ks:
-            continue
-        rows = []
-        for k in ks:
-            v = snap[k]
-            chg = v.get("cont_chg")
-            if chg is None:
-                chg_s = NA
-            else:
-                cls = "up" if chg > 0 else ("down" if chg < 0 else "flat")
-                chg_s = '<span class="%s">%+.2f%%</span>' % (cls, chg)
-            main = (v.get("main_code") or "").split(".")[0] or NA
-            sp = v.get("spread")
-            if sp is None:
-                sp_s = NA
-            else:
-                cls = "up" if sp > 0 else ("down" if sp < 0 else "flat")
-                sp_s = '<span class="%s">%s</span>' % (cls, _fpx(sp))
-            b = v.get("basis")
-            if b is None:
-                # 商品没有现货指数，基差天然为空 → 用短横，不当成缺数据
-                b_s = DASH
-            else:
-                bp = v.get("basis_pct")
-                cls = "up" if b > 0 else ("down" if b < 0 else "flat")
-                b_s = ('<span class="%s">%s</span>' % (cls, _fpx(b))
-                       + ("" if bp is None else ' <span class="sm">(%+.2f%%)</span>' % bp))
-            rows.append(
-                '<tr><td><b>%s</b> <span class="sm">%s</span></td>'
-                '<td><b>%s</b></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'
-                % (html.escape(v["name"]), k, _fpx(v.get("cont_close")), chg_s,
-                   main, sp_s, b_s, _fwan(v.get("cont_oi"))))
-        blocks.append(
-            '<div class="blk"><h4>%s <span class="sm">%d 个品种</span></h4>'
-            '<table class="mod-tab fut"><thead><tr>'
-            '<th>品种</th><th>主连</th><th>涨跌</th><th>主力合约</th>'
-            '<th>期限</th><th>基差</th><th>持仓</th></tr></thead>'
-            '<tbody>%s</tbody></table></div>'
-            % (html.escape(g), len(ks), "".join(rows)))
-
-    note = ('<p class="note">口径：<b>主连</b>=品种连续合约收盘；'
-            '<b>主力合约</b>=当日持仓量最大的合约；'
-            '<b>期限</b>=主力−次主力价差（正=近强远弱 backwardation，负=contango）；'
-            '<b>基差</b>=现货指数−主力期货，只有股指期货有现货，商品基差显示 —。'
-            'key 一律用品种主连（<code>AU.SHF</code>），'
-            '<code>AU2412</code> / <code>AU0</code> / <code>au</code> 都是它的别名。</p>')
-
-    return ('<section class="idx-card sec" id="futures">'
-            '<header><h3>期货品种 <em>主连 / 期限 / 基差</em></h3>'
-            '<div class="obs">%s</div></header>'
-            '<div class="idx-body">%s%s</div></section>'
-            % (html.escape(obs), "".join(blocks), note))
-
-
-RE_CITY_SUBS = (("北京", "re_bj"), ("上海", "re_sh"))
-
+    return ""
 
 def _case_task_dir(key: str) -> str:
     """按调度器同款顺序定位任务目录：主仓 case/ 在前，CASE_EXTRA_DIRS 追加在后。
@@ -2113,69 +2047,12 @@ def _re_chart_html() -> str:
 
 
 def render_realestate_section() -> str:
-    """地产栏 —— 顶部一张「京沪四指标」合图，下面按城市分两张子卡片：北京 / 上海。
+    """地产板块（只读库 re.*）。
 
-    内容取自 ``case/realestate_daily/out/report.md`` 的「## 【北京】」「## 【上海】」
-    两节（每行自带数据截止日期）。自动取数覆盖汇率/利率/CPI/70 城，加上 2026-11-28
-    新接的两条北京独立源——统计局销售面积（月报）与房天下二手挂牌均价（周报）；
-    2026-11-29 再补新房成交均价 / 二手房参考均价（房天下月度序列）。
-    网签、挂牌量、租金仍是人工快照，所以对过期行显式标「未更新」，并在卡片顶部写明
-    本期取数日——宁可明说没有，也不让旧数混在新数里冒充最新。
-    子页在 sections.json 的 ``realestate.subs`` 里登记，``enabled`` 决定默认显隐。
-    整块无数据 → 整块不渲染，与其它板块口径一致。
+    2026-12-01：不再读 case/realestate_daily/out/report.md 之类的文件产物，
+    统一由 build 的库内板块用 re.* 渲染（见 render_lib_section 的 realestate 分支）。
     """
-    cities = _re_report_sections()
-    if not cities:
-        return ""
-    subs: Dict[str, Dict] = {}
-    for s in (load_sections(os.path.join(HERE, "sections.json")).get("sections") or []):
-        if s.get("key") == "realestate":
-            subs = {x.get("key"): x for x in (s.get("subs") or [])}
-            break
-
-    meta = _re_fetch_meta()
-    ref = _re_ref_date(cities)
-    fetched = str(meta.get("fetched_at") or "")[:10]
-    sources = meta.get("sources") if isinstance(meta.get("sources"), dict) else {}
-    fetched_ok = any(isinstance(v, dict) and v.get("ok")
-                     and (v.get("got") or v.get("updated") or v.get("added"))
-                     for v in sources.values())
-    fetched_s = ("；本期自动取数 %s" % html.escape(fetched)
-                 if fetched_ok and fetched else "")
-    head = ('<div style="font-size:12px;color:#666;line-height:1.7;margin:0 0 10px 0">'
-            '自动更新：汇率 / 利率 / CPI / 70 城房价 / 北京统计局销售面积（月）/ '
-            '房天下二手挂牌均价（周）/ 京沪新房成交均价与二手房参考均价（月）'
-            '（数据截至 %s%s）；'
-            '网签、挂牌量、租金仍为人工快照，标「未更新」的行沿用旧值，'
-            '以行内截止日为准。</div>'
-            % (ref.isoformat(), fetched_s))
-
-    cards = []
-    for city, key in RE_CITY_SUBS:
-        items = cities.get(city) or []
-        if not items:
-            continue
-        d = 1 if (subs.get(key) or {}).get("enabled", True) else 0
-        lis = "".join('<li style="margin:0 0 10px 0">%s%s</li>'
-                      % (_re_md_bold(x), _re_stale(x, ref))
-                      for x in items)
-        cards.append(
-            '<section class="idx-card sec" id="%s" data-sec="%s" data-def="%d">'
-            '<header><h3>%s <em>地产 · 城市基础数据</em></h3></header>'
-            '<div class="idx-body"><div class="blk">%s'
-            '<ul style="margin:0;padding-left:18px;line-height:1.75">%s</ul>'
-            '</div></div></section>'
-            % (key, key, d, html.escape(city), head, lis))
-    chart = _re_chart_html()
-    if chart:
-        # 图放在两张城市卡片之前：一眼先看到走势，再看逐条数据
-        cards.insert(0,
-                     '<section class="idx-card sec" id="re_chart" data-sec="re_chart" '
-                     'data-def="1"><header><h3>地产 · 京沪四指标 '
-                     '<em>月度四指标 + 周度成交与挂牌</em></h3></header>'
-                     '<div class="idx-body"><div class="blk">%s</div></div></section>' % chart)
-    return "".join(cards)
-
+    return ""
 
 def load_sections(path: str) -> Dict:
     import json as _json
@@ -3716,8 +3593,7 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
   整块没数据的板块直接不显示，不插值、不用上期值顶替。
   算法口径见 <code>data_hub/tech/CONTRACT.md</code>。<br>
   生成时间 {datetime.now().strftime("%Y-%m-%d %H:%M:%S")} ·
-  除期货实时快照（fut_snapshot 联网取近 12 日行情，命中磁盘缓存则不发请求）外，
-  其余指标只读库渲染，不触发其它计算。
+  所有数据只读 DataHub 指标库渲染，不触发其它取数/计算。
 </footer>
 
 </div>
