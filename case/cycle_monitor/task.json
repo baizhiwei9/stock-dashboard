@@ -3,7 +3,287 @@
   "title": "库存信贷周期",
   "desc": "",
   "section": "macro",
-  "metrics": [],
+  "metrics": [
+    {
+      "key": "cycle.credit_cycle",
+      "sec": "CYCLE.PHASE",
+      "name": "信贷周期",
+      "text": true
+    },
+    {
+      "key": "cycle.credit_months",
+      "sec": "CYCLE.PHASE",
+      "name": "信贷周期已持续",
+      "unit": "月",
+      "dec": 0
+    },
+    {
+      "key": "cycle.inventory_cycle",
+      "sec": "CYCLE.PHASE",
+      "name": "库存周期",
+      "text": true
+    },
+    {
+      "key": "cycle.inventory_months",
+      "sec": "CYCLE.PHASE",
+      "name": "库存周期已持续",
+      "unit": "月",
+      "dec": 0
+    },
+    {
+      "key": "cycle.C001",
+      "sec": "CYCLE.CREDIT",
+      "name": "社融存量同比",
+      "unit": "%",
+      "dec": 1
+    },
+    {
+      "key": "cycle.C002",
+      "sec": "CYCLE.CREDIT",
+      "name": "M2同比",
+      "unit": "%",
+      "dec": 1
+    },
+    {
+      "key": "cycle.C003",
+      "sec": "CYCLE.CREDIT",
+      "name": "人民币贷款余额同比",
+      "unit": "%",
+      "dec": 1
+    },
+    {
+      "key": "cycle.C004",
+      "sec": "CYCLE.CREDIT",
+      "name": "企业中长期贷款增量",
+      "unit": "亿元",
+      "dec": 0
+    },
+    {
+      "key": "cycle.C005",
+      "sec": "CYCLE.CREDIT",
+      "name": "居民部门贷款增量",
+      "unit": "亿元",
+      "dec": 0
+    },
+    {
+      "key": "cycle.C006",
+      "sec": "CYCLE.CREDIT",
+      "name": "政府债券融资同比",
+      "unit": "%",
+      "dec": 1
+    },
+    {
+      "key": "cycle.C007",
+      "sec": "CYCLE.CREDIT",
+      "name": "DR007月度均值",
+      "unit": "%",
+      "dec": 2
+    },
+    {
+      "key": "cycle.C008",
+      "sec": "CYCLE.CREDIT",
+      "name": "贷款加权平均利率",
+      "unit": "%",
+      "dec": 2
+    },
+    {
+      "key": "cycle.I001",
+      "sec": "CYCLE.STOCK",
+      "name": "工业企业产成品存货同比",
+      "unit": "%",
+      "dec": 1
+    },
+    {
+      "key": "cycle.I002",
+      "sec": "CYCLE.STOCK",
+      "name": "工业企业营业收入同比",
+      "unit": "%",
+      "dec": 1
+    },
+    {
+      "key": "cycle.I003",
+      "sec": "CYCLE.STOCK",
+      "name": "工业企业利润总额同比",
+      "unit": "%",
+      "dec": 1
+    },
+    {
+      "key": "cycle.I004",
+      "sec": "CYCLE.STOCK",
+      "name": "PPI同比",
+      "unit": "%",
+      "dec": 1
+    },
+    {
+      "key": "cycle.I005",
+      "sec": "CYCLE.STOCK",
+      "name": "PPIRM同比",
+      "unit": "%",
+      "dec": 1
+    },
+    {
+      "key": "cycle.I006",
+      "sec": "CYCLE.STOCK",
+      "name": "制造业PMI新订单指数",
+      "unit": "点",
+      "dec": 1
+    },
+    {
+      "key": "cycle.I007",
+      "sec": "CYCLE.STOCK",
+      "name": "制造业PMI产成品库存指数",
+      "unit": "点",
+      "dec": 1
+    },
+    {
+      "key": "cycle.I008",
+      "sec": "CYCLE.STOCK",
+      "name": "工业增加值同比",
+      "unit": "%",
+      "dec": 1
+    },
+    {
+      "key": "cycle.I009",
+      "sec": "CYCLE.STOCK",
+      "name": "产成品存货同比",
+      "unit": "%",
+      "dec": 1
+    },
+    {
+      "key": "cycle.I010",
+      "sec": "CYCLE.STOCK",
+      "name": "营业收入同比",
+      "unit": "%",
+      "dec": 1
+    },
+    {
+      "key": "cycle.V003",
+      "sec": "CYCLE.STOCK",
+      "name": "出口同比",
+      "unit": "%",
+      "dec": 1
+    },
+    {
+      "key": "cycle.C001",
+      "sec": "",
+      "name": "cycle.C001"
+    },
+    {
+      "key": "cycle.C002",
+      "sec": "",
+      "name": "cycle.C002"
+    },
+    {
+      "key": "cycle.C003",
+      "sec": "",
+      "name": "cycle.C003"
+    },
+    {
+      "key": "cycle.C004",
+      "sec": "",
+      "name": "cycle.C004"
+    },
+    {
+      "key": "cycle.C005",
+      "sec": "",
+      "name": "cycle.C005"
+    },
+    {
+      "key": "cycle.C006",
+      "sec": "",
+      "name": "cycle.C006"
+    },
+    {
+      "key": "cycle.C007",
+      "sec": "",
+      "name": "cycle.C007"
+    },
+    {
+      "key": "cycle.C008",
+      "sec": "",
+      "name": "cycle.C008"
+    },
+    {
+      "key": "cycle.I001",
+      "sec": "",
+      "name": "cycle.I001"
+    },
+    {
+      "key": "cycle.I002",
+      "sec": "",
+      "name": "cycle.I002"
+    },
+    {
+      "key": "cycle.I003",
+      "sec": "",
+      "name": "cycle.I003"
+    },
+    {
+      "key": "cycle.I004",
+      "sec": "",
+      "name": "cycle.I004"
+    },
+    {
+      "key": "cycle.I005",
+      "sec": "",
+      "name": "cycle.I005"
+    },
+    {
+      "key": "cycle.I006",
+      "sec": "",
+      "name": "cycle.I006"
+    },
+    {
+      "key": "cycle.I007",
+      "sec": "",
+      "name": "cycle.I007"
+    },
+    {
+      "key": "cycle.I008",
+      "sec": "",
+      "name": "cycle.I008"
+    },
+    {
+      "key": "cycle.I009",
+      "sec": "",
+      "name": "cycle.I009"
+    },
+    {
+      "key": "cycle.I010",
+      "sec": "",
+      "name": "cycle.I010"
+    },
+    {
+      "key": "cycle.V003",
+      "sec": "",
+      "name": "cycle.V003"
+    },
+    {
+      "key": "cycle.credit_cycle",
+      "sec": "",
+      "name": "cycle.credit_cycle"
+    },
+    {
+      "key": "cycle.credit_months",
+      "sec": "",
+      "name": "cycle.credit_months"
+    },
+    {
+      "key": "cycle.inventory_cycle",
+      "sec": "",
+      "name": "cycle.inventory_cycle"
+    },
+    {
+      "key": "cycle.inventory_months",
+      "sec": "",
+      "name": "cycle.inventory_months"
+    },
+    {
+      "key": "cycle.judgment",
+      "sec": "",
+      "name": "cycle.judgment"
+    }
+  ],
   "sched": {
     "mode": "monthly",
     "at": "20:00",
