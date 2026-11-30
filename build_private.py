@@ -1294,6 +1294,10 @@ def build_private(out_path: str, with_images: bool = True,
         '    <div><b>' + str(n_page) + '</b><span>完整页面</span></div>\n'
         '    <div><b><a href="index.html">公开看板 →</a></b><span>另一套页面</span></div>\n'
         '  </div>\n' + gal_btn + '</header>\n\n'
+        '<div class="fresh-bar">数据新鲜度：私有任务最新观测日 <b>' + html.escape(str(asof)) + '</b>。'
+        '带 <em class="stale">历史 YYYY-MM-DD</em> 标记的数值<b>不是最新</b> —— 按各指标频率判定，'
+        '旧值回填/估算值一律标红。没有指标的卡片是任务尚未跑出数值（跑一次后自动回填）。'
+        '构建 ' + now + '。</div>\n\n'
         '<nav class="jump">' +
         ("".join(nav) or '<span class="sm">（没有可显示的板块）</span>') +
         '</nav>\n\n'

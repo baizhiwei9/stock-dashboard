@@ -937,6 +937,12 @@ nav.jump a:hover{border-color:var(--blue);color:var(--blue)}
   margin-left:5px;padding:0 4px;border:1px solid rgba(255,77,94,.45);
   border-radius:3px;background:rgba(255,77,94,.12);white-space:nowrap;
   font-family:ui-monospace,monospace;letter-spacing:.2px}
+/* 顶部数据新鲜度说明条：解释标红含义，避免被当成风险告警 */
+.fresh-bar{margin:0 0 14px;padding:9px 14px;background:rgba(255,77,94,.06);
+  border:1px solid rgba(255,77,94,.25);border-radius:8px;font-size:12.5px;
+  color:var(--tx2);line-height:1.75}
+.fresh-bar b{color:var(--tx);font-weight:600}
+.fresh-bar .stale{margin:0 2px}
 .na{color:#4d5866;font-style:italic}
 .tx{color:#c8d2e0}
 .kv-long{flex-direction:column;align-items:flex-start;gap:3px}
@@ -3385,6 +3391,11 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
     <div><b>{st['total_points']}</b><span>指标点位数</span></div>
   </div>
 </header>
+
+<div class="fresh-bar">数据新鲜度：全页最新观测日 <b>{obs or "—"}</b>。
+  带 <em class="stale">历史 YYYY-MM-DD</em> 标记的数值<b>不是最新</b> —— 按各自指标频率判定，
+  日频落后 1 天、周频 7 天、月频 31 天以上即标红；旧值回填/估算值一律标红。
+  点右上角「管理」可隐藏无数据的板块。构建 {datetime.now().strftime("%Y-%m-%d %H:%M")}。</div>
 
 <nav class="jump">{jump}<span class="jump-sep"></span>{idx_jump}</nav>
 
