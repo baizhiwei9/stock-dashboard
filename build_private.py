@@ -83,6 +83,11 @@ SKIP_DIRS = {"thumb", "__pycache__", ".git", "venv", "node_modules"}
 GALLERY_DAYS = 30
 
 PRIVATE_CSS = """
+/* ── 登录入口（需要人工登录的任务，如雪球扫码）── */
+.blk a.btn{display:inline-block;margin-top:6px;padding:6px 14px;border-radius:20px;
+  border:1px solid var(--blue);color:var(--blue);font-size:12.5px}
+.blk a.btn:hover{background:var(--blue);color:#fff}
+
 /* ── 图片区：缩略网格 + 灯箱 ── */
 .shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));
   gap:12px;margin:14px 0 2px}
@@ -386,6 +391,74 @@ def _run_status_html(w: Dict) -> str:
             '<p class="note">最后运行 <em class="%s">%s</em> · %s%s</p></div>'
             % (html.escape(str(w.get("title") or w.get("key") or "")), cls,
                html.escape(fin), "通过" if ok else "失败", tail))
+
+
+def _login_meta(w: Dict) -> Dict:
+    """任务的「登录页」声明（task.json 的 ``web`` 字段）。
+
+    需要人工登录的任务（xq_watch 的雪球扫码就是典型）在登录态失效时，页面
+    只能显示「missing」，人还得自己去开命令行扫码。这里让任务在 task.json 里
+    声明一个登录页地址，页面直接给按钮：
+
+        "web": {"login_url": "http://{HOST}:10110/",
+                "login_check": {"key": "xq.token_days_left", "sec": "XQ.AUTH"}}
+
+    ``{HOST}`` 由 ``CASE_PAGE_HOST`` 环境变量展开（默认 localhost），这样同一个
+    task.json 在开发机和线上都能用。没声明就直接返回空 dict，页面不出按钮。
+    """
+    d = w.get("dir") or ""
+    if not d:
+        return {}
+    try:
+        meta = json.load(open(os.path.join(d, "task.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    web = meta.get("web") or {}
+    if not isinstance(web, dict):
+        return {}
+    url = str(web.get("login_url") or "").strip()
+    if not url:
+        return {}
+    url = url.replace("{HOST}", os.environ.get("CASE_PAGE_HOST", "localhost"))
+    chk = web.get("login_check") or {}
+    if not isinstance(chk, dict):
+        chk = {}
+    return {"url": url, "key": chk.get("key") or "", "sec": chk.get("sec") or "",
+            "missing_need": bool(chk.get("missing_means_need_login"))}
+
+
+def _login_html(w: Dict, latest: Dict) -> str:
+    """登录态失效时给一个「去登录」入口；登录正常就不出（不占位）。
+
+    判定口径与任务自己的 emit 一致：login_check 指定的指标 quality != ok（
+    或 value_num <= 0）就算「需要登录」。指标没记录（库还没跑过）默认不算失效，
+    避免把「没数据」误报成「登录过期」；任务若声明 missing_means_need_login，
+    则没记录也算需要登录（登录类任务没数据基本就是没登录态）。
+    """
+    m = _login_meta(w)
+    if not m:
+        return ""
+    d = latest.get((m["key"], m["sec"])) if (m["key"] and m["sec"]) else None
+    if not d:
+        if not m.get("missing_need"):
+            return ""
+        why = "库里还没有登录态记录（任务未登录或未跑过），点下面按钮扫码登录"
+        return ('<div class="blk mini"><h4>%s <span class="tag">需要登录</span></h4>'
+                '<p class="note">%s</p>'
+                '<p><a class="btn" href="%s" target="_blank" rel="noopener">🔑 去登录</a></p>'
+                '</div>'
+                % (html.escape(str(w.get("title") or w.get("key") or "")),
+                   html.escape(why), html.escape(m["url"], quote=True)))
+    need = (d.get("quality") != "ok") or ((d.get("value_num") or 0) <= 0)
+    if not need:
+        return ""
+    why = str(d.get("value_text") or "") or "登录态已失效或即将到期"
+    return ('<div class="blk mini"><h4>%s <span class="tag">需要登录</span></h4>'
+            '<p class="note">%s</p>'
+            '<p><a class="btn" href="%s" target="_blank" rel="noopener">🔑 去登录</a></p>'
+            '</div>'
+            % (html.escape(str(w.get("title") or w.get("key") or "")),
+               html.escape(why[:120]), html.escape(m["url"], quote=True)))
 
 
 def _find_images(task_dir: str, limit: Optional[int] = None,
@@ -1264,6 +1337,10 @@ def build_private(out_path: str, with_images: bool = True,
                 cards.append(pg)
             if sec == PICK_SEC:
                 # 自选股：一个算法一块，统一表（代码·行业·理由·分数）
+                # 需要人工登录的算法（雪球实盘）先给登录入口，再给 picks
+                _lg = _login_html(w, latest)
+                if _lg:
+                    cards.append(_lg)
                 cards.append(_pick_block(w, _task_root(w), page_dir))
                 if with_report:
                     ex = _excerpt_html(w)
@@ -1278,6 +1355,9 @@ def build_private(out_path: str, with_images: bool = True,
                     if not gallery_entries:                  # 图库没启用时退回计数
                         n_img += shots.count('class="shot"')
                     cards.append(shots)
+            _lg = _login_html(w, latest)
+            if _lg:
+                cards.append(_lg)
             _blk, _charts = B.render_registered_model(w, latest, series)
             if "blk mini" in _blk:            # 无指标任务：补一张运行状态卡
                 _rs = _run_status_html(w)
