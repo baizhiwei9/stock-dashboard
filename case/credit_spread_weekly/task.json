@@ -3,7 +3,92 @@
   "title": "信用利差周报",
   "desc": "",
   "section": "macro",
-  "metrics": [],
+  "metrics": [
+    {
+      "key": "credit.us.ig_oas",
+      "sec": "CREDIT.US",
+      "name": "投资级(IG) OAS",
+      "unit": "%",
+      "dec": 2
+    },
+    {
+      "key": "credit.us.hy_oas",
+      "sec": "CREDIT.US",
+      "name": "高收益(HY) OAS",
+      "unit": "%",
+      "dec": 2
+    },
+    {
+      "key": "credit.us.ccc_oas",
+      "sec": "CREDIT.US",
+      "name": "CCC级及以下 OAS",
+      "unit": "%",
+      "dec": 2
+    },
+    {
+      "key": "credit.us.hy_ig_spread",
+      "sec": "CREDIT.US",
+      "name": "HY - IG 评级利差",
+      "unit": "bp",
+      "dec": 1
+    },
+    {
+      "key": "credit.us.ccc_ig_spread",
+      "sec": "CREDIT.US",
+      "name": "CCC - IG 评级利差",
+      "unit": "bp",
+      "dec": 1
+    },
+    {
+      "key": "credit.rrp",
+      "sec": "CREDIT.US",
+      "name": "隔夜逆回购(ON RRP)",
+      "unit": "B",
+      "dec": 2
+    },
+    {
+      "key": "credit.reserves",
+      "sec": "CREDIT.US",
+      "name": "银行准备金余额",
+      "unit": "T",
+      "dec": 2
+    },
+    {
+      "key": "credit.us.ccc_ig_spread",
+      "sec": "",
+      "name": "credit.us.ccc_ig_spread"
+    },
+    {
+      "key": "credit.us.hy_ig_spread",
+      "sec": "",
+      "name": "credit.us.hy_ig_spread"
+    },
+    {
+      "key": "credit.us.ccc_oas",
+      "sec": "",
+      "name": "credit.us.ccc_oas"
+    },
+    {
+      "key": "credit.us.hy_oas",
+      "sec": "",
+      "name": "credit.us.hy_oas"
+    },
+    {
+      "key": "credit.us.ig_oas",
+      "sec": "",
+      "name": "credit.us.ig_oas"
+    },
+    {
+      "key": "credit.rrp",
+      "sec": "",
+      "name": "credit.rrp"
+    },
+    {
+      "key": "credit.reserves",
+      "sec": "",
+      "name": "credit.reserves"
+    }
+  ],
   "sched": {
     "mode": "weekly",
     "at": "08:00",
@@ -21,5 +106,12 @@
   },
   "original_cwd": "/opt/coze/.fuse_drive/信用利差预警",
   "original_entry": "/opt/coze/.fuse_drive/信用利差预警/scripts/panoramic_monitor.py",
-  "imported_from": "case/_seed/tasks.json"
+  "imported_from": "case/_seed/tasks.json",
+  "pipeline": {
+    "artifacts": {
+      "report": [
+        "data/monitor.db"
+      ]
+    }
+  }
 }

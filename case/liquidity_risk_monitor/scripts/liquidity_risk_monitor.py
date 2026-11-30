@@ -2621,5 +2621,26 @@ def main():
     return output_file
 
 
+def _mirror_outputs_to_data():
+    """2026-12-01：框架的 data 检查只看任务根 data/ 与 outputs/，
+    本任务产物落在 市场情绪监控/outputs/ 子目录 → 被判「无取数产物」整任务失败。
+    这里把最新产物原样复制一份到任务根 data/（同文件，不重算、不改口径）。"""
+    try:
+        import glob
+        import shutil
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        dst = os.path.join(root, 'data')
+        os.makedirs(dst, exist_ok=True)
+        files = [f for f in sorted(glob.glob(os.path.join(OUTPUT_DIR, '*'))) if os.path.isfile(f)]
+        n = 0
+        for f in files[-3:]:
+            shutil.copyfile(f, os.path.join(dst, os.path.basename(f)))
+            n += 1
+        print(f"[data] 产物快照 {n} 个 → {dst}")
+    except Exception as e:                                   # noqa: BLE001
+        print(f"[data] 产物快照失败: {e}")
+
+
 if __name__ == '__main__':
     main()
+    _mirror_outputs_to_data()

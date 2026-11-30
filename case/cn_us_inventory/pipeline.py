@@ -35,9 +35,45 @@ def fetch(ctx):
         ctx.warn("归档失败，月度报告继续", [str(e)[:200]])
 
 
+def _points_from_forecast():
+    """2026-12-01：本任务只在 data/ 落 forecast2.json，out/ 没有报告 json，
+    auto_extract 恒返回空 → 页面无格。这里直接把已算好的库存周期数值交出去。"""
+    import calendar
+    import json
+    import os
+    f = os.path.join(ctx_data_dir(), "forecast2.json")
+    if not os.path.exists(f):
+        return []
+    d = json.load(open(f, encoding="utf-8"))
+
+    def _obs(m):
+        s = str(m or "").replace("-", "")
+        if len(s) < 6 or not s[:6].isdigit():
+            return ""
+        y, mm = int(s[:4]), int(s[4:6])
+        return "%04d-%02d-%02d" % (y, mm, calendar.monthrange(y, mm)[1]) if 1 <= mm <= 12 else ""
+
+    out = []
+    for region, tag in (("china", "cn"), ("us", "us")):
+        base = ((d.get(region) or {}).get("base") or {})
+        obs = _obs(base.get("current_month"))
+        if not obs:
+            continue
+        for src, key in (("current_g", "g"), ("slope_demand", "slope_demand"), ("slope_inv", "slope_inv")):
+            v = base.get(src)
+            if isinstance(v, (int, float)) and v == v:
+                out.append({"key": "inv.%s.%s" % (tag, key), "value_num": float(v), "obs_date": obs})
+    return out
+
+
+def ctx_data_dir():
+    import os
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+
+
 def emit(ctx):
     from extract import auto_extract
-    points = auto_extract(ctx, sec=SEC)
+    points = auto_extract(ctx, sec=SEC) or _points_from_forecast()
     if not points:
         ctx.warn("没有抽到可展示的指标", [
             "out/ 下没有可解析的 json 产物",

@@ -1083,11 +1083,41 @@ def run_hurst_daily(
     _init_state_db()
     if _is_cached(trade_date) and not skip_push:
         print(f"✅ {trade_date} 已推送，跳过（幂等）")
+        # 2026-12-01：幂等命中时也要落一份 data 快照，否则框架 data 检查判「无取数产物」
+        try:
+            import sqlite3 as _sq
+            _conn = _sq.connect(str(STATE_DB))
+            _row = _conn.execute(
+                "SELECT card_json FROM hurst_daily_cache WHERE trade_date=?", (trade_date,)).fetchone()
+            _conn.close()
+            if _row and _row[0]:
+                _d = SCRIPT_DIR / "data"
+                _d.mkdir(parents=True, exist_ok=True)
+                (_d / f"hurst_{trade_date}.json").write_text(
+                    json.dumps({"trade_date": trade_date, "cached": True,
+                                "card": json.loads(_row[0])},
+                               ensure_ascii=False, default=str), encoding="utf-8")
+                print(f"💾 缓存快照 data/hurst_{trade_date}.json")
+        except Exception as _e:
+            print(f"⚠️ 缓存快照写入失败: {_e}")
         return {"status": "cached", "trade_date": trade_date}
 
     # 2. 计算 Hurst 指标
     print("🧮 计算 Hurst 指标...\n")
     hurst_results = calc_hurst_indicators(trade_date)
+
+    # 2.5 落取数快照（2026-12-01）：本任务原先只写 hurst_state.db 与卡片 json，
+    # 框架的 data 检查会判定「data/ 与 outputs/ 下没有任何取数产物」而整任务失败。
+    # 这里把已算出的结果原样落一份 data/hurst_<date>.json（不复算、不补值）。
+    try:
+        _d = SCRIPT_DIR / "data"
+        _d.mkdir(parents=True, exist_ok=True)
+        (_d / f"hurst_{trade_date}.json").write_text(
+            json.dumps({"trade_date": trade_date, "results": hurst_results},
+                       ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+        print(f"💾 结果快照 data/hurst_{trade_date}.json（{len(hurst_results)} 条）")
+    except Exception as _e:
+        print(f"⚠️ 结果快照写入失败: {_e}")
 
     # 3. 构建卡片
     date_str = f"{trade_date[:4]}-{trade_date[4:6]}-{trade_date[6:8]}"

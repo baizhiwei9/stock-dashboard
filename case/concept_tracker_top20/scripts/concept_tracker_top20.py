@@ -348,6 +348,19 @@ def save_report(results_df):
     csv_path = f"{output_dir}/{date_str}_热点概念TOP20.csv"
     results_df.to_csv(csv_path, index=False, encoding='utf-8-sig')
     print(f"\n✓ 已保存: {csv_path}")
+
+    # 2026-12-01：框架的 data 检查只看任务根目录下的 data/ 与 outputs/，
+    # 原先产物落在 热点概念追踪/outputs/ 子目录里 → 判定「无取数产物」整任务失败。
+    # 这里额外在任务根 data/ 落一份同内容快照（同一份数据，不重算、不改口径）。
+    try:
+        import shutil
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        snap_dir = os.path.join(root, "data")
+        os.makedirs(snap_dir, exist_ok=True)
+        shutil.copyfile(csv_path, os.path.join(snap_dir, os.path.basename(csv_path)))
+        print(f"✓ 快照: {os.path.join(snap_dir, os.path.basename(csv_path))}")
+    except Exception as _e:
+        print(f"⚠️ 快照写入失败: {_e}")
     
     # 保存Markdown报告
     md_path = f"{output_dir}/{date_str}_热点概念TOP20报告.md"

@@ -28,9 +28,43 @@ def fetch(ctx):
     ctx.sh(CMD_FETCH, timeout=TIMEOUT, check=True)
 
 
+def _points_from_pmi():
+    """2026-12-01：out/ 无报告 json，改从 data/pmi.json + pmi_analysis.json 直接交分项。"""
+    import json
+    import os
+    d_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+    f = os.path.join(d_dir, "pmi.json")
+    if not os.path.exists(f):
+        return []
+    d = json.load(open(f, encoding="utf-8"))
+    s = str(d.get("month") or "").replace("-", "")
+    if len(s) < 6 or not s[:6].isdigit():
+        return []
+    obs = "%s-%s-01" % (s[:4], s[4:6])
+    pts = []
+
+    def put(key, v):
+        if isinstance(v, (int, float)) and v == v:
+            pts.append({"key": key, "value_num": float(v), "obs_date": obs})
+
+    manu = d.get("manu") or {}
+    for src, key in (("PMI", "macro.pmi.manu"), ("production", "macro.pmi.production"),
+                     ("new_orders", "macro.pmi.new_orders"), ("new_export", "macro.pmi.new_export"),
+                     ("input_price", "macro.pmi.input_price"), ("output_price", "macro.pmi.output_price")):
+        put(key, manu.get(src))
+    for name, key in (("services", "macro.pmi.svc_new_orders"), ("construction", "macro.pmi.cons_new_orders")):
+        put(key, (d.get(name) or {}).get("new_orders"))
+    fa = os.path.join(d_dir, "pmi_analysis.json")
+    if os.path.exists(fa):
+        a = json.load(open(fa, encoding="utf-8")) or {}
+        put("macro.pmi.contrib_pct", a.get("contrib_pct"))
+        put("macro.pmi.max_mom", a.get("max_mom"))
+    return pts
+
+
 def emit(ctx):
     from extract import auto_extract
-    points = auto_extract(ctx, sec=SEC)
+    points = auto_extract(ctx, sec=SEC) or _points_from_pmi()
     if not points:
         ctx.warn("没有抽到可展示的指标", [
             "out/ 下没有可解析的 json 产物",
