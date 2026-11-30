@@ -45,14 +45,71 @@ def load_panel(code):
     d=d.dropna(subset=['T']).set_index('T').sort_index()
     return d[~d.index.duplicated(keep='last')]
 
+def _load_metrics(prefix):
+    """从 DataHub 指标仓（metric_points）读某前缀的日频序列，pivot 成
+    index=交易日、列=`<短名>_<sec>` 的宽表。读不到返回 None（不抛异常）。
+
+    2026-12-01 口径：渲染层只从数据库拿数，raw csv 只作历史兜底。
+    """
+    p=os.environ.get('DATAHUB_DB') or os.path.expanduser('~/.local/share/datahub/datahub.db')
+    if not os.path.exists(p):
+        return None
+    try:
+        import sqlite3
+        conn=sqlite3.connect('file:%s?mode=ro'%p, uri=True)
+        rows=conn.execute(
+            "SELECT metric_key, security_id, obs_date, value_num FROM metric_points "
+            "WHERE metric_key LIKE ? AND value_num IS NOT NULL ORDER BY obs_date",
+            (prefix+'%',)).fetchall()
+        conn.close()
+    except Exception as _e:                                    # noqa: BLE001
+        print('[warn] 指标仓读取失败(%s): %r'%(prefix,_e), flush=True)
+        return None
+    if not rows:
+        return None
+    df=pd.DataFrame(rows, columns=['key','sec','obs_date','val'])
+    df['col']=(df['key'].str.replace(prefix,'',regex=False)+'_'
+               +df['sec'].fillna('NA').str.replace('.','_',regex=False))
+    w=df.pivot_table(index='obs_date', columns='col', values='val', aggfunc='last')
+    w.index=pd.to_datetime(w.index, errors='coerce')
+    return w[~w.index.isna()].sort_index()
+
+
+def _warn_missing(nm, why):
+    print('[warn] 特征族 %s 不可用：%s → 该族特征置空（曲线仍可算，特征缺失不代假）'
+          % (nm, why), flush=True)
+
+
 def load_orth():
-    d=pd.read_csv(os.path.join(RAW,'orth_feats.csv'))
+    """行业宽度/正交特征（34 维）。
+
+    2026-12-01：该文件在全仓没有生产者（`datahub_fetch` 只负责 idx/spread/
+    cross_market）。改为「先读数据层 orth.* 指标 → 再回退 raw csv → 都无则空表」
+    并只告警，不再 FileNotFoundError 把整条 live 链路打断。
+    """
+    d=_load_metrics('orth.')
+    if d is not None and len(d.columns):
+        return d
+    p=os.path.join(RAW,'orth_feats.csv')
+    if not os.path.exists(p):
+        _warn_missing('orth', 'orth_feats.csv 不存在且指标仓无 orth.* 序列')
+        return pd.DataFrame()
+    d=pd.read_csv(p)
     d['trade_date']=pd.to_datetime(d['trade_date'],errors='coerce')
     d=d.dropna(subset=['trade_date']).set_index('trade_date').sort_index()
     return d[~d.index.duplicated(keep='last')]
 
 def load_opt():
-    d=pd.read_csv(os.path.join(RAW,'opt_feat.csv'))
+    """期权特征：优先读数据层 option.* 指标（`scripts/db_bridge_emit.py` 生产），
+    其次回退 raw csv，都没有返回空表并告警。"""
+    d=_load_metrics('option.')
+    if d is not None and len(d.columns):
+        return d
+    p=os.path.join(RAW,'opt_feat.csv')
+    if not os.path.exists(p):
+        _warn_missing('opt', 'opt_feat.csv 不存在且指标仓无 option.* 序列')
+        return pd.DataFrame()
+    d=pd.read_csv(p)
     # 该文件首列是数据（PCR），日期列名可能是 trade_date/T/date
     dcol=[c for c in d.columns if c.lower() in ('trade_date','t','date')]
     if not dcol:

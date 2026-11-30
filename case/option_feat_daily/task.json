@@ -1,0 +1,219 @@
+{
+  "key": "option_feat_daily",
+  "title": "期权特征日更（计算层）",
+  "desc": "从 DataHub chain_daily 计算 PCR/平值 IV/偏度，落 SQLite 后由渲染层读库；供 wide_ens 读库替代 opt_feat.csv",
+  "section": "option",
+  "metrics": [
+    {
+      "key": "option.pcr_oi",
+      "sec": "000300.SH",
+      "name": "沪深300 认沽认购比（持仓量）",
+      "unit": "",
+      "dec": 2
+    },
+    {
+      "key": "option.pcr_oi",
+      "sec": "000905.SH",
+      "name": "中证500 认沽认购比（持仓量）",
+      "unit": "",
+      "dec": 2
+    },
+    {
+      "key": "option.pcr_oi",
+      "sec": "000688.SH",
+      "name": "科创50 认沽认购比（持仓量）",
+      "unit": "",
+      "dec": 2
+    },
+    {
+      "key": "option.pcr_oi",
+      "sec": "000016.SH",
+      "name": "上证50 认沽认购比（持仓量）",
+      "unit": "",
+      "dec": 2
+    },
+    {
+      "key": "option.pcr_oi",
+      "sec": "000852.SH",
+      "name": "中证1000 认沽认购比（持仓量）",
+      "unit": "",
+      "dec": 2
+    },
+    {
+      "key": "option.pcr_vol",
+      "sec": "000300.SH",
+      "name": "沪深300 PCR（成交额）",
+      "unit": "",
+      "dec": 2
+    },
+    {
+      "key": "option.pcr_vol",
+      "sec": "000905.SH",
+      "name": "中证500 PCR（成交额）",
+      "unit": "",
+      "dec": 2
+    },
+    {
+      "key": "option.pcr_vol",
+      "sec": "000688.SH",
+      "name": "科创50 PCR（成交额）",
+      "unit": "",
+      "dec": 2
+    },
+    {
+      "key": "option.pcr_vol",
+      "sec": "000016.SH",
+      "name": "上证50 PCR（成交额）",
+      "unit": "",
+      "dec": 2
+    },
+    {
+      "key": "option.pcr_vol",
+      "sec": "000852.SH",
+      "name": "中证1000 PCR（成交额）",
+      "unit": "",
+      "dec": 2
+    },
+    {
+      "key": "option.atm_iv",
+      "sec": "000300.SH",
+      "name": "沪深300 平值隐含波动率",
+      "unit": "%",
+      "dec": 2
+    },
+    {
+      "key": "option.atm_iv",
+      "sec": "000905.SH",
+      "name": "中证500 平值隐含波动率",
+      "unit": "%",
+      "dec": 2
+    },
+    {
+      "key": "option.atm_iv",
+      "sec": "000688.SH",
+      "name": "科创50 平值隐含波动率",
+      "unit": "%",
+      "dec": 2
+    },
+    {
+      "key": "option.atm_iv",
+      "sec": "000016.SH",
+      "name": "上证50 平值隐含波动率",
+      "unit": "%",
+      "dec": 2
+    },
+    {
+      "key": "option.atm_iv",
+      "sec": "000852.SH",
+      "name": "中证1000 平值隐含波动率",
+      "unit": "%",
+      "dec": 2
+    },
+    {
+      "key": "option.iv_skew",
+      "sec": "000300.SH",
+      "name": "沪深300 隐含波动率偏度",
+      "unit": "pct",
+      "dec": 2
+    },
+    {
+      "key": "option.iv_skew",
+      "sec": "000905.SH",
+      "name": "中证500 隐含波动率偏度",
+      "unit": "pct",
+      "dec": 2
+    },
+    {
+      "key": "option.iv_skew",
+      "sec": "000688.SH",
+      "name": "科创50 隐含波动率偏度",
+      "unit": "pct",
+      "dec": 2
+    },
+    {
+      "key": "option.iv_skew",
+      "sec": "000016.SH",
+      "name": "上证50 隐含波动率偏度",
+      "unit": "pct",
+      "dec": 2
+    },
+    {
+      "key": "option.iv_skew",
+      "sec": "000852.SH",
+      "name": "中证1000 隐含波动率偏度",
+      "unit": "pct",
+      "dec": 2
+    },
+    {
+      "key": "option.pcr_oi",
+      "sec": "399006.SZ",
+      "name": "option.pcr_oi"
+    },
+    {
+      "key": "option.pcr_vol",
+      "sec": "399006.SZ",
+      "name": "option.pcr_vol"
+    },
+    {
+      "key": "option.atm_iv",
+      "sec": "399006.SZ",
+      "name": "option.atm_iv"
+    },
+    {
+      "key": "option.iv_skew",
+      "sec": "399006.SZ",
+      "name": "option.iv_skew"
+    }
+  ],
+  "sched": {
+    "mode": "daily",
+    "at": "18:10"
+  },
+  "cmd": "python3 -u pipeline.py",
+  "cwd": ".",
+  "timeout": 900,
+  "enabled": false,
+  "visibility": "public",
+  "deliver": {
+    "report": true,
+    "email": false
+  },
+  "pipeline": {
+    "on_fail": "stop",
+    "freshness_days": 5,
+    "min_ok_ratio": 0.5,
+    "require_data": true,
+    "require_report": true,
+    "require_metrics": true,
+    "artifacts": {
+      "data": [
+        "data/feat.json"
+      ],
+      "report": [
+        "out/report.md"
+      ]
+    },
+    "stages": [
+      {
+        "name": "fetch",
+        "hook": true,
+        "timeout": 600
+      },
+      {
+        "name": "check",
+        "builtin": "artifacts"
+      },
+      {
+        "name": "emit",
+        "hook": true,
+        "builtin": "emit"
+      },
+      {
+        "name": "dispatch",
+        "hook": true,
+        "timeout": 60,
+        "optional": true
+      }
+    ]
+  }
+}
