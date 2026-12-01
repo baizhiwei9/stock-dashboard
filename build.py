@@ -119,6 +119,9 @@ LIB_TAB_DEF = [
         ("liquidity.omo_net", ["CN.LIQ"]),
         ("margin.rzye", ["CN.MARGIN"]),
         ("liq.stress_level", ["CN.LIQ"]),
+        # 2026-12-01：中国侧压力分原先只在库里写、页面没有格（任务是停用状态，
+        # 不出任务卡），补进流动性库指标，与「美国信用压力分」成对显示。
+        ("liq.credit.cn_score", ["CN.LIQ"]),
         ("liq.credit.us_score", ["GLOBAL.MACRO"]),
     ]),
     ("lib_macro", "宏观 · 库指标", "PMI · 库存周期 · 盈利", [
@@ -127,6 +130,8 @@ LIB_TAB_DEF = [
         ("macro.pmi.cons_new_orders", [""]), ("macro.pmi.input_price", [""]),
         ("macro.pmi.output_price", [""]), ("macro.pmi.production", [""]),
         ("macro.pmi.svc_new_orders", [""]), ("macro.pmi.max_mom", [""]),
+        # 2026-12-01：贡献占比原先只写在报告正文里、页面没有格，补进宏观库指标
+        ("macro.pmi.contrib_pct", [""]),
         ("macro.m1", [""]), ("macro.opm", [""]), ("macro.ppi", [""]),
         ("macro.rev.yoy", [""]), ("macro.ar.days", [""]),
         ("macro.inv.days", [""]), ("macro.inv.real", [""]),
@@ -1729,6 +1734,7 @@ _LIB_FALLBACK = {
     "opt.basis.pct.IF": "IF 基差率", "opt.basis.pct.IC": "IC 基差率",
     "opt.basis.pct.IM": "IM 基差率",
     "liq.stress_level": "流动性压力档",
+    "liq.credit.cn_score": "中国信用压力分",
     "liq.credit.us_score": "美国信用压力分",
     "macro.pmi": "PMI 综合", "macro.pmi.manu": "制造业 PMI",
     "macro.pmi.new_orders": "新订单", "macro.pmi.new_export": "新出口订单",
@@ -1736,6 +1742,7 @@ _LIB_FALLBACK = {
     "macro.pmi.input_price": "购进价格", "macro.pmi.output_price": "出厂价格",
     "macro.pmi.production": "生产", "macro.pmi.svc_new_orders": "服务业新订单",
     "macro.pmi.max_mom": "PMI 最大动量",
+    "macro.pmi.contrib_pct": "PMI 拉动分项贡献（%）",
     "macro.m1": "M1 同比", "macro.opm": "工业企业利润", "macro.ppi": "PPI 同比",
     "macro.rev.yoy": "营收同比", "macro.ar.days": "应收周转天数",
     "macro.inv.days": "库存周转天数", "macro.inv.real": "实际库存",
@@ -1751,6 +1758,14 @@ _LIB_FALLBACK = {
     "re.consumption": "消费判断", "re.double_kill": "双杀判定",
     "re.neutral_rate": "中性利率", "re.discount_rate": "贴现率",
     "re.kill_spread": "杀估值利差", "re.bj_alert": "北京房价告警",
+}
+
+# 2026-12-01：个别库指标光看数值会误读，附一句口径提示（小字挂在数值右侧）。
+# macro.pmi.contrib_pct 是其中之一：ΔPMI 极小时比值被单一分项放大到 175%，
+# 读成「生产拉动七成」就错了，这里明确只表方向、不表量级。
+_LIB_NOTE = {
+    "macro.pmi.contrib_pct": "官方权重口径；>100% 表示当月 ΔPMI 过小、"
+                             "被单一分项放大，只表主拉动方向、不表量级",
 }
 
 
@@ -1783,6 +1798,9 @@ def render_lib_section(tab_id: str, title: str, sub: str,
                           stale_obs_html(key, rec.get("obs_date"), rec.get("quality"))))
             who = "" if sid in _VIRT_SEC else (security_name(sid) or sid)
             lab = html.escape(label) + ((' <span class="sm">%s</span>' % html.escape(who)) if who else "")
+            _ln = (_LIB_NOTE.get(key) or "").strip()
+            if _ln:
+                lab += ' <span class="sm">%s</span>' % html.escape(_ln)
             rows.append(kvh(lab, val))
     if not rows:
         return ""
@@ -3000,8 +3018,13 @@ def render_registered_model(w: Dict, latest: Dict, series: Dict) -> tuple:
             vs = (("%." + str(dec) + "f") % vnum) + unit
         _sv = _series_of(k, sc, series)
         _spark = (" " + spark_svg(_sv)) if _n_valid(_sv) >= 3 else ""
-        _row = kv(nm, '<b>%s</b>%s %s' % (
-            vs, _spark, stale_obs_html(k, o, d.get("quality"))))
+        # 2026-12-01：指标声明可带 note —— 口径陷阱提示，按小字挂在数值右侧。
+        # 典型场景：macro.pmi.contrib_pct 在 ΔPMI 极小时比值被单分项放大，
+        # 光看 175% 会被读成「生产拉动七成」，实际只表明方向不表明量级。
+        _note = (it.get("note") or "").strip()
+        _row = kv(nm, '<b>%s</b>%s %s%s' % (
+            vs, _spark, stale_obs_html(k, o, d.get("quality")),
+            (' <span class="sm">%s</span>' % html.escape(_note)) if _note else ""))
         rows.append(_row)
         # 主子项（2026-11-28）：指标声明带 group 时按组出多个子块（h4=组名），
         # 不带 group 的任务仍是原来那一块，行为不变。

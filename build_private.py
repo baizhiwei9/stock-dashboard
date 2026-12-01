@@ -1433,6 +1433,19 @@ def build_private(out_path: str, with_images: bool = True,
                 if _lg:
                     cards.append(_lg)
                 cards.append(_pick_block(w, _task_root(w), page_dir))
+                # 2026-12-01：选股算法自己声明的指标（wyckoff 的吸筹/过闸/入选计数、
+                # longxia 的行业层口径等）原先在 pick 板块无处渲染 —— 库里有值、页面看不见。
+                # 有 metrics 声明才出卡，无声明不占位；charts 一并注册，和普通板块同口径。
+                if w.get("metrics"):
+                    _blk, _charts = B.render_registered_model(w, latest, series)
+                    if "blk mini" not in _blk:
+                        cards.append(_blk)
+                        for _cid, _key, _nm, _color, _unit, _dec in (_charts or []):
+                            _js = B.chart_payload(_cid, series.get(_key) or [], _nm,
+                                                  _color, unit=_unit, dec=_dec)
+                            if _js:
+                                n_chart += 1
+                                scripts_js.append(_js)
                 if with_report:
                     ex = _excerpt_html(w)
                     if ex:
