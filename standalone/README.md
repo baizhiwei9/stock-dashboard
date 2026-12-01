@@ -112,3 +112,56 @@ python3 standalone/cron_guard/guard.py --no-ack    # 忽略静默名单
 4. 唯一的破局手段就是上面那个坏掉的网关任务 → **cron 死了 28 小时**，直到 11-30 13:29 才恢复。
 
 已修：网关任务改为 `scripts/ops/restart_watchdog.sh`，并要求失败时**必须把错误回出来**，不许回 NO_REPLY。
+
+---
+
+## market_tech · 大盘技术拆解日报（工作日 20:25）
+
+2026-12-02 大佬：「大盘技术拆解，它的应该是一个定时任务，你把这个定时任务得放在那个
+Standalone，因为我要把这东西要挪到别的机器上，整体。」
+
+→ 入口统一收敛到 `standalone/`：**迁机器时只搬这一层 + crontab，任务清单＝目录清单**。
+
+```bash
+python3 standalone/market_tech/run.py                    # 正常跑 + 推送
+python3 standalone/market_tech/run.py --no-push          # 只生成不推送（调试）
+python3 standalone/market_tech/run.py --no-chart --force # 最速验证
+TECH_WS=/opt/techAnly-summary python3 standalone/market_tech/run.py   # 迁机后指路
+```
+
+**本文件不含任何分析逻辑**，只做三件事：
+
+1. 定位 techAnly-summary：`TECH_WS` → `TECHANLY_WS` → `~/techAnly-summary` →
+   workspace 同级 → `/root/techAnly-summary`；
+2. 起子进程跑 `strategies/market_tech_daily.py`，参数原样透传（`--no-push` / `--no-chart` / `--force` …）；
+3. **校验这次是不是真的推出去了** —— 2026-11-30 / 12-01 事故里，脚本跑满 69 分钟、最后
+   `RuntimeError` 退出、一条没发，而 cron 日志没人看。所以现在：
+
+| 情况 | 退出码 |
+|---|---|
+| 成功且有推送标记（`feishu push: 0 success` / `[card] sent` / `[qq-md-card] True`） | 0 |
+| 子脚本非零退出（含 `skip-topo-deadline`） | 原样透传 |
+| 超时被 kill | 124 |
+| 跑完却既无推送标记也无新报告文件 | 3 |
+| 有新报告但没推送成功标记 | 4 |
+
+非 0 退出时都会打一行明确错误，交给 `standalone/cron_guard/` 的 `err_scan` 抓取报警。
+
+### crontab
+
+```cron
+25 20 * * 1-5 cd /root/ghwork/stock-dashboard && \
+  OPENCLAW_WORKSPACE=/root/.openclaw/workspace timeout 4200 \
+  python3 standalone/market_tech/run.py \
+  >> /root/.openclaw/workspace/.cache/market_tech_cron.log 2>&1
+```
+
+日志仍写 `workspace/.cache/market_tech_cron.log`（cron_guard 监控的就是这个路径）。
+
+### 迁机器清单
+
+| 要搬 | 说明 |
+|---|---|
+| `stock-dashboard/standalone/` | 全部任务入口（market_tech / cron_guard / liquidity_monitor） |
+| 对应 crontab 行 | 见各节 `### crontab` |
+| `TECH_WS` / `OPENCLAW_WORKSPACE` | 路径不同就用环境变量指路，脚本里没有写死路径 |
