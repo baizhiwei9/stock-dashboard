@@ -225,6 +225,26 @@ TECH_REPO = "baizhiwei9/techAnly-summary"
 TECH_MODULE = "strategies.market_tech_daily"
 
 
+def as_root() -> str:
+    """AnchorStructor 根目录（成员库都在它下面做兄弟目录）。
+
+    优先级：AS_ROOT / ANCHORSTRUCTOR_ROOT → config.env 的 AS_ROOT
+            → 本仓库的上一层（正常就是它）→ ~/AnchorStructor
+    """
+    for key in ("AS_ROOT", "ANCHORSTRUCTOR_ROOT"):
+        v = os.environ.get(key, "").strip()
+        if v:
+            return os.path.expanduser(v)
+    v = (config().get("AS_ROOT") or "").strip()
+    if v:
+        return os.path.expanduser(v)
+    parent = os.path.dirname(ROOT)
+    for name in ("techAnly-summary", "AnchorStructor"):
+        if os.path.isdir(os.path.join(parent, name)):
+            return parent
+    return os.path.expanduser("~/AnchorStructor")
+
+
 def tech_entry(extra_args=None):
     """返回能跑「大盘技术拆解」的 argv 列表（不含 python 前缀的差异已处理好）。
 
@@ -259,10 +279,12 @@ def tech_entry(extra_args=None):
     cfg = config()
     if cfg.get("TECH_WS"):
         cands.append(os.path.expanduser(cfg["TECH_WS"]))
+    # AnchorStructor 布局：成员库都是同一个根下的兄弟目录
+    root = as_root()
     cands += [
+        os.path.join(root, "techAnly-summary"),
         os.path.expanduser("~/techAnly-summary"),
         os.path.join(os.path.dirname(workspace()), "techAnly-summary"),
-        "/root/techAnly-summary",
     ]
     for p in cands:
         f = os.path.join(p, "strategies", "market_tech_daily.py")
@@ -295,7 +317,8 @@ def datahub_import():
     for key in ("DATAHUB_WS", "DATAHUB_ROOT"):
         if cfg.get(key):
             cands.append(os.path.expanduser(cfg[key]))
-    cands += [os.path.expanduser("~/datahub-multi-tier"),
+    cands += [os.path.join(as_root(), "datahub-multi-tier"),
+              os.path.expanduser("~/datahub-multi-tier"),
               os.path.join(workspace(), "optstack")]
     for p in cands:
         if os.path.isdir(os.path.join(p, "data_hub")) and p not in sys.path:

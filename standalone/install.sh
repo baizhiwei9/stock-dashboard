@@ -1,33 +1,45 @@
 #!/usr/bin/env bash
+# ============================================================
 # standalone 一键部署（2026-12-02）
 #
-#   bash standalone/install.sh              # 装环境 + 拉源码 + 写配置 + 装 crontab + 自检
-#   bash standalone/install.sh --dry-run    # 只打印将要做的事
-#   bash standalone/install.sh --no-cron    # 不碰 crontab
-#   bash standalone/install.sh --refresh    # 重新拉最新源码
-#   bash standalone/install.sh --venv /opt/sa-venv
+#   bash standalone/install.sh                  # 装环境 + 装成员库 + 写配置 + 装 crontab + 自检
+#   bash standalone/install.sh --dry-run        # 只打印将要做的事
+#   bash standalone/install.sh --no-cron        # 不碰 crontab
+#   bash standalone/install.sh --refresh        # 强制重新 clone/pull 成员库
+#   AS_ROOT=/opt/AnchorStructor bash standalone/install.sh
 #
-# 设计要点（2026-12-02 大佬要求「哪都能执行」）：
-#   · **不打 wheel**：源码用 GitHub tarball 拉到 ~/.standalone/，几秒完成，
-#     也不需要私有库的 git 权限（api.github.com + token 即可）；
-#   · 路径全部写进 config.env（TECH_WS / DATAHUB_WS），脚本里不写死；
-#   · crontab **只增不覆盖**：只管理 MARK 标记块，其它行一条不动；
-#   · 幂等：重复执行结果一致。
+# 布局（AnchorStructor 大一统环境，**所有成员是同一层的兄弟目录**）：
+#
+#   AnchorStructor/                 ← 清单仓库（bootstrap.sh / members.toml）
+#   ├── techAnly-summary/           ← git clone，不用 tarball
+#   ├── commodities_strategies/
+#   ├── stock-dashboard/            ← 本仓库（standalone 在它里面）
+#   ├── datahub-multi-tier/
+#   └── .venv/                      ← 一个解释器，所有成员 pip install -e
+#
+# 装完以后：跨库一律 `import`，脚本里没有 sys.path、也没有绝对路径。
+# 「薄壳转发」和「散落在各处的源码路径」都不再需要。
+#
+# 原则：crontab 只增不覆盖（只管理 MARK 标记块）；幂等，重复执行结果一致。
+# ============================================================
 set -uo pipefail
 
 MARK_BEGIN="# >>> standalone tasks (managed by install.sh) >>>"
 MARK_END="# <<< standalone tasks <<<"
-TECH_REPO="baizhiwei9/techAnly-summary"
-DATAHUB_REPO="baizhiwei9/datahub-multi-tier"
 
-DRY=0; NO_CRON=0; VENV=""; REFRESH=0
+OWNER="${ANCHORSTRUCTOR_OWNER:-baizhiwei9}"
+# 公开成员（meta 仓库 bootstrap.sh 里那三个 + 本仓库）
+PUBLIC_REPOS=(techAnly-summary commodities_strategies stock-dashboard)
+# 私有成员（需要 GH_TOKEN）
+PRIVATE_REPOS=(datahub-multi-tier)
+
+DRY=0; NO_CRON=0; REFRESH=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
     --no-cron) NO_CRON=1 ;;
     --refresh) REFRESH=1 ;;
-    --venv) shift; VENV="${1:-}" ;;
-    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
     *) echo "未知参数: $1"; exit 2 ;;
   esac
   shift
@@ -35,12 +47,39 @@ done
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STOCK_ROOT="$(cd "$HERE/.." && pwd)"
+
 say() { printf '%s\n' "$*"; }
 run() { if [ "$DRY" = 1 ]; then say "  [dry] $*"; else "$@"; fi; }
 
+# ── 0. 配置（先读，后面要用 token / 根目录 / 数据目录）────────────
+CONF="$HERE/config.env"
+if [ -f "$CONF" ]; then set -a; . "$CONF"; set +a; fi
+TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
+WS="${WORKSPACE:-${OPENCLAW_WORKSPACE:-$HOME/.openclaw/workspace}}"
+
+# AnchorStructor 根：优先 env → config.env → 本仓库的上一层（正常就是它）
+AS_ROOT="${AS_ROOT:-${ANCHORSTRUCTOR_ROOT:-}}"
+if [ -z "$AS_ROOT" ]; then
+  if [ -d "$(dirname "$STOCK_ROOT")/techAnly-summary" ] || \
+     [ -d "$(dirname "$STOCK_ROOT")/AnchorStructor" ]; then
+    AS_ROOT="$(dirname "$STOCK_ROOT")"
+  else
+    AS_ROOT="$HOME/AnchorStructor"
+  fi
+fi
+
 say "== standalone 部署 =="
-say "  仓库 : $STOCK_ROOT"
-say "  模式 : $([ "$DRY" = 1 ] && echo dry-run || echo 实际执行)"
+say "  AnchorStructor 根 : $AS_ROOT"
+say "  本仓库            : $STOCK_ROOT"
+say "  数据目录          : $WS"
+say "  模式              : $([ "$DRY" = 1 ] && echo dry-run || echo 实际执行)"
+
+# 本仓库如果不在 AS_ROOT 下，明确提示（不强搬，避免弄乱现有部署）
+if [ "$STOCK_ROOT" != "$AS_ROOT/stock-dashboard" ]; then
+  say "  ⚠️ 本仓库不在 $AS_ROOT/stock-dashboard"
+  say "     成员库会装到 $AS_ROOT 下；本仓库原地保留（standalone 照样能跑，"
+  say "     因为跨库靠 import 不靠目录）。想统一：git clone 到 $AS_ROOT/stock-dashboard 再跑本脚本。"
+fi
 
 # ── 1. Python ────────────────────────────────────────────────
 PY="${PYTHON:-python3}"
@@ -49,100 +88,115 @@ say "  Python: $("$PY" -V 2>&1)"
 "$PY" -c 'import sys; sys.exit(0 if sys.version_info[:2] >= (3,10) else 1)' \
   || { echo "❌ 需要 Python >= 3.10"; exit 1; }
 
-# ── 2. 配置（先读，后面要用 token / 路径）────────────────────
-CONF="$HERE/config.env"
-if [ -f "$CONF" ]; then
-  set -a; . "$CONF"; set +a
-fi
-TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
-WS="${WORKSPACE:-${OPENCLAW_WORKSPACE:-$HOME/.openclaw/workspace}}"
-SRC_HOME="${STANDALONE_SRC:-$HOME/.standalone}"
-say "  数据目录: $WS"
-say "  源码目录: $SRC_HOME"
+# ── 2. clone 成员（同一层兄弟目录）───────────────────────────
+clone_member() {
+  local repo="$1" needed_token="$2"
+  local dir="$AS_ROOT/$repo"
+  if [ -d "$dir/.git" ]; then
+    if [ "$REFRESH" = 1 ]; then
+      say "  → 更新 $repo"
+      run git -C "$dir" pull --ff-only || say "    ⚠️ $repo 更新失败（网络/分叉），继续用现有代码"
+    else
+      say "  $repo 已存在（--refresh 可更新）"
+    fi
+    return 0
+  fi
+  [ -d "$dir" ] && { say "  $repo 目录已存在但没有 .git（视为源码副本，跳过 clone）"; return 0; }
+  if [ "$needed_token" = 1 ] && [ -z "$TOKEN" ]; then
+    say "  ⚠️ 跳过 $repo（私有库，需要 GH_TOKEN）"
+    return 0
+  fi
+  say "  → clone $repo"
+  if [ "$DRY" = 1 ]; then say "  [dry] clone $OWNER/$repo → $dir"; return 0; fi
+  mkdir -p "$AS_ROOT"
+  local url
+  if [ -n "$TOKEN" ]; then
+    url="https://x-access-token:${TOKEN}@github.com/$OWNER/$repo.git"
+  else
+    url="https://github.com/$OWNER/$repo.git"
+  fi
+  git clone --depth 1 "$url" "$dir" 2>/dev/null \
+    || git clone --depth 1 "https://github.com/$OWNER/$repo.git" "$dir" \
+    || { say "    ❌ $repo clone 失败"; return 1; }
+  say "    ✅ $repo"
+}
 
-# ── 3. 虚拟环境 ──────────────────────────────────────────────
-VENV="${VENV:-${STANDALONE_VENV:-$HOME/.standalone-venv}}"
+say "  → 准备成员库"
+for r in "${PUBLIC_REPOS[@]}"; do
+  # 本仓库就是 stock-dashboard：已在原地，不重复 clone
+  if [ "$r" = "stock-dashboard" ] && [ "$STOCK_ROOT" != "$AS_ROOT/stock-dashboard" ]; then
+    say "  stock-dashboard 使用当前目录：$STOCK_ROOT"
+    continue
+  fi
+  clone_member "$r" 0
+done
+for r in "${PRIVATE_REPOS[@]}"; do clone_member "$r" 1; done
+
+# ── 3. 虚拟环境（AnchorStructor 根下一个 .venv，所有成员共用）──
+VENV="${VENV:-${STANDALONE_VENV:-$AS_ROOT/.venv}}"
 say "  虚拟环境: $VENV"
 if [ ! -x "$VENV/bin/python" ]; then
   say "  → 创建虚拟环境"
   run "$PY" -m venv "$VENV" || { echo "❌ venv 创建失败（Debian 需 apt install python3-venv）"; exit 1; }
 fi
 VPY="$VENV/bin/python"; VPIP="$VENV/bin/pip"
-
-# ── 4. 运行依赖（纯 pip，公开包）──────────────────────────────
-say "  → 安装运行依赖（pandas/numpy/matplotlib/akshare/tushare/mplfinance/Pillow）"
 run "$VPIP" install -q --upgrade pip
-run "$VPIP" install -q pandas numpy matplotlib mplfinance requests akshare tushare Pillow \
-  || { echo "❌ 依赖安装失败（检查网络/pip 源）"; exit 1; }
 
-# ── 5. 拉源码（tarball，不走 git:443）─────────────────────────
-fetch_src() {   # $1=repo  $2=目标目录  $3=是否需要 token
-  local repo="$1" dest="$2" need_tok="$3"
-  local tf="$SRC_HOME/$repo.tar.gz"
-  [ "$DRY" = 1 ] && { say "  [dry] 拉取 $repo → $dest"; return 0; }
-  mkdir -p "$SRC_HOME"
-  local url="https://api.github.com/repos/$repo/tarball/main"
-  local hdr=(-H "Accept: application/vnd.github+json" -H "User-Agent: standalone-deploy")
-  [ -n "$TOKEN" ] && hdr+=(-H "Authorization: Bearer $TOKEN")
-  if ! curl -fsSL --max-time 300 "${hdr[@]}" -o "$tf" "$url"; then
-    say "  ❌ 下载失败：$repo（$([ -n "$TOKEN" ] || echo '可能需要 GH_TOKEN')）"
-    return 1
-  fi
-  rm -rf "$dest"; mkdir -p "$dest"
-  tar -xzf "$tf" -C "$dest" --strip-components=1 && say "  ✅ $repo → $dest"
-}
-
-TECH_DIR="${TECH_WS:-$SRC_HOME/techAnly-summary}"
-if [ "$REFRESH" = 1 ] || [ ! -f "$TECH_DIR/strategies/market_tech_daily.py" ]; then
-  say "  → 拉取技术分析库（公开）"
-  fetch_src "$TECH_REPO" "$TECH_DIR" 0 || { echo "❌ 技术分析库拉取失败"; exit 1; }
+# ── 4. 全局运行时依赖 + 成员库（pip install -e）───────────────
+RUNTIME_REQ="$AS_ROOT/requirements-runtime.txt"
+if [ -f "$RUNTIME_REQ" ]; then
+  say "  → 安装全局运行时依赖（requirements-runtime.txt）"
+  run "$VPIP" install -q -r "$RUNTIME_REQ" || say "  ⚠️ 运行时依赖安装有失败项"
 else
-  say "  技术分析库已存在（--refresh 可更新）: $TECH_DIR"
+  say "  → 未找到 requirements-runtime.txt，按内置清单安装"
+  run "$VPIP" install -q numpy pandas scipy requests matplotlib mplfinance \
+      akshare tushare pyarrow Pillow \
+    || { echo "❌ 依赖安装失败"; exit 1; }
 fi
 
-DATAHUB_DIR="${DATAHUB_WS:-$SRC_HOME/datahub-multi-tier}"
-if [ "$REFRESH" = 1 ] || [ ! -d "$DATAHUB_DIR/data_hub" ]; then
-  if [ -n "$TOKEN" ]; then
-    say "  → 拉取 DataHub（私有，用 token）"
-    fetch_src "$DATAHUB_REPO" "$DATAHUB_DIR" 1 \
-      || say "  ⚠️ DataHub 拉取失败 → 需要落库的任务会用不到它"
+say "  → 以可编辑模式安装成员库"
+INSTALLED=0
+for r in "${PUBLIC_REPOS[@]}" "${PRIVATE_REPOS[@]}"; do
+  d="$AS_ROOT/$r"
+  [ "$r" = "stock-dashboard" ] && d="$STOCK_ROOT"
+  if [ ! -d "$d" ]; then say "    -- 跳过 $r（目录不存在）"; continue; fi
+  if [ ! -f "$d/pyproject.toml" ] && [ ! -f "$d/setup.py" ]; then
+    say "    -- 跳过 $r（无 pyproject/setup.py，非可安装库）"; continue
+  fi
+  if [ "$DRY" = 1 ]; then say "  [dry] pip install -e $d"; INSTALLED=$((INSTALLED+1)); continue; fi
+  if "$VPIP" install -q -e "$d"; then
+    say "    ✅ $r"; INSTALLED=$((INSTALLED+1))
   else
-    say "  ⚠️ 未提供 GH_TOKEN，跳过 DataHub（私有库）。需要时在 config.env 里填 GH_TOKEN 重跑"
+    say "    ❌ $r 安装失败"
   fi
-else
-  say "  DataHub 已存在: $DATAHUB_DIR"
-fi
+done
+[ "$INSTALLED" -gt 0 ] || { echo "❌ 一个成员都没装上，中止"; exit 1; }
 
-# ── 6. 写配置 ────────────────────────────────────────────────
+# ── 5. 配置 ──────────────────────────────────────────────────
 if [ ! -f "$CONF" ]; then
   say "  → 生成 config.env"
   if [ "$DRY" = 1 ]; then
-    say "  [dry] cp config.env.example config.env (+填 TECH_WS/DATAHUB_WS/WORKSPACE)"
+    say "  [dry] cp config.env.example config.env (+ 写入 WORKSPACE)"
   else
     cp "$HERE/config.env.example" "$CONF"
-    {
-      echo ""
-      echo "# ===== install.sh 自动写入（$(date +%F)）====="
-      echo "WORKSPACE=$WS"
-      echo "TECH_WS=$TECH_DIR"
-      [ -d "$DATAHUB_DIR/data_hub" ] && echo "DATAHUB_WS=$DATAHUB_DIR"
-    } >> "$CONF"
+    { echo ""; echo "# ===== install.sh 自动写入（$(date +%F)）====="
+      echo "WORKSPACE=$WS"; echo "AS_ROOT=$AS_ROOT"; } >> "$CONF"
     say "     ⚠️ 请编辑 $CONF 填 FEISHU_WEBHOOK"
   fi
 else
-  say "  config.env 已存在（保持不变）。若路径有变，请手动改 TECH_WS / DATAHUB_WS"
+  say "  config.env 已存在（保持不变）"
 fi
 
-# ── 7. 自检 ──────────────────────────────────────────────────
+# ── 6. 自检（从 /tmp 跑，证明不依赖当前目录）─────────────────
 say "  → 自检"
 if [ "$DRY" = 1 ]; then
   say "  [dry] $VPY $HERE/cron_guard/guard.py --dry"
   say "  [dry] $VPY $HERE/market_tech/run.py --help"
 else
-  OPENCLAW_WORKSPACE="$WS" TECH_WS="$TECH_DIR" DATAHUB_WS="$DATAHUB_DIR" \
-    "$VPY" "$HERE/cron_guard/guard.py" --dry 2>&1 | tail -16
-  TECH_WS="$TECH_DIR" "$VPY" - <<EOF
-import os, sys
+  ( cd /tmp && OPENCLAW_WORKSPACE="$WS" AS_ROOT="$AS_ROOT" \
+      "$VPY" "$HERE/cron_guard/guard.py" --dry 2>&1 | tail -16 )
+  ( cd /tmp && AS_ROOT="$AS_ROOT" "$VPY" - <<EOF
+import sys
 sys.path.insert(0, "$HERE")
 import _shared as S
 try:
@@ -150,9 +204,10 @@ try:
 except SystemExit as e:
     print("   ", e); sys.exit(1)
 EOF
+  )
 fi
 
-# ── 8. crontab（只增不覆盖）───────────────────────────────────
+# ── 7. crontab（只增不覆盖）───────────────────────────────────
 JOBS_FILE="$HERE/crontab.jobs"
 if [ "$NO_CRON" = 1 ]; then
   say "  --no-cron：跳过 crontab"
