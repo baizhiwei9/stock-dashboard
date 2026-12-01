@@ -403,6 +403,24 @@ _FREQ_SLACK = {"D": 1, "W": 7, "M": 31, "Q": 92, "Y": 366}
 _FREQ_REF: Dict[str, str] = {}      # freq -> 该频率下页面内最新观测日
 _PAGE_OBS = ""                      # 全页最新观测日
 
+# 顶部汇总条计数（#223）：渲染时按实际打出的标记累计，只做展示，不改判定口径。
+# stale=红（落后/旧值回填）、estimated=黄（csv 兜底）、file=黄（文件源兜底）。
+_FRESH_STATS: Dict[str, int] = {"stale": 0, "estimated": 0, "file": 0}
+_FRESH_FREQ: Dict[str, int] = {}    # freq -> 标红条数（日/周/月/季/年）
+_FRESH_SUMMARY_MARK = "__FRESH_SUMMARY__"
+
+
+def reset_fresh_stats() -> None:
+    _FRESH_STATS.update(stale=0, estimated=0, file=0)
+    _FRESH_FREQ.clear()
+
+
+def _bump_fresh(kind: str, mkey: Optional[str] = None) -> None:
+    _FRESH_STATS[kind] = _FRESH_STATS.get(kind, 0) + 1
+    if kind == "stale":
+        f = _freq_of(mkey)
+        _FRESH_FREQ[f] = _FRESH_FREQ.get(f, 0) + 1
+
 
 def _freq_of(mkey: Optional[str]) -> str:
     md = REGISTRY.get(mkey) if mkey else None
@@ -452,6 +470,7 @@ def stale_tag(vv) -> str:
     gap = _obs_gap_days(obs, ref) if ref else None
     slack = _FREQ_SLACK.get(f, 1)
     if q == "file":
+        _bump_fresh("file", getattr(vv, "mkey", None))
         d = html.escape(str(obs)[:10])
         return (' <em class="file" title="数据库无该指标，当前取自文件源 %s（已标黄）">'
                 '文件源 %s</em>' % (d, d))
@@ -459,8 +478,10 @@ def stale_tag(vv) -> str:
         d = html.escape(str(obs)[:10])
         if q == "estimated":
             # 2026-12-01 用户口径：数据层没有、由 csv 兜底适配层回填 → 标黄（区别于历史标红）
+            _bump_fresh("estimated", getattr(vv, "mkey", None))
             return (' <em class="estimated" title="该指标来自 csv 兜底（数据库无记录），观测日 %s">'
                     '兜底 %s</em>' % (d, d))
+        _bump_fresh("stale", getattr(vv, "mkey", None))
         why = ("旧值回填" if q == "stale" else "落后 %d 天" % (gap or 0))
         return (' <em class="stale" title="该指标观测日 %s（%s），不是最新数据">'
                 '历史 %s</em>' % (d, why, d))
@@ -595,12 +616,54 @@ def stale_obs_html(mkey: Optional[str], obs: Optional[str],
     if quality in ("stale", "estimated") or (gap is not None and gap > _FREQ_SLACK.get(f, 1)):
         if quality == "estimated":
             # 2026-12-01：csv 兜底回填 → 黄色（与历史数据的红色区分）
+            _bump_fresh("estimated", mkey)
             return ('<em class="estimated" title="该观测日来自 csv 兜底（数据库无记录）">'
                     '%s</em>' % html.escape(o))
+        _bump_fresh("stale", mkey)
         why = ("旧值回填" if quality == "stale" else "落后 %d 天" % (gap or 0))
         return ('<em class="stale" title="该指标观测日 %s（%s），不是最新数据">'
                 '%s</em>' % (html.escape(o), why, html.escape(o)))
     return '<span class="sm">%s</span>' % html.escape(o)
+
+
+def fresh_summary_html(obs: str, na_n: int) -> str:
+    """顶部「数据新鲜度汇总条」（#223）。
+
+    计数全部来自渲染时实际打出的标记（stale_tag / stale_obs_html / NA 常量），
+    只做展示，不参与任何判定；标红/黄标/NA 可点击跳到页面里第一个对应标记。
+    """
+    red = _FRESH_STATS.get("stale", 0)
+    yellow = _FRESH_STATS.get("estimated", 0) + _FRESH_STATS.get("file", 0)
+    labels = {"D": "日频", "W": "周频", "M": "月频", "Q": "季频", "Y": "年频"}
+    bits = []
+    for f, n in sorted(_FRESH_FREQ.items(),
+                       key=lambda kv: "DWMQY".find(kv[0]) if kv[0] in "DWMQY" else 99):
+        if n:
+            bits.append("%s %d" % (labels.get(f, f), n))
+    dist = " · ".join(bits) or "无"
+
+    def _item(css: str, label: str, n: int, sel: str) -> str:
+        if n <= 0:
+            return '<span class="fs-%s">%s <b>0</b></span>' % (css, label)
+        # 跳过顶部说明条里的示例 <em class="stale">（它不是数据行）
+        js = ("var es=document.querySelectorAll('%s');"
+              "for(var i=0;i<es.length;i++){var e=es[i];"
+              "if(!e.closest('.fresh-bar')){e.scrollIntoView({block:'center'});break;}}"
+              "return false;" % sel)
+        return ('<a class="fs-%s" href="#" onclick="%s">%s <b>%d</b></a>'
+                % (css, js, label, n))
+
+    return ('<div class="fresh-sum" id="fresh-sum">'
+            '<span class="fs-title">数据新鲜度汇总</span>'
+            '<span>基准观测日 <b>%s</b></span>'
+            '%s%s%s'
+            '<span class="fs-dist">落后分布：<b>%s</b></span>'
+            '</div>'
+            % (html.escape(str(obs or "—")),
+               _item("red", "标红", red, ".stale"),
+               _item("yellow", "黄标", yellow, ".estimated, .file"),
+               _item("na", "NA", na_n, ".na"),
+               html.escape(dist)))
 
 
 def kvh(label_html, val_html):
@@ -1150,6 +1213,20 @@ svg.spark polyline{shape-rendering:geometricPrecision}
   color:var(--tx2);line-height:1.75}
 .fresh-bar b{color:var(--tx);font-weight:600}
 .fresh-bar .stale{margin:0 2px}
+/* #223 数据新鲜度汇总：标红/黄标/NA 计数 + 落后频率分布，只做展示不做判定 */
+.fresh-sum{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;
+  margin:0 0 10px;padding:8px 14px;background:rgba(120,140,170,.06);
+  border:1px solid rgba(120,140,170,.22);border-radius:8px;font-size:12.5px;
+  color:var(--tx2);line-height:1.7}
+.fresh-sum b{color:var(--tx);font-weight:600}
+.fresh-sum .fs-title{color:var(--tx);font-weight:600}
+.fresh-sum a,.fresh-sum span{text-decoration:none;white-space:nowrap}
+.fresh-sum a{border-bottom:1px dotted transparent}
+.fresh-sum a:hover{border-bottom-color:currentColor}
+.fresh-sum .fs-red{color:#ff6b7a}
+.fresh-sum .fs-yellow{color:#e0a33e}
+.fresh-sum .fs-na{color:#7c8798}
+.fresh-sum .fs-dist{color:var(--tx2)}
 .file{color:#e0a33e;font-style:normal;font-size:10.5px;line-height:1.4}
 em.file{color:#e0a33e;font-style:normal}
 .na{color:#4d5866;font-style:italic}
@@ -1350,6 +1427,7 @@ table.mod-tab.fut td:nth-child(2){font-variant-numeric:tabular-nums}
   .kv .k{white-space:normal}
   .kv .v{word-break:break-word}
   .fresh-bar{font-size:12px;padding:8px 11px}
+  .fresh-sum{font-size:12px;padding:7px 11px;gap:4px 10px}
   .chart .tip{display:none}          /* 触屏没有 hover，浮层只会挡内容 */
   /* 长路径/长代码串不会换行，会把整页撑宽（390 实测被一条 637px 的 code 撑到 664） */
   code,pre,.note,.adm-note{word-break:break-word;overflow-wrap:anywhere}
@@ -3492,6 +3570,7 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
     latest, series, obs = load_all(asof)
     # 先定「非最新数据」的标红基准，之后所有 num()/signed() 自动带上日期标
     mark_stale_refs(latest)
+    reset_fresh_stats()          # #223 汇总计数从零开始，只统计本页实际打出的标记
     st = stats()
     # 先加载风险标签：卡片打标与排序都要用
     load_risk(ALERT_DAYS)
@@ -3773,6 +3852,7 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
   </div>
 </header>
 
+{_FRESH_SUMMARY_MARK}
 <div class="fresh-bar">数据新鲜度：全页最新观测日 <b>{obs or "—"}</b>。
   带 <em class="stale">历史 YYYY-MM-DD</em> 标记的数值<b>不是最新</b> —— 按各自指标频率判定，
   日频落后 1 天、周频 7 天、月频 31 天以上即标红；旧值回填/估算值一律标红。
@@ -3901,6 +3981,10 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
 {"".join(scripts)}
 </body>
 </html>"""
+
+    # #223：整页拼完后才知道 NA 总数，用实际字符计数回填汇总条
+    na_n = doc.count('<span class="na">')
+    doc = doc.replace(_FRESH_SUMMARY_MARK, fresh_summary_html(obs, na_n), 1)
 
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(doc)

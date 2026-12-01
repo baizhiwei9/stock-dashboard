@@ -1409,6 +1409,7 @@ def build_private(out_path: str, with_images: bool = True,
     series = _series_for(ws)
     # 标红基准：非最新指标的观测日在指标行尾用红框显示（与公开页同一套判定）
     B.mark_stale_refs(latest)
+    B.reset_fresh_stats()        # #223 复用公开页的汇总计数（私有页同样展示）
 
     page_dir = os.path.dirname(os.path.abspath(out_path))
     assets_root = assets or os.path.join(page_dir, "assets", "private")
@@ -1551,6 +1552,7 @@ def build_private(out_path: str, with_images: bool = True,
         '    <div><b>' + str(n_page) + '</b><span>完整页面</span></div>\n'
         '    <div><b><a href="index.html">公开看板 →</a></b><span>另一套页面</span></div>\n'
         '  </div>\n' + gal_btn + '</header>\n\n'
+        + B._FRESH_SUMMARY_MARK + '\n'
         '<div class="fresh-bar">数据新鲜度：私有任务最新观测日 <b>' + html.escape(str(asof)) + '</b>。'
         '带 <em class="stale">历史 YYYY-MM-DD</em> 标记的数值<b>不是最新</b> —— 按各指标频率判定，'
         '旧值回填/估算值一律标红。没有指标的卡片是任务尚未跑出数值（跑一次后自动回填）。'
@@ -1580,6 +1582,10 @@ def build_private(out_path: str, with_images: bool = True,
           "\n".join(scripts_js)) if scripts_js else "") +
         '</body>\n</html>\n'
     )
+
+    # #223：整页拼完后回填汇总条（NA 需按实际字符计数）
+    head = head.replace(B._FRESH_SUMMARY_MARK,
+                        B.fresh_summary_html(asof, head.count('<span class="na">')), 1)
 
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(head)
