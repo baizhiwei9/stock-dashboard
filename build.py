@@ -119,6 +119,9 @@ LIB_TAB_DEF = [
         ("liquidity.omo_net", ["CN.LIQ"]),
         ("margin.rzye", ["CN.MARGIN"]),
         ("liq.stress_level", ["CN.LIQ"]),
+        # 2026-12-01：中国侧压力分原先只在库里写、页面没有格（任务是停用状态，
+        # 不出任务卡），补进流动性库指标，与「美国信用压力分」成对显示。
+        ("liq.credit.cn_score", ["CN.LIQ"]),
         ("liq.credit.us_score", ["GLOBAL.MACRO"]),
     ]),
     ("lib_macro", "宏观 · 库指标", "PMI · 库存周期 · 盈利", [
@@ -127,6 +130,8 @@ LIB_TAB_DEF = [
         ("macro.pmi.cons_new_orders", [""]), ("macro.pmi.input_price", [""]),
         ("macro.pmi.output_price", [""]), ("macro.pmi.production", [""]),
         ("macro.pmi.svc_new_orders", [""]), ("macro.pmi.max_mom", [""]),
+        # 2026-12-01：贡献占比原先只写在报告正文里、页面没有格，补进宏观库指标
+        ("macro.pmi.contrib_pct", [""]),
         ("macro.m1", [""]), ("macro.opm", [""]), ("macro.ppi", [""]),
         ("macro.rev.yoy", [""]), ("macro.ar.days", [""]),
         ("macro.inv.days", [""]), ("macro.inv.real", [""]),
@@ -1729,6 +1734,7 @@ _LIB_FALLBACK = {
     "opt.basis.pct.IF": "IF 基差率", "opt.basis.pct.IC": "IC 基差率",
     "opt.basis.pct.IM": "IM 基差率",
     "liq.stress_level": "流动性压力档",
+    "liq.credit.cn_score": "中国信用压力分",
     "liq.credit.us_score": "美国信用压力分",
     "macro.pmi": "PMI 综合", "macro.pmi.manu": "制造业 PMI",
     "macro.pmi.new_orders": "新订单", "macro.pmi.new_export": "新出口订单",
@@ -1736,6 +1742,7 @@ _LIB_FALLBACK = {
     "macro.pmi.input_price": "购进价格", "macro.pmi.output_price": "出厂价格",
     "macro.pmi.production": "生产", "macro.pmi.svc_new_orders": "服务业新订单",
     "macro.pmi.max_mom": "PMI 最大动量",
+    "macro.pmi.contrib_pct": "PMI 拉动分项贡献（%）",
     "macro.m1": "M1 同比", "macro.opm": "工业企业利润", "macro.ppi": "PPI 同比",
     "macro.rev.yoy": "营收同比", "macro.ar.days": "应收周转天数",
     "macro.inv.days": "库存周转天数", "macro.inv.real": "实际库存",
