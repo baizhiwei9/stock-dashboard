@@ -208,6 +208,21 @@ nav.jump a.gal-link{font-weight:600;border-color:#2a6df5;color:#dbe7ff}
   -webkit-user-drag:none;max-width:none}
 .lb-tip{position:absolute;left:14px;bottom:12px;font-size:11.5px;color:var(--tx3);
   background:rgba(10,14,20,.7);padding:5px 10px;border-radius:8px;pointer-events:none}
+
+/* ── 窄屏（安卓手机）：内嵌窗口与图库收敛，模块单列不挤压 ── */
+@media(max-width:900px){
+  .emb-frame{height:min(62vh,720px);min-height:420px}
+  .emb-head a.btn{margin-left:0}
+  .gal-wrap{padding:12px 12px 14px;margin:16px 0 22px}
+  .pk-hd .note{margin-left:0;max-width:100%;white-space:normal;overflow:visible}
+}
+@media(max-width:480px){
+  .shots,.gal-grid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:9px}
+  .gal-grid.big{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+  .shot img,.gal-card img{height:150px}
+  .gal-grid.big .gal-card img{height:190px}
+  .excerpt li,.pk-sum,.picks-note{font-size:11.5px}
+}
 """
 
 # 内嵌入口：https 父页面里 iframe 指向 http 会被浏览器当混合内容拦掉，
@@ -1089,6 +1104,14 @@ PICK_CSS = """
 .pk-kv th{text-align:left;font-weight:400;color:var(--tx3);width:110px;
   padding:5px 10px 5px 0;border-bottom:1px solid rgba(255,255,255,.05);vertical-align:top}
 .pk-kv td{color:var(--tx);padding:5px 0;border-bottom:1px solid rgba(255,255,255,.05)}
+
+/* 表格容器：窄屏内部横向滚动，整页不被表格撑宽（安卓 390 实测溢出 598px 的根因） */
+.pk-tbwrap{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
+@media(max-width:760px){
+  .pk-tb{min-width:600px;font-size:11.5px}
+  .pk-tb .rs{font-size:11px;line-height:1.5}
+  .pk-tb .rk{width:22px}
+}
 """
 
 
@@ -1124,14 +1147,15 @@ def _pick_table(picks: List[Dict], limit: int = 30,
             '<tr><td class="rk">%d</td><td class="nmc">%s</td><td class="cd">%s</td>'
             '<td>%s</td><td class="sc">%s</td><td class="rs">%s</td></tr>'
             % (i, name_html, html.escape(code), html.escape(ind), sc_txt, rcell))
-    return ('<table class="pk-tb"><thead><tr><th></th><th>名称</th><th>代码</th>'
+    return ('<div class="pk-tbwrap"><table class="pk-tb"><thead><tr><th></th>'
+            '<th>名称</th><th>代码</th>'
             '<th>行业</th><th>分数</th><th>理由 / 标签</th></tr></thead>'
-            '<tbody>%s</tbody></table>' % "".join(rows))
+            '<tbody>%s</tbody></table></div>' % "".join(rows))
 
 
 PICK_PAGE_TMPL = """<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>__TITLE__</title>
 <style>__CSS__</style>
 </head><body><div class="wrap">
@@ -1497,7 +1521,7 @@ def build_private(out_path: str, with_images: bool = True,
 
     head = (
         '<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n'
-        '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
+        '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">\n'
         '<title>Private Tasks · 私有任务展示区</title>\n<style>'
         + B.CSS + PRIVATE_CSS + PICK_CSS + FCD.CSS +
         '</style>\n</head>\n<body>\n<div class="wrap">\n\n'

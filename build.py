@@ -1040,7 +1040,7 @@ nav.jump a:hover{border-color:var(--blue);color:var(--blue)}
 #side::-webkit-scrollbar{width:5px}
 #side::-webkit-scrollbar-thumb{background:#26313f;border-radius:3px}
 @media(max-width:1240px){#side{position:static;max-height:none}}
-.grid-idx{display:grid;grid-template-columns:1fr;gap:16px}
+.grid-idx{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,620px),1fr));gap:16px}
 
 /* ── 指数卡片 ── */
 .idx-card{background:var(--card);border:1px solid var(--line);border-radius:12px;
@@ -1058,17 +1058,16 @@ nav.jump a:hover{border-color:var(--blue);color:var(--blue)}
 .bd.mid{border-color:rgba(224,163,62,.4);color:var(--mid);background:rgba(224,163,62,.08)}
 .bd.na{color:var(--tx3)}
 
-/* 卡片内部四块：宽屏 2×2，窄屏 1 列 */
-.idx-card{display:block}
-.idx-card>.blk,.idx-card>section{display:inline-block}
-.idx-card{position:relative}
-.idx-card{--x:0}
-.idx-body{display:grid;grid-template-columns:1fr 1fr;gap:0}
-@media(max-width:1000px){.idx-body{grid-template-columns:1fr}}
-.blk{padding:14px 18px;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
-.blk:nth-child(2n){border-right:none}
-.blk:nth-last-child(-n+2){border-bottom:none}
-@media(max-width:1000px){.blk{border-right:none}}
+/* 卡片内模块：自动流网格（2026-12-01 响应式）
+   旧写法 1fr 1fr + nth-child 边框 + 直子元素 inline-block：模块数为奇数、
+   或某模块缺数据不渲染时，最后一块只占半行、边框错位，看着就是个空洞。
+   改为 auto-fit + 1px gap 当分隔线：列数随可用宽度自动增减，
+   缺掉的模块后面自动前移补位，不留空。 */
+.idx-card{display:block;position:relative;--x:0}
+.idx-card>.blk,.idx-card>section{display:block}
+.idx-body{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));
+  gap:1px;background:var(--line)}
+.blk{padding:14px 18px;background:var(--card)}
 .blk h4{margin:0 0 11px;font-size:13px;font-weight:600;color:var(--tx);
   display:flex;align-items:baseline;gap:8px}
 .blk h4 em{font-style:normal;font-size:10.5px;color:var(--tx3);font-weight:400}
@@ -1201,7 +1200,7 @@ header.top{position:relative}
 .sec-head p{margin:3px 0 0;font-size:12px;color:var(--tx3)}
 .sec-obs{margin-left:auto;font-size:12px;color:var(--tx3);
   font-variant-numeric:tabular-nums;white-space:nowrap}
-.sec-grid{display:grid;grid-template-columns:1fr;gap:16px;margin-top:14px}
+.sec-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,620px),1fr));gap:16px;margin-top:14px}
 nav.jump .sub{font-size:12px;padding:3px 10px;background:transparent;
   color:var(--tx3);border-color:transparent}
 nav.jump .sub:hover{background:var(--card);color:var(--blue)}
@@ -1293,6 +1292,67 @@ table.mod-tab.fut td:nth-child(2){font-variant-numeric:tabular-nums}
 .erp-card{grid-column:1/-1}
 .erp-card .idx-body{padding:0}
 .erp-card .kvs{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+
+/* ══ 响应式：PC 与安卓手机双端（2026-12-01）══
+   宽屏并排、窄屏单列；模块缺数据时后排自动前移，不留空位；
+   表格在窄屏内部横向滚动，不把整页撑宽。 */
+.layout>*,.grid-idx>*,.sec-grid>*,.idx-body>*{min-width:0}
+.blk,.mod-tab,.opt-tab{max-width:100%}
+
+@media(max-width:1100px){
+  .wrap{padding:16px 14px 48px}
+}
+
+@media(max-width:900px){
+  header.top{padding:14px 15px;border-radius:10px}
+  header.top h1{font-size:19px}
+  .top-meta{margin-left:0;gap:14px 22px;width:100%}
+  .adm-btn{position:static;margin-left:auto;align-self:flex-start}
+  nav.jump{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;
+    scrollbar-width:none;padding-bottom:2px}
+  nav.jump::-webkit-scrollbar{display:none}
+  nav.jump a{flex:none;padding:7px 14px}
+  nav.jump .jump-sep,.jump-sep{display:none}
+  .sec-head{flex-wrap:wrap;gap:8px}
+  .sec-obs{margin-left:0;white-space:normal}
+}
+
+@media(max-width:760px){
+  /* 表格自己内部滚，页面不横向溢出 */
+  .mod-tab,.opt-tab{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .mod-tab thead,.mod-tab tbody,.opt-tab thead,.opt-tab tbody{display:table;width:100%}
+  .al-item{flex-wrap:wrap;gap:6px}
+  .al-item .note{white-space:normal;flex:1 1 100%;margin-left:0}
+  .al-item .src{min-width:0;flex:1 1 100%}
+  .kv .k{white-space:normal}
+  .kv .v{word-break:break-word}
+  .fresh-bar{font-size:12px;padding:8px 11px}
+  .chart .tip{display:none}          /* 触屏没有 hover，浮层只会挡内容 */
+  /* 长路径/长代码串不会换行，会把整页撑宽（390 实测被一条 637px 的 code 撑到 664） */
+  code,pre,.note,.adm-note{word-break:break-word;overflow-wrap:anywhere}
+  html,body{overflow-x:hidden}       /* 兜底：残留 1-2px 内联元素不产生横向拖动 */
+}
+
+@media(max-width:480px){
+  .wrap{padding:12px 10px 40px}
+  .idx-card>header{padding:11px 13px;flex-wrap:wrap;gap:8px}
+  .idx-card .bds{margin-left:0;width:100%}
+  .idx-card h3{font-size:15.5px}
+  .blk{padding:12px 13px}
+  .kvs{gap:4px 10px}
+  .kv .k{font-size:11.5px}
+  .kv .v{font-size:12px}
+  .sec-head h2{font-size:15.5px}
+  .sec-num{font-size:18px}
+  table{font-size:11.5px}
+  .stale,.estimated{font-size:10px;margin-left:3px;padding:0 3px}
+}
+
+/* 触屏：抬高可点区域 */
+@media(hover:none){
+  nav.jump a{padding-top:8px;padding-bottom:8px}
+  .adm-row{padding-top:11px;padding-bottom:11px}
+}
 
 """
 
@@ -3650,7 +3710,7 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Stock Dashboard · 股票 / 期货 / 宏观 / 流动性 / 债券理财</title>
 <style>{CSS}
 </style>
