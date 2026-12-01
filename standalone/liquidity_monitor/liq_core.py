@@ -51,12 +51,30 @@ HEADERS = {
     'Accept-Language': 'zh-CN,zh;q=0.9',
 }
 
-TS_TOKEN = 'a7c1ab22e3162aac86bf77323755b2d99e9cadfad4ae631a50574265'
+_TS_TOKEN_ENVS = ("TUSHARE_TOKEN", "TS_TOKEN", "TS_PROXY_TOKEN")
+
+
+def _resolve_ts_token():
+    """tushare token：环境变量优先，其次 DataHub 凭据。绝不把 token 写进仓库。"""
+    for _n in _TS_TOKEN_ENVS:
+        _v = os.environ.get(_n, "").strip()
+        if _v:
+            return _v
+    try:
+        from data_hub.core.credentials import get_tushare_token
+        return get_tushare_token()
+    except Exception:
+        return ""
+
+
 _pro = None
 def get_pro():
     global _pro
     if _pro is None:
-        _pro = ts.pro_api(TS_TOKEN)
+        _tok = _resolve_ts_token()
+        if not _tok:
+            raise RuntimeError("缺少 tushare token：请设 TUSHARE_TOKEN，或安装 data_hub 走凭据")
+        _pro = ts.pro_api(_tok)
     return _pro
 
 # ═══════════════════════════════════════════════════════════════
