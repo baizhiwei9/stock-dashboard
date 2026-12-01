@@ -1107,6 +1107,9 @@ nav.jump a:hover{border-color:var(--blue);color:var(--blue)}
   margin-left:5px;padding:0 4px;border:1px solid rgba(230,162,60,.45);
   border-radius:3px;background:rgba(230,162,60,.12);white-space:nowrap;
   font-family:ui-monospace,monospace;letter-spacing:.2px}
+/* 迷你趋势线：有 3 期以上历史的指标在值后面挂一条 64×14 的内联折线 */
+svg.spark{vertical-align:-2px;margin-left:6px;opacity:.85;overflow:visible}
+svg.spark polyline{shape-rendering:geometricPrecision}
 /* 顶部数据新鲜度说明条：解释标红含义，避免被当成风险告警 */
 .fresh-bar{margin:0 0 14px;padding:9px 14px;background:rgba(255,77,94,.06);
   border:1px solid rgba(255,77,94,.25);border-radius:8px;font-size:12.5px;
@@ -1756,8 +1759,11 @@ def render_lib_section(tab_id: str, title: str, sub: str,
             tt = t(latest, key, sid)
             if vv is None and not tt:
                 continue
+            # 2026-12-01：有 3 期以上历史的指标挂一条迷你趋势线（内联 SVG，不依赖图表库）
+            _sv2 = _series_of(key, sid, {})
+            _spk = (" " + spark_svg(_sv2)) if _n_valid(_sv2) >= 3 else ""
             if vv is not None:
-                val = num(vv, dec, "" if unit in ("", "text") else unit)
+                val = num(vv, dec, "" if unit in ("", "text") else unit) + _spk
             else:
                 rec = latest.get((key, sid)) or {}
                 val = ('<span class="tx">%s</span> %s'
@@ -2249,7 +2255,8 @@ def render_macro_section(latest: Dict, series: Dict, obs: Optional[str]) -> str:
         ("CPI 同比", "macro.cpi_yoy", 1, "%", "居民端通胀"),
         ("PPI 同比", "macro.ppi_yoy", 1, "%", "上游盈利周期"),
         ("社融增量", "macro.tsf_inc", 0, "亿", "当月新增"),
-        ("社融存量", "macro.tsf_stock", 0, "亿", "信用总水位"),
+        # 2026-12-01 用户口径：「社融存量·信用总水位」源侧停在 2026-04 且值为 NULL，
+        # 长期只能标红/标 missing，直接不展示这一格（任务里也不再声明）。
     ]
     gl = [
         ("美元指数 DXY", "macro.dxy", 2, "", "走强压制新兴市场"),
@@ -2489,7 +2496,8 @@ def render_rate_section(latest: Dict, series: Dict, obs: Optional[str]) -> tuple
         ("土狗中性利率", _val("rate.cn.tugou_neutral", 2, "%"), "潜在增速+CPI"),
         ("贴现率", _val("rate.cn.tugou_discount", 3, "%"), "FFTR+1Y掉期年化"),
         ("按揭-租金利差", _val("rate.cn.tugou_kill_spread", 2, " pp"), "双杀判定"),
-        ("土狗状态机", _txt("rate.cn.tugou_state"), ""),
+        # 2026-12-01 用户口径：「土狗状态机」是文本判定、producer 一直落 NULL，
+        # 修不了就不占格子（rate_board 声明同步移除）。
     ]
     cn_html = "".join(kvh("%s <span class=\"sm\">%s</span>" % (n, note), val)
                       for n, val, note in cn)
@@ -2890,6 +2898,61 @@ def render_risk_section(latest: Dict, series: Dict,
                ch_html)), charts
 
 
+_SPARK: Dict[Tuple[str, str], List[Dict]] = {}
+
+
+def _series_of(k: str, sc: str, cache: Dict) -> List[Dict]:
+    """指标历史序列（按 (key, sec) 缓存，缺失时按需查库）。
+
+    2026-12-01 用户要求「有趋势就填趋势图」：原先只有 chanlun/rmt/dfa/trend 等
+    少数 key 预加载了 series，其余指标即使库里有几十期历史也不出图。这里按需兜底。
+    """
+    ck = (k, sc)
+    if ck in _SPARK:
+        return _SPARK[ck]
+    sv = (cache or {}).get(ck)
+    if sv is None:
+        try:
+            sv = read_series(k, sc) or []
+        except Exception:                                    # noqa: BLE001
+            sv = []
+    _SPARK[ck] = sv
+    return sv
+
+
+def spark_svg(rows: List[Dict], up: str = "#e05a5a", down: str = "#2fa36b") -> str:
+    """历史序列 → 64×14 内联 SVG 迷你趋势线（不依赖任何前端图表库）。
+
+    不足 3 个有效点返回空串：两期连不出形状，硬画会误导。
+    """
+    pts = []
+    for r in rows or []:
+        v = r.get("value_num")
+        try:
+            fv = float(v)
+        except (TypeError, ValueError):
+            continue
+        if fv != fv:
+            continue
+        pts.append(fv)
+    if len(pts) < 3:
+        return ""
+    pts = pts[-60:]
+    lo, hi = min(pts), max(pts)
+    span = (hi - lo) or 1.0
+    w, h, pad = 64.0, 14.0, 1.5
+    n = len(pts) - 1
+    xy = [("%.1f,%.1f" % (pad + i * (w - 2 * pad) / n,
+                          h - pad - (p - lo) / span * (h - 2 * pad)))
+          for i, p in enumerate(pts)]
+    color = up if pts[-1] >= pts[0] else down
+    return ('<svg class="spark" width="64" height="14" viewBox="0 0 64 14" '
+            'preserveAspectRatio="none" role="img" aria-label="趋势">'
+            '<polyline points="%s" fill="none" stroke="%s" stroke-width="1.2" '
+            'stroke-linejoin="round" stroke-linecap="round"/></svg>'
+            % (" ".join(xy), color))
+
+
 def render_registered_model(w: Dict, latest: Dict, series: Dict) -> tuple:
     """把外部注册的 model 渲染成一个大类下的子块。返回 (html, charts)。"""
     key = w.get("key")
@@ -2922,12 +2985,15 @@ def render_registered_model(w: Dict, latest: Dict, series: Dict) -> tuple:
             vs = "—"
         else:
             vs = (("%." + str(dec) + "f") % vnum) + unit
-        _row = kv(nm, '<b>%s</b> %s' % (vs, stale_obs_html(k, o, d.get("quality"))))
+        _sv = _series_of(k, sc, series)
+        _spark = (" " + spark_svg(_sv)) if _n_valid(_sv) >= 3 else ""
+        _row = kv(nm, '<b>%s</b>%s %s' % (
+            vs, _spark, stale_obs_html(k, o, d.get("quality"))))
         rows.append(_row)
         # 主子项（2026-11-28）：指标声明带 group 时按组出多个子块（h4=组名），
         # 不带 group 的任务仍是原来那一块，行为不变。
         groups.setdefault(it.get("group") or "", []).append(_row)
-        sv = series.get((k, sc))
+        sv = _sv
         if sv and _n_valid(sv) >= 3:
             cid = "rw_%s_%d" % (key, len(charts))
             # series 的 key 是 (metric_key, security_id) 元组，不是单个指标名
@@ -3408,15 +3474,15 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
     re_sec = render_realestate_section()
     if not (re_sec or "").strip():
         # 报告文件不在（任务未产出/未挂目录）→ 用库里 re.* 渲染，保证板块有数
-        _RE_ITEMS = [("re.tugou_state", ["CN.REALESTATE"]),
-                     ("re.cycle_stage", ["CN.REALESTATE"]),
+        # 2026-12-01：re.tugou_state（土狗状态机）同样修不了、不再占格
+        _RE_ITEMS = [("re.cycle_stage", ["CN.REALESTATE"]),
                      ("re.consumption", ["CN.REALESTATE"]),
                      ("re.double_kill", ["CN.REALESTATE"]),
                      ("re.neutral_rate", ["CN.REALESTATE"]),
                      ("re.discount_rate", ["CN.REALESTATE"]),
                      ("re.kill_spread", ["CN.REALESTATE"]),
                      ("re.bj_alert", ["CN.REALESTATE"])]
-        re_sec = render_lib_section("realestate", "地产 · 周期", "土狗状态机 · 付鹏周期 · 京沪告警", latest, _RE_ITEMS)
+        re_sec = render_lib_section("realestate", "地产 · 周期", "付鹏周期 · 京沪告警", latest, _RE_ITEMS)
     lib_secs = {tid: render_lib_section(tid, tt, sub, latest, items)
                 for tid, tt, sub, items in LIB_TAB_DEF}
     macro_sec, macro_charts = render_macro_section(latest, series, obs)
