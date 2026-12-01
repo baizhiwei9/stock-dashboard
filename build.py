@@ -1760,6 +1760,14 @@ _LIB_FALLBACK = {
     "re.kill_spread": "杀估值利差", "re.bj_alert": "北京房价告警",
 }
 
+# 2026-12-01：个别库指标光看数值会误读，附一句口径提示（小字挂在数值右侧）。
+# macro.pmi.contrib_pct 是其中之一：ΔPMI 极小时比值被单一分项放大到 175%，
+# 读成「生产拉动七成」就错了，这里明确只表方向、不表量级。
+_LIB_NOTE = {
+    "macro.pmi.contrib_pct": "官方权重口径；>100% 表示当月 ΔPMI 过小、"
+                             "被单一分项放大，只表主拉动方向、不表量级",
+}
+
 
 def render_lib_section(tab_id: str, title: str, sub: str,
                        latest: Dict, items) -> str:
@@ -1790,6 +1798,9 @@ def render_lib_section(tab_id: str, title: str, sub: str,
                           stale_obs_html(key, rec.get("obs_date"), rec.get("quality"))))
             who = "" if sid in _VIRT_SEC else (security_name(sid) or sid)
             lab = html.escape(label) + ((' <span class="sm">%s</span>' % html.escape(who)) if who else "")
+            _ln = (_LIB_NOTE.get(key) or "").strip()
+            if _ln:
+                lab += ' <span class="sm">%s</span>' % html.escape(_ln)
             rows.append(kvh(lab, val))
     if not rows:
         return ""
@@ -3007,8 +3018,13 @@ def render_registered_model(w: Dict, latest: Dict, series: Dict) -> tuple:
             vs = (("%." + str(dec) + "f") % vnum) + unit
         _sv = _series_of(k, sc, series)
         _spark = (" " + spark_svg(_sv)) if _n_valid(_sv) >= 3 else ""
-        _row = kv(nm, '<b>%s</b>%s %s' % (
-            vs, _spark, stale_obs_html(k, o, d.get("quality"))))
+        # 2026-12-01：指标声明可带 note —— 口径陷阱提示，按小字挂在数值右侧。
+        # 典型场景：macro.pmi.contrib_pct 在 ΔPMI 极小时比值被单分项放大，
+        # 光看 175% 会被读成「生产拉动七成」，实际只表明方向不表明量级。
+        _note = (it.get("note") or "").strip()
+        _row = kv(nm, '<b>%s</b>%s %s%s' % (
+            vs, _spark, stale_obs_html(k, o, d.get("quality")),
+            (' <span class="sm">%s</span>' % html.escape(_note)) if _note else ""))
         rows.append(_row)
         # 主子项（2026-11-28）：指标声明带 group 时按组出多个子块（h4=组名），
         # 不带 group 的任务仍是原来那一块，行为不变。
