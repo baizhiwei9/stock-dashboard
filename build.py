@@ -828,9 +828,17 @@ def render_index_card(sid: str, latest: Dict, series: Dict, obs: Optional[str]) 
     else:
         tr.append(kv("期权 25D偏度", NA))
     if _o and _o.get("pcr_oi") is not None:
+        # 2026-12-01：VIX 最新一行常是当天「missing」占位（链上 IV 还没出），
+        # 直接取 None 会让整格显 NA；这里回退到最近一个有值的观测日，并标出日期。
+        _vix, _vix_tag = _o.get("vix"), ""
+        if _vix is None:
+            _hv = _hist_last("option.vix", sid) or {}
+            _vix = _hv.get("value_num")
+            if _vix is not None and _hv.get("obs_date"):
+                _vix_tag = ' <span class="sm">%s</span>' % _hv["obs_date"]
         tr.append(kv("期权 PCR / VIX", "%.2f / %s" % (
             _o["pcr_oi"],
-            "%.1f" % _o["vix"] if _o.get("vix") is not None else NA)))
+            ("%.1f%s" % (_vix, _vix_tag)) if _vix is not None else NA)))
     else:
         tr.append(kv("期权 PCR / VIX", NA))
     tr.append('</div>')
