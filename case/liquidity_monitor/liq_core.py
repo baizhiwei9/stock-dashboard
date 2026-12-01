@@ -51,30 +51,73 @@ HEADERS = {
     'Accept-Language': 'zh-CN,zh;q=0.9',
 }
 
-_TS_TOKEN_ENVS = ("TUSHARE_TOKEN", "TS_TOKEN", "TS_PROXY_TOKEN")
+_TS_PROXY_URL = "https://ttx.dailyfetch.top/"
+_TS_OFFICIAL_ENVS = ("TUSHARE_OFFICIAL_TOKEN", "TS_OFFICIAL_TOKEN")
+_TS_PROXY_ENVS = ("TUSHARE_TOKEN", "TS_TOKEN", "TS_PROXY_TOKEN", "TUSHARE_PROXY_TOKEN")
 
 
-def _resolve_ts_token():
-    """tushare token：环境变量优先，其次 DataHub 凭据。绝不把 token 写进仓库。"""
-    for _n in _TS_TOKEN_ENVS:
-        _v = os.environ.get(_n, "").strip()
+def _app_secrets():
+    """case/_lib/app_secrets（secrets.json 单一真源）；取不到返回 None。"""
+    try:
+        _lib = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+            "case", "_lib")
+        if _lib not in sys.path:
+            sys.path.insert(0, _lib)
+        import app_secrets
+        return app_secrets
+    except Exception:
+        return None
+
+
+def _resolve_ts_cred():
+    """返回 (token, http_url)。绝不把 token 写进仓库。
+
+    tushare 的 token 必须与端点配对：官方 token 只认默认端点，代理 token
+    （secrets.json 的 tushare.token，也是 DataHub 里的那一把）只认
+    ttx.dailyfetch.top。混用会报「您的token不对」。
+    """
+    for _n in _TS_OFFICIAL_ENVS:
+        _v = (os.environ.get(_n) or "").strip()
         if _v:
-            return _v
+            return _v, None
+    for _n in _TS_PROXY_ENVS:
+        _v = (os.environ.get(_n) or "").strip()
+        if _v:
+            return _v, _TS_PROXY_URL
+    _sec = _app_secrets()
+    if _sec is not None:
+        try:
+            _v = str(_sec.get("tushare.official_token", "") or "").strip()
+            if _v:
+                return _v, None
+            _v = str(_sec.get("tushare.token", "") or "").strip()
+            if _v:
+                return _v, _TS_PROXY_URL
+        except Exception:
+            pass
     try:
         from data_hub.core.credentials import get_tushare_token
-        return get_tushare_token()
+        _v = (get_tushare_token() or "").strip()
+        if _v:
+            return _v, _TS_PROXY_URL
     except Exception:
-        return ""
+        pass
+    return "", None
 
 
 _pro = None
 def get_pro():
     global _pro
     if _pro is None:
-        _tok = _resolve_ts_token()
+        _tok, _url = _resolve_ts_cred()
         if not _tok:
-            raise RuntimeError("缺少 tushare token：请设 TUSHARE_TOKEN，或安装 data_hub 走凭据")
+            raise RuntimeError(
+                "缺少 tushare token：请设 TUSHARE_OFFICIAL_TOKEN / TUSHARE_TOKEN，"
+                "或在 secrets.json 配置 tushare.official_token / tushare.token")
         _pro = ts.pro_api(_tok)
+        if _url:
+            _pro._DataApi__http_url = _url
     return _pro
 
 # ═══════════════════════════════════════════════════════════════
