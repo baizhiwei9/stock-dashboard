@@ -160,18 +160,22 @@ def write_metrics(as_of, pts):
 
 
 # ── 四、推送（默认关）────────────────────────────────────────────────────
-def push(md, d):
+def push(md, d, force=False):
     j = d.get("judgment")
     r7d = d.get("r7d")
     dev = (r7d - POLICY_RATE) * 100 if isinstance(r7d, (int, float)) else None
     risky = (j == "边际收紧") or (dev is not None and dev > 30)
     want = os.environ.get("LIQ_PUSH", "").strip() in ("1", "true", "yes")
-    if not (want or risky):
-        print("[push] 跳过：未设 LIQ_PUSH=1，且资金面未转紧")
+    if not (force or want or risky):
+        print("[push] 跳过：未传 --push、未设 LIQ_PUSH=1，且资金面未转紧")
         return True
     try:
         from data_hub import notify
-        res = notify.send("💧 货币流动性", md, task="货币流动性")
+        try:
+            # data_hub.notify 带 machine/task 参数（#215）时，标题自动带【机器名·货币流动性】
+            res = notify.send("💧 货币流动性", md, task="货币流动性")
+        except TypeError:               # 旧版 notify 没有 task 参数：退回普通 send
+            res = notify.send("💧 货币流动性", md)
         chs = {k: (v or {}).get("ok") for k, v in (res.get("channels") or {}).items()}
         print("[push] %s" % chs)
         return any(chs.values())
@@ -205,11 +209,8 @@ def main() -> int:
     if a.json:
         print(json.dumps({"as_of": as_of, "data": d, "points": pts},
                          ensure_ascii=False, indent=2))
-    if a.push or os.environ.get("LIQ_PUSH", "").strip() in ("1", "true", "yes"):
-        push(md, d)
-    else:
-        push(md, d)          # 资金面转紧时自动推
-    return 0
+    ok = push(md, d, force=a.push)   # 资金面转紧 / LIQ_PUSH=1 / --push 三种任一生效
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
