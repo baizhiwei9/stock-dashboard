@@ -19,7 +19,8 @@
     {
       "key": "clearance.ma_state",
       "sec": "000300.SH",
-      "name": "出清周期状态"
+      "name": "出清周期状态",
+      "text": true
     },
     {
       "key": "clearance.days",
@@ -80,12 +81,14 @@
     {
       "key": "emotion.stage",
       "sec": "000300.SH",
-      "name": "情绪阶段"
+      "name": "情绪阶段",
+      "text": true
     },
     {
       "key": "clearance.alert_state",
       "sec": "000300.SH",
-      "name": "双分位告警状态"
+      "name": "双分位告警状态",
+      "text": true
     },
     {
       "key": "clearance.qvix_pct",
