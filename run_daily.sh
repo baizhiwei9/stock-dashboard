@@ -26,6 +26,7 @@ run() { "$@" 2>&1 | grep -vE '^\[20[0-9]{2}-' | tail -12; }
   echo "--- 缠论 ---";  run python3 -u -m data_hub.tech.producers.chanlun_daily
   echo "--- DFA ---";   run python3 -u -m data_hub.tech.producers.dfa_daily
   echo "--- RMT ---";   run python3 -u -m data_hub.tech.producers.rmt_daily --lookback 300 --max-comps 150
+  echo "--- 拥挤度 ---"; run python3 -u -m data_hub.tech.producers.crowd_daily
 
   cd "$HERE" || exit 1
   echo "--- 构建看板 ---"

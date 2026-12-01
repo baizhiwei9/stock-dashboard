@@ -51,6 +51,9 @@ DFA_KEYS = ["dfa.hurst_short", "dfa.hurst_long", "dfa.hurst_diff",
             "dfa.hurst_vol", "dfa.signal"]
 TREND_KEYS = ["trend.ma20_slope", "trend.ma60_dist", "trend.pct_20d", "trend.vol_20d"]
 
+# 拥挤度：成交额占比 250 日 z + 成分占比熵（只出读数，不合成/不分档）
+CROWD_KEYS = ["crowd.index_z", "crowd.index_h", "crowd.index_share", "crowd.index_top5"]
+
 # 宏观 / 流动性 / 两融（全市场口径，security 用虚拟标的）
 MACRO_CN_KEYS = ["macro.m2_yoy", "macro.m1m2_scissor", "macro.gdp_yoy",
                  "macro.cpi_yoy", "macro.ppi_yoy", "macro.tsf_inc"]
@@ -207,7 +210,7 @@ def load_all(asof: Optional[str] = None) -> Tuple[Dict, Dict, Optional[str]]:
     latest  = {(metric_key, security_id): row}
     series  = {(metric_key, security_id): [rows]}
     """
-    all_keys = CHANLUN_KEYS + RMT_KEYS + DFA_KEYS + TREND_KEYS
+    all_keys = CHANLUN_KEYS + RMT_KEYS + DFA_KEYS + TREND_KEYS + CROWD_KEYS
     latest = read_latest(all_keys, INDEX_ORDER, asof=asof)
 
     obs = None
@@ -267,7 +270,8 @@ def load_all(asof: Optional[str] = None) -> Tuple[Dict, Dict, Optional[str]]:
     series: Dict[Tuple[str, str], List[Dict]] = {}
     for sid in INDEX_ORDER:
         for k in ("chanlun.bull_score", "rmt.ar5", "rmt.outlier_energy",
-                  "dfa.hurst_short", "dfa.hurst_long", "trend.pct_20d"):
+                  "dfa.hurst_short", "dfa.hurst_long", "trend.pct_20d",
+                  "crowd.index_z"):
             series[(k, sid)] = read_series(k, sid)
 
     # 宏观/流动性时序
@@ -850,6 +854,19 @@ def render_index_card(sid: str, latest: Dict, series: Dict, obs: Optional[str]) 
     tr.append(chart_block("t_%s" % sid.replace(".", "_"), series.get(("trend.pct_20d", sid))))
     tr.append('</div>')
 
+    # ── 拥挤度区（成交额占比 z + 成分占比熵；只出读数） ──
+    cr = ['<div class="blk">',
+          '<h4>拥挤度 <em>250 日 · 成交额占比</em></h4>',
+          '<div class="kvs">']
+    cr.append(kv("拥挤度因子", num(v(latest, "crowd.index_z", sid), 2)))
+    cr.append(kv("占比熵 H", num(v(latest, "crowd.index_h", sid), 3, " nats")))
+    cr.append(kv("成交额占比", num(v(latest, "crowd.index_share", sid), 2, "%")))
+    cr.append(kv("Top5 占比", num(v(latest, "crowd.index_top5", sid), 2, "%")))
+    cr.append('</div>')
+    cr.append(chart_block("k_%s" % sid.replace(".", "_"),
+                          series.get(("crowd.index_z", sid))))
+    cr.append('</div>')
+
     _pr = pair_of(sid)
     _pt = []
     if _pr.get("etf"):
@@ -862,7 +879,7 @@ def render_index_card(sid: str, latest: Dict, series: Dict, obs: Optional[str]) 
             '<header><div class="ttl"><h3>%s</h3><code>%s</code>%s</div>'
             '<div class="bds">%s</div></header>%s</section>'
             % (sid.replace(".", "_"), html.escape(name), code, _pair_html,
-               "".join(badges), "".join(chan + rmt + dfa + tr)))
+               "".join(badges), "".join(chan + rmt + dfa + tr + cr)))
 
 
 # ════════════════════════════════════════════════════════════════
@@ -952,6 +969,7 @@ def render_side_panel(latest: Dict, st: Optional[Dict] = None,
     # ── 接入进度：查库统计，不写死 ──
     items = [("缠论结构", "chanlun"), ("RMT 随机矩阵", "rmt"),
              ("DFA / Hurst", "dfa"), ("趋势 / 偏多", "trend"),
+             ("拥挤度", "crowd"),
              ("宏观", "macro"), ("流动性", "liquidity"),
              ("两融 / 杠杆", "margin"), ("期权 IV / 偏度", "option"),
              ("市场宽度", "breadth"), ("北向资金", "watch")]
@@ -3504,6 +3522,8 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
                            % (json.dumps("d_%s" % sk), json.dumps(cfg, ensure_ascii=False)))
         scripts.append(chart_payload("t_%s" % sk, series.get(("trend.pct_20d", sid)),
                                      "20日涨跌", "#22c55e", unit="%", dec=2))
+        scripts.append(chart_payload("k_%s" % sk, series.get(("crowd.index_z", sid)),
+                                     "拥挤度", "#a78bfa", dec=2))
 
     # ── 分区内容 ──
     futures_sec = render_futures_section()
