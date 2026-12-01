@@ -24,12 +24,11 @@
 
 ⚠️ 依赖关系（务必知道）
 =======================
-本任务写 ``<WS>/.cache/wide_ens/unified_selected.json`` 与 ``unified_signal.json``，
-``case/wide_t1``（日频卡）和 ``case/wide_ens_weekly``（集成周报）**都读这两份文件**。
-原 crontab 是周日 15:30 集成 → 周日 20:00 T+5 → 次日 08:30 T+1，天然错开。
-迁进框架后三个任务都 ``enabled: false`` 双跑，**不要手动同时触发三个**：
-同时跑会有两个进程同时写同一份 json（后写覆盖先写，且 unified_select 期间读到
-半成品会得到「全部观望」）。README「任务之间的依赖与互斥」一节有顺序表。
+本任务写 ``<WS>/.cache/wide_ens/unified_selected.json`` 与 ``unified_signal.json``。
+原先这三个任务共享同一份 model cache（周日 15:30 集成 → 20:00 T+5 → 次日 08:30 T+1），
+**2026-12-01 起 ``case/wide_t1`` 与 ``case/wide_ens_weekly`` 已按用户要求删除**，
+本任务是宽基家族里唯一还在跑的，这两份 json 由它独占，不必再错峰排期。
+``wide_ens_lib`` 保留在本任务下继续使用（``wsenv``/``wide_daily``/``wide_ens`` 共用）。
 
 另外 ``wd_refresh`` 是**重训**（5 指数 × walk-forward，CPU 密集，实测 3~6 分钟/
 进程，4 进程并行约 6~10 分钟）。它属于「必须真算」的一步：wd 家族的 csv 里

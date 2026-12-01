@@ -10,7 +10,6 @@ if _SHARED not in sys.path:
 
 
 def emit(ctx):
+    """上游产物 → 指标仓同源兜底 → degraded 说明（三档，见 options_metrics.emit_for）。"""
     import options_metrics
-    pts = options_metrics.points_for("options_skew10")
-    ctx.log("搬运 %d 条指标点" % len(pts))
-    return pts
+    return options_metrics.emit_for("options_skew10", ctx)
