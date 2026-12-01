@@ -43,6 +43,24 @@ def _newest(root: str, slug: str) -> str:
     return sorted(files)[-1] if files else ""
 
 
+def _newest_with_items(root: str, slug: str) -> str:
+    """取最新一份 `items` 非空的汇总（同 slug 按文件日期倒序找）。
+
+    当日跑过但链里没数据时，上报脚本照样会落一份 `items: {}`，
+    按文件名取「最新」会读到这个空壳、把历史有值的日子挡住 —— 实测
+    skew10 的 20261201 空文件遮住了 20261130 的真值。
+    """
+    if not root:
+        return ""
+    files = glob.glob(os.path.join(root, "outputs", "*%s.json" % slug))
+    files = [f for f in files if os.path.basename(f)[:8].isdigit()]
+    for f in sorted(files, reverse=True):
+        d = _load(f)
+        if isinstance(d, dict) and d.get("items"):
+            return f
+    return sorted(files)[-1] if files else ""
+
+
 def _load(path: str):
     try:
         with open(path, encoding="utf-8") as f:
@@ -117,7 +135,12 @@ def _close_skew(root: str) -> List[Dict]:
     for name, info in ((d.get("skew") or {}).items() if isinstance(d, dict) else []):
         if not isinstance(info, dict):
             continue
-        out.append(_p("opt.skew.close.%s" % name, info.get("skew_pct"), obs))
+        # skew_pct（近一年分位）在冷启动/历史不足时为 None，此时退到 CBOE SKEW
+        # 指数（100 基准的偏度指数，同源同向），否则整格恒空。
+        val = info.get("skew_pct")
+        if val is None:
+            val = info.get("cboe_skew")
+        out.append(_p("opt.skew.close.%s" % name, val, obs))
     return [x for x in out if x]
 
 
@@ -131,7 +154,12 @@ def _midday_iv(root: str) -> List[Dict]:
         if not isinstance(info, dict):
             continue
         out.append(_p("opt.mid.iv.%s" % name, info.get("atm_iv"), obs))
-        out.append(_p("opt.mid.ivskew.%s" % name, info.get("iv_skew_pct"), obs))
+        # 上游 mid 产物字段名是 iv_skew（百分点），iv_skew_pct 只在部分版本出现，
+        # 只认后者会让 5 个 ivskew 格恒空。
+        v = info.get("iv_skew_pct")
+        if v is None:
+            v = info.get("iv_skew")
+        out.append(_p("opt.mid.ivskew.%s" % name, v, obs))
     return [x for x in out if x]
 
 
@@ -161,14 +189,23 @@ def _pcr_macd(root: str) -> List[Dict]:
     return [x for x in out if x]
 
 
+_SKEW10_ALIAS = {
+    '科创50ETF': 'KC50',
+    '创业板ETF': 'CYB',
+    '中证1000': 'ZZ1000',
+}
+
+
 def _skew10(root: str) -> List[Dict]:
     """0.1Δ 偏度预警：各标的 0.1Δ 偏度（%）。"""
-    f = _newest(root, "skew10")
+    f = _newest_with_items(root, "skew10")
     d = _load(f) or {}
     obs = (d.get("date") if isinstance(d, dict) else "") or _date_of(f)
     out = []
     for key, val in ((d.get("items") or {}).items() if isinstance(d, dict) else []):
-        out.append(_p("opt.skew10.%s" % key, val, obs))
+        # 汇总 JSON 用中文标的名（科创50ETF/创业板ETF），指标契约用代码后缀
+        # （KC50/CYB/ZZ1000）；不做映射会让这三格恒空、还额外回填出 3 个野键。
+        out.append(_p("opt.skew10.%s" % _SKEW10_ALIAS.get(key, key), val, obs))
     return [x for x in out if x]
 
 
