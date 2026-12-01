@@ -237,9 +237,13 @@ def load_all(asof: Optional[str] = None) -> Tuple[Dict, Dict, Optional[str]]:
     # 环流日报告警汇总：任务侧已判完阈值，这里只转录展示
     latest.update(read_latest(FLOW_KEYS, [""], asof=asof))
 
-    # 土狗框架（rate_board 写入 RATE.BOARD）——页面直接从库读，取不到就回退历史
+    # 土狗框架 + 降准降息预期档位（rate_board 写入 RATE.BOARD）——页面直接从库读
     latest.update(read_latest(["rate.cn.tugou_neutral", "rate.cn.tugou_discount",
-                               "rate.cn.tugou_kill_spread", "rate.cn.tugou_state"],
+                               "rate.cn.tugou_kill_spread", "rate.cn.tugou_state",
+                               # 2026-12-01：regime_* 之前没进 latest → 「降准降息预期」
+                               # 那格恒显示 —（chg5 靠 _hist_last 兜到了，text 没兜到）
+                               "rate.cn.regime_label", "rate.cn.regime_level",
+                               "rate.cn.regime_chg5"],
                               ["RATE.BOARD"], asof=asof))
 
     # 地产：报告文件常缺，库里 re.* 有值就直接读库渲染
