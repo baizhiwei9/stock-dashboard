@@ -40,8 +40,19 @@ ROOT = os.path.dirname(os.path.dirname(HERE))          # stock-dashboard 根
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
-WS = os.environ.get("OPENCLAW_WORKSPACE") or os.path.expanduser("~/.openclaw/workspace")
-HUB = os.path.join(WS, "optstack")
+# 2026-12-02：不再写死「workspace/optstack」——DataHub 要么 pip 装过，
+# 要么由 DATAHUB_WS / config.env 指路，统一交给 _shared 处理（可迁移）。
+sys.path.insert(0, os.path.dirname(HERE))          # stock-dashboard/standalone
+import _shared as _S                                # noqa: E402
+
+WS = _S.workspace()
+# liq_core 的 WORKSPACE 也读 env；这里统一成 _shared 解析出的结果（换机部署不漂移）
+os.environ.setdefault("OPENCLAW_WORKSPACE", WS)
+try:
+    _S.datahub_import()                             # 装了就挂好 sys.path
+except ImportError as _e:
+    print("[liquidity_monitor] ⚠️ %s" % _e)
+HUB = os.environ.get("DATAHUB_WS") or os.path.join(WS, "optstack")
 if os.path.isdir(HUB) and HUB not in sys.path:
     sys.path.insert(0, HUB)
 

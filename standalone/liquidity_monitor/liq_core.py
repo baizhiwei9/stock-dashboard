@@ -26,7 +26,11 @@ def _v4_gi(*args, **kw):
 socket.getaddrinfo = _v4_gi
 
 # ── 配置 ───────────────────────────────────────────────────
-WORKSPACE  = '/root/.openclaw/workspace'
+# 2026-12-02：根目录改为 env 驱动（standalone 换机部署），默认沿用老路径。
+WORKSPACE  = (os.environ.get('OPENCLAW_WORKSPACE')
+              or os.environ.get('STANDALONE_WORKSPACE')
+              or os.environ.get('WORKSPACE')
+              or os.path.expanduser('~/.openclaw/workspace'))
 DATA_DIR   = os.path.join(WORKSPACE, 'data')
 # 2026-12-01：不再硬编码 webhook（避免入库泄露）；统一走 DataHub 通知库
 FEISHU_WEBHOOK = os.environ.get("LIQUIDITY_FEISHU_WEBHOOK", "")

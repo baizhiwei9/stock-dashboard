@@ -1,6 +1,8 @@
-# standalone/ · 高频任务（一天跑多次）
+# standalone/ · 独立定时任务（不进 dashboard 调度）
 
-大佬 2026-12-01 定义的分工：
+> **一键部署看 [DEPLOY.md](DEPLOY.md)**（三条命令，任意机器可执行）
+
+大佬 2026-12-01 / 12-02 定义的分工：
 
 | 频率 | 放哪 | 谁驱动 |
 |---|---|---|
@@ -12,7 +14,28 @@
 
 **共同点**：仍然落 DataHub 指标仓，看板照常显示最新值；仍然统一走 `data_hub.notify` 推送。
 
----
+**可迁移性（2026-12-02 大佬要求）**：这一层里不允许出现开发机路径，也不允许「薄壳转发到
+另一个仓库的脚本」。共享小工具收在 `_shared.py`（纯标准库）。
+
+**目录布局 = AnchorStructor 大一统环境**：成员库都是同一个根下的兄弟目录，共用一个 `.venv`，
+跨库一律 `import`：
+
+```
+AnchorStructor/
+├── techAnly-summary/        ← pip install -e
+├── commodities_strategies/  ← pip install -e
+├── datahub-multi-tier/      ← pip install -e（私有）
+├── stock-dashboard/         ← 本仓库（standalone 在它里面）
+└── .venv/                   ← 所有成员共用的解释器
+```
+
+路径解析一律：`环境变量(AS_ROOT/TECH_WS/…) → config.env → AnchorStructor 兄弟目录 → 常见默认`。
+
+| 任务 | 入口 | 排程 |
+|---|---|---|
+| 大盘技术拆解日报 | `market_tech/run.py` | 工作日 20:25 |
+| 定时任务停摆看门狗 | `cron_guard/guard.py` | 每 30 分钟 |
+| 货币流动性监控 | `liquidity_monitor/run.py` | 工作日 11:10 / 17:10 |
 
 ## liquidity_monitor · 货币流动性监控
 
