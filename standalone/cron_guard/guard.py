@@ -51,7 +51,6 @@ socket.getaddrinfo = lambda *a, **k: [r for r in _orig_gai(*a, **k) if r[0] == s
 # 2026-12-01 修正：本文件在 scripts/ops/ 下，旧公式只退 2 层 → WS 变成 workspace/scripts，
 # 导致所有日志路径全部「不存在」，一跑就报 10 个假警。改为按 workspace 根锚点探测。
 _here = os.path.dirname(os.path.abspath(__file__))
-# 优先环境变量（standalone 目录在别的仓库里，不能靠目录层级推）
 WS = os.environ.get('OPENCLAW_WORKSPACE') or os.environ.get('OPENCLAW_WS') or ''
 if not WS or not os.path.isdir(WS):
     # 退化：从当前位置往上找「同时有 .cache 和 scripts」的目录
@@ -60,16 +59,23 @@ if not WS or not os.path.isdir(WS):
         if os.path.isdir(os.path.join(_d, '.cache')) and os.path.isdir(os.path.join(_d, 'scripts')):
             break
         _d = os.path.dirname(_d)
-    WS = _d if os.path.isdir(os.path.join(_d, '.cache')) else os.path.expanduser('~/.openclaw/workspace')
+    WS = _d if os.path.isdir(os.path.join(_d, '.cache')) else None
+if not WS:
+    sys.path.insert(0, os.path.dirname(_here))
+    import _shared as _S
+    WS = _S.workspace()
 CACHE = os.path.join(WS, '.cache')
 STATE = os.path.join(CACHE, 'cron_guard_state.json')
 HEARTBEAT = os.path.join(CACHE, 'cron_guard_heartbeat.txt')
 # 「已知且已修」的静默名单：{任务名: 'YYYY-MM-DD'}，到该日期（含）前不再报
 ACK = os.path.join(CACHE, 'cron_guard_ack.json')
 
-HOOK = os.environ.get(
-    'CRON_GUARD_FEISHU_HOOK',
-    __import__("ocsecrets").feishu_hook())
+# 2026-12-02：不再依赖本机 ocsecrets —— 统一走 standalone/_shared.py
+# （env → config.env → 常见配置文件 → 可选 ocsecrets），任何机器都能跑
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import _shared as S  # noqa: E402
+
+HOOK = S.feishu_hook()
 SIGN = '📎 来自钉钉OpenClaw'
 
 # ============================================================
@@ -163,10 +169,9 @@ def human_age(hours: float) -> str:
 # trade_days=True 的任务会跳过非交易日（节假日不误报）。
 # ──────────────────────────────────────────────
 def _is_trade_day(d: dt.date) -> bool:
+    # 走 standalone/_shared.is_trade_day：DataHub 日历 → akshare 缓存 → 工作日
     try:
-        sys.path.insert(0, '/root/techAnly-summary/strategies')
-        import trade_day as TD
-        return bool(TD.is_open(d.strftime('%Y%m%d'))[0])
+        return bool(S.is_trade_day(d))
     except Exception:
         return d.weekday() < 5
 
