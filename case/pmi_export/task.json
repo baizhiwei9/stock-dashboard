@@ -65,7 +65,8 @@
       "sec": "MACRO.PMI",
       "name": "最大拉动分项贡献",
       "unit": "%",
-      "dec": 2
+      "dec": 2,
+      "note": "官方权重口径 wᵢΔᵢ÷ΔPMI；>100% 表示当月 ΔPMI 过小、被单一分项放大，只表主拉动方向、不表量级"
     },
     {
       "key": "macro.pmi.max_mom",

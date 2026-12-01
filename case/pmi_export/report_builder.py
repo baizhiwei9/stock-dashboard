@@ -303,7 +303,16 @@ def build_pmi_section():
     contrib = a.get("contrib_pct")
     contrib_txt = ""
     if contrib is not None:
-        contrib_txt = f"；贡献度（Δ分项÷Δ新订单）约 {contrib:.0f}%>50%，构成主拉动"
+        # 口径写清：官方权重×分项Δ÷ΔPMI（旧文里的「Δ分项÷Δ新订单」在新订单持平时无定义）
+        contrib_txt = (f"；对 PMI 变动的贡献 {contrib:+.0f}%"
+                       f"（{a.get('contrib_caliber') or '官方权重口径'}；"
+                       f"分项=【{a.get('contrib_item') or max_item}】）")
+        # 2026-12-01：ΔPMI 极小时比值会被单分项放大到 >100%，
+        # 175% 读成「生产拉动七成」是误读，此处明确只表方向、不表量级。
+        if abs(contrib) > 120:
+            contrib_txt += "；比值 >100% = 当月 ΔPMI 过小、被单一分项放大，只表主拉动方向、不表量级"
+    elif a.get("contrib_reason"):
+        contrib_txt = f"；贡献占比本月不可算（{a['contrib_reason']}）"
     head_word = "环比涨幅最大分项" if (max_mom or 0) > 0 else "环比普遍回落、降幅最小分项"
     return f"""## 四、PMI 分项剔除法 · 看真实底色（追加模块）
 

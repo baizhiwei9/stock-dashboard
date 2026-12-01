@@ -13,17 +13,21 @@
 ``--refresh-eq`` 只是「强制重抓五宽基日线」（默认走 20 小时缓存），对应原 sh
 里那句 ``bin/l5_fetch.py`` 的取数动作 —— 迁移后这一步由 fetch 阶段统一做。
 
-迁移后：一条 pipeline，按时点分流 side
-=====================================
-    sched.at = ["08:30", "11:00"]，weekdays=[7]
-    fetch 时看「现在几点」决定本次跑哪一侧：
+迁移后：一条 pipeline，单轮跑完中/美两侧
+====================================
+    2026-12-01 修：旧逻辑按墙上时间分流 side（08:30 → cn、11:00 → us），而任务
+    在调度里是停用状态、补跑/手动跑又都落在 09:45 之后 —— 于是**每轮都判成 us**，
+    cn 侧从没被 render 过，``liq.credit.cn_score`` 在指标仓里 0 行、公开页那格空白。
+    所以这里改成「一跑就把两侧都取、都算、都交」：
 
-        08:30 那一轮 → side=cn（含五宽基日线 + L5 两融微观池）
-        11:00 那一轮 → side=us（美国信用/流动性）
+        fetch  → 38 条序列 + 五宽基日线（ETF/指数只在 cn 侧用，两侧跑就一并取）
+        render → out/report_cn.md + out/report_us.md
+        emit   → liq.credit.cn_score / liq.credit.us_score / liq.stress_level
 
-    也可以显式覆盖：``LIQ_SIDE=cn|us|all``（调试/补跑用）。
+    sched.at = ["08:30", "11:00"] 两轮各完整跑一遍（幂等，后一轮覆盖前一轮）；
+    调试/补跑单侧仍可用 ``LIQ_SIDE=cn|us`` 覆盖。
 
-    ⚠️ 两个时点跑的是**同一份报告的两个方面**，各自落 out/report_<side>.md 与
+    ⚠️ 两侧是**同一份报告的两个方面**，各自落 out/report_<side>.md 与
        data/stage_render_<side>.json，互不覆盖。
 
 阶段
@@ -92,6 +96,8 @@ LIQLIB = os.path.join(SHARED, "liq_lib")
 KEY = "liq_credit_weekly"
 SEC_CN = "CN.LIQ"          # DataHub tech catalog 实际登记的证券 ID
 SEC_US = "GLOBAL.MACRO"    # 美国宏观/流动性挂在 GLOBAL.MACRO 下
+# tushare 同一 token 不允许并发多 IP：所有会碰到 tushare 的取数统一串到这把锁上
+TUSHARE_LOCK = "/tmp/dumate-tushare.lock"
 
 
 def _paths():
@@ -112,13 +118,22 @@ def _q(s):
     return "'%s'" % str(s).replace("'", "'\"'\"'")
 
 
-def _py(ctx, code: str, timeout: int, tag: str) -> int:
+def _py(ctx, code: str, timeout: int, tag: str, lock: bool = False) -> int:
+    """把一段临时脚本写到 data/_step_<tag>.py 再执行。
+
+    ``lock=True`` 时整段套 ``flock /tmp/dumate-tushare.lock``：这一步会经 DataHub
+    走 tushare 通道取 ETF 净申赎 / 五宽基日线，而 tushare 同一 token **不允许并发
+    多 IP/多进程**。锁在 fetch 这一层加，谁调 runner 都不用再关心（外层再套一层
+    会自锁：父子两个 flock 抢同一把锁，直接挂到超时）。
+    """
     os.makedirs(ctx.data_dir, exist_ok=True)
     script = os.path.join(ctx.data_dir, "_step_%s.py" % tag)
     with open(script, "w", encoding="utf-8") as f:
         f.write(code)
-    return ctx.sh("%s -u %s" % (_q(sys.executable), _q(script)), timeout=timeout,
-                  env=_env(ctx))
+    cmd = "%s -u %s" % (_q(sys.executable), _q(script))
+    if lock:
+        cmd = "flock -w 7200 %s -c %s" % (_q(TUSHARE_LOCK), _q(cmd))
+    return ctx.sh(cmd, timeout=timeout, env=_env(ctx))
 
 
 def _state(ctx, name, obj=None):
@@ -138,26 +153,20 @@ def _state(ctx, name, obj=None):
 
 
 def _sides(ctx) -> list:
-    """本轮跑哪几侧：env 显式指定 > 按时点猜（08:30→cn，11:00→us）。
+    """本轮跑哪几侧：**默认两侧都跑**，LIQ_SIDE 显式指定时才只跑一侧。
 
-    ⚠️ 时点判断必须写在 fetch 里并且落盘（stage_fetch.json 的 sides 字段），
-       后面阶段只读这个字段 —— 否则 render 跑到 08:31 就会改判成 us。
+    旧行为是「按墙上时间猜」（09:45 前 → cn，之后 → us），依赖调度真的在 08:30
+    这一分钟内起跑；任务一旦停用 / 补跑 / 手动跑，就永远落在 us 分支，cn 侧
+    一次都跑不到（liq.credit.cn_score 因此 0 行）。两侧都跑只多花一次 render，
+    换来「不论什么时候跑，两个 key 都有值」。
+
+    ⚠️ 判定必须写在 fetch 里并且落盘（stage_fetch.json 的 sides 字段），
+       后面阶段只读这个字段，不再各自判定。
     """
     env = (os.environ.get("LIQ_SIDE") or "").strip().lower()
     if env in ("cn", "us"):
         return [env]
-    if env == "all":
-        return ["cn", "us"]
-    # 按北京时间判时点：宿主机若为 UTC，11:00 CST = 03:00 UTC，
-    # 用无时区的 now() 会把美国半张误判成 cn，且不报错。
-    try:
-        now = dt.datetime.now(dt.timezone(dt.timedelta(hours=8)))
-    except Exception:                                         # noqa: BLE001
-        now = dt.datetime.now()
-    # 11:00 那一轮 vs 08:30 那一轮：以 09:45 为界
-    if now.hour * 60 + now.minute >= 9 * 60 + 45:
-        return ["us"]
-    return ["cn"]
+    return ["cn", "us"]
 
 
 # ── fetch ─────────────────────────────────────────────────────────────────
@@ -193,7 +202,7 @@ def fetch(ctx):
         "          open(os.path.join(os.environ['CASE_DATA_DIR'], 'liq_series.json'),\n"
         "               'w'), ensure_ascii=False)\n"
         "print('序列 %%d 条，五宽基 %%d 只' %% (len(real), len(eq)))\n"
-    ) % (_paths(), with_etf, sides, sides), timeout=3000, tag="fetch")
+    ) % (_paths(), with_etf, sides, sides), timeout=3000, tag="fetch", lock=True)
     st = _state(ctx, "fetch") or {}
     if not st:
         raise RuntimeError("fetch 没产出 stage_fetch.json（rc=%s）" % rc)
