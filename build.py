@@ -2497,7 +2497,8 @@ def render_rate_section(latest: Dict, series: Dict, obs: Optional[str]) -> tuple
         ("贴现率", _val("rate.cn.tugou_discount", 3, "%"), "FFTR+1Y掉期年化"),
         ("按揭-租金利差", _val("rate.cn.tugou_kill_spread", 2, " pp"), "双杀判定"),
         # 2026-12-01 用户口径：「土狗状态机」是文本判定、producer 一直落 NULL，
-        # 修不了就不占格子（rate_board 声明同步移除）。
+        # 修不了就不占格子。task.json 声明保持不动（rate_board 是 build_workers=false，
+        # 页面不走通用 worker 块），这里只是 render_rate_section 不再出这一格。
     ]
     cn_html = "".join(kvh("%s <span class=\"sm\">%s</span>" % (n, note), val)
                       for n, val, note in cn)

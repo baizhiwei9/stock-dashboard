@@ -309,6 +309,25 @@ def _q(s: str) -> str:
     return '"%s"' % str(s).replace('"', '\\"')
 
 
+def _degraded_latest(out_dir: str) -> Optional[Dict]:
+    """out/latest.json 若已是 degraded/skipped 且无 points，返回该 payload。
+
+    2026-12-01 约定：任务缺上游数据时自己写 status=degraded/skipped + 空 points，
+    属「合法的缺数据跳过」。emit 阶段与收尾校验都认这个信号，不再补一条
+    「没有产出任何指标」的通用告警——否则同一任务一次运行会发两条告警。
+    """
+    try:
+        with open(os.path.join(out_dir, "latest.json"), encoding="utf-8") as f:
+            lj = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if (isinstance(lj, dict)
+            and str(lj.get("status") or "").lower() in ("degraded", "skipped")
+            and not (lj.get("points") or [])):
+        return lj
+    return None
+
+
 def run_stage(name: str, ctx: Ctx, hook, spec: Dict, verify: bool) -> Dict:
     """跑一个阶段，返回 {name, ok, rc, sec, detail}。异常向外抛，由 main 统一处理。"""
     t0 = time.time()
@@ -366,7 +385,7 @@ def run_stage(name: str, ctx: Ctx, hook, spec: Dict, verify: bool) -> Dict:
         as_of = spec.get("as_of") or ""
         out = _write_metrics(ctx, merged, as_of) if builtin == "emit" else {}
         detail = "写入 %d 条指标" % len(merged)
-        if not merged:
+        if not merged and not _degraded_latest(ctx.out_dir):
             ctx.warn("没有产出任何指标", ["emit 阶段拿到 0 条 points",
                                           "检查任务是否把结果交回 ctx.emit / 返回 list"], "warn")
         # publish.py 返回非零时 emit 必须跟着失败：否则 runner 退出 0 → 调度器记 ok
@@ -684,16 +703,7 @@ def main(argv: List[str]) -> int:
     # = 「合法的缺数据跳过」，不按「指标缺失」判失败（缺数据不许崩，也不许造假）。
     _deg = None
     if "render" in ctx.done or "emit" in ctx.done:
-        try:
-            with open(os.path.join(task.get("_dir") or "", "out", "latest.json"),
-                      encoding="utf-8") as _f:
-                _lj = json.load(_f)
-            if (isinstance(_lj, dict)
-                    and str(_lj.get("status") or "").lower() in ("degraded", "skipped")
-                    and not (_lj.get("points") or [])):
-                _deg = _lj
-        except (OSError, ValueError):
-            pass
+        _deg = _degraded_latest(ctx.out_dir)
     if _deg is not None and not a.dry_run:
         final_check = {"ok": True, "degraded": True, "items": [
             {"name": "degraded", "ok": True, "fatal": False,
