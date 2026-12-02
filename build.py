@@ -1420,6 +1420,132 @@ def render_erp_card(latest: Dict, series: Dict, obs: Optional[str]):
     return ('<section class="idx-card erp-card" data-sec="erp" data-def="1">'
             '%s%s</section>' % (head, body)), script
 
+def render_etf_fund_card():
+    """宽基ETF资金跟踪卡（股票栏）：盘中每轮落库的快照 + 判定 + 数据时间戳。
+
+    数据来自 case/etf_fund_watch/data/etf_fund_watch.db（任务 etf_fund_watch 每轮写入），
+    页面只读库、不重算；JS 每 60 秒拉同目录 etf_fund_watch.json 刷新（发布时一并上传）。
+
+    口径：主动净买入 = (外盘−内盘)/(外盘+内盘)×成交额，属二级市场逐笔方向推算；
+          份额为交易所 T+1 官方披露；核心池为主力宽基 ETF 人工配置，非官方持仓名单。
+    """
+    import sqlite3
+    db = os.path.join(HERE, "case", "etf_fund_watch", "data", "etf_fund_watch.db")
+    json_path = os.path.join(HERE, "etf_fund_watch.json")
+    if not os.path.exists(db):
+        return ""
+    try:
+        con = sqlite3.connect(db)
+        con.row_factory = sqlite3.Row
+        j = con.execute("SELECT * FROM judge ORDER BY ts DESC LIMIT 1").fetchone()
+        if j is None:
+            con.close()
+            return ""
+        rows = con.execute("SELECT * FROM snapshot WHERE ts=? ORDER BY amount_yi DESC",
+                           (j["ts"],)).fetchall()
+        con.close()
+    except Exception:                                        # noqa: BLE001
+        return ""
+    if not rows:
+        return ""
+
+    verdict = j["verdict"] or "—"
+    vcls = "up" if verdict in ("大概率上班", "有护盘迹象") else \
+           ("down" if verdict == "放量方向不对" else "flat")
+    ratio_txt = ("%.2f×" % j["core_ratio"]) if j["core_ratio"] is not None else "—"
+    kvs = "".join([
+        '<div class="kv"><span class="k">今日判定</span><span class="v">'
+        '<span id="etf-fund-verdict" class="%s" style="font-weight:600">%s</span></span></div>'
+        % (vcls, html.escape(verdict)),
+        '<div class="kv"><span class="k">核心池成交额</span>'
+        '<span class="v" id="etf-fund-amt">%.2f 亿元</span></div>' % j["core_amount_yi"],
+        '<div class="kv"><span class="k">主动净买入</span>'
+        '<span class="v" id="etf-fund-act">%s</span></div>'
+        % signed(j["core_active_yi"], 2, " 亿元"),
+        '<div class="kv"><span class="k">放量倍数</span><span class="v" id="etf-fund-ratio">'
+        '%s</span></div>' % ratio_txt,
+        '<div class="kv"><span class="k">快照时间</span><span class="v sm">%s</span></div>'
+        % html.escape(str(j["ts"])),
+    ])
+    body_rows = []
+    for r in rows:
+        body_rows.append(
+            "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td>"
+            "<td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+                html.escape(str(r["name"])), html.escape(str(r["index_name"])),
+                num(r["scale_yi"], 1), num(r["amount_yi"], 2),
+                signed(r["active_yi"], 2), signed(r["pct"], 2, "%"),
+                num(r["share_yi"], 1),
+                signed(r["d_share_yi"], 2) if r["d_share_yi"] is not None else NA,
+                signed(r["flow_yi"], 2) if r["flow_yi"] is not None else NA,
+                ("%.2f×" % r["vol_ratio"]) if r["vol_ratio"] else "—"))
+    thead = ("<tr><th>ETF</th><th>跟踪指数</th><th>规模(亿)</th><th>成交额(亿)</th>"
+             "<th>主动净买入(亿)</th><th>涨跌</th><th>份额(亿份)</th>"
+             "<th>份额变化(亿份)</th><th>净申赎(亿)</th><th>倍数</th></tr>")
+    note = ('<p class="note" style="margin:10px 0 0">'
+            '主动净买入 = (外盘−内盘)/(外盘+内盘)×成交额，是二级市场逐笔方向推算，'
+            '不是资金净流入或申赎；份额 = 交易所官方披露（T+1），申赎市值 ≈ 份额变化 × 现价；'
+            '核心池为主要宽基主力 ETF 人工配置，非汇金当前持仓名单；'
+            '倍数 = 成交额 ÷ (20 日均额 × 已走交易分钟比例)；所有结论均为量价推测。'
+            '数据时间戳 <b>' + html.escape(str(j["ts"])) + '</b>，页面每 60 秒自动对齐最新快照。</p>')
+    inner = ('<div class="blk"><div class="kvs">' + kvs + '</div>'
+             '<div style="overflow:auto"><table class="mod-tab fut" '
+             'style="width:100%;min-width:840px"><thead>' + thead +
+             '</thead><tbody id="etf-fund-rows">' + "".join(body_rows) +
+             '</tbody></table></div>' + note + '</div>')
+    head = ('<header><div class="ttl"><h3>宽基ETF资金跟踪</h3>'
+            '<span class="sm pair">成交额 · 主动净买入 · 份额变化</span></div>'
+            '<div class="bds"><span>%s</span></div></header>'
+            % html.escape(str(j["ts"])))
+
+    js = """
+<script>
+(function(){
+  var box=document.getElementById('etf-fund');
+  if(!box) return;
+  function f2(x,d){ return (x===null||x===undefined||x==='')?'NA':Number(x).toFixed(d); }
+  function sg(x,d){ if(x===null||x===undefined||x==='') return 'NA';
+    var n=Number(x), c=n>0?'up':(n<0?'down':'flat');
+    return '<span class="'+c+'">'+(n>0?'+':'')+n.toFixed(d)+'</span>'; }
+  function esc(s){ return String(s==null?'':s).replace(/[&<>]/g,function(m){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;'}[m]; }); }
+  function render(d){
+    var j=d.judge||{};
+    var v=document.getElementById('etf-fund-verdict');
+    if(v){ v.textContent=j.verdict||'—';
+      v.className=(j.verdict==='大概率上班'||j.verdict==='有护盘迹象')?'up':
+                  ((j.verdict==='放量方向不对')?'down':'flat'); }
+    var a=document.getElementById('etf-fund-amt');
+    if(a) a.textContent=f2(j.core_amount_yi,2)+' 亿元';
+    var b=document.getElementById('etf-fund-act');
+    if(b) b.innerHTML=sg(j.core_active_yi,2)+' 亿元';
+    var c=document.getElementById('etf-fund-ratio');
+    if(c) c.textContent=(j.core_ratio===null||j.core_ratio===undefined)?'—':
+                        Number(j.core_ratio).toFixed(2)+'×';
+    var tb=document.getElementById('etf-fund-rows');
+    if(!tb) return;
+    var rows=(d.rows||[]).slice().sort(function(x,y){return (y.amount_yi||0)-(x.amount_yi||0);});
+    tb.innerHTML=rows.map(function(r){
+      return '<tr><td>'+esc(r.name)+'</td><td>'+esc(r.index_name)+'</td><td>'+f2(r.scale_yi,1)+'</td>'
+        +'<td>'+f2(r.amount_yi,2)+'</td><td>'+sg(r.active_yi,2)+'</td><td>'+sg(r.pct,2)+'%</td>'
+        +'<td>'+f2(r.share_yi,1)+'</td><td>'+sg(r.d_share_yi,2)+'</td><td>'+sg(r.flow_yi,2)+'</td>'
+        +'<td>'+(r.vol_ratio?Number(r.vol_ratio).toFixed(2)+'×':'—')+'</td></tr>';
+    }).join('');
+  }
+  function tick(){
+    fetch('./etf_fund_watch.json?t='+Date.now(),{cache:'no-store'})
+      .then(function(r){ return r.ok?r.json():null; })
+      .then(function(d){ if(d&&d.rows&&d.rows.length) render(d); })
+      .catch(function(){});
+  }
+  setInterval(tick, 60000);
+  setTimeout(tick, 3000);
+})();
+</script>"""
+    return ('<section class="idx-card erp-card" id="etf-fund" data-sec="etf_fund" data-def="1">'
+            + head + '<div class="idx-body">' + inner + '</div>' + js + '</section>')
+
+
 def section_head(num_txt: str, title: str, sub: str, obs: Optional[str],
                  enabled: bool = True) -> str:
     return ('<div class="sec-head"><span class="sec-num">%s</span>'
@@ -2251,7 +2377,7 @@ def render_rate_section(latest: Dict, series: Dict, obs: Optional[str]) -> tuple
         if _p:
             ch_html += ('<div class="blk"><h4>%s</h4><div class="chart" id="%s"></div></div>'
                         % (_nm, _cid))
-            charts.append(_p)
+            charts.append((_cid, (_k, RSEC), _nm, _c, _u, _d))
 
     _any = any(_v2(k) is not None for k in (
         "rate.us.fedwatch.hike_next", "rate.cn.cdb_1y3m", "rate.cn.rrr"))
@@ -3198,6 +3324,7 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
     erp_html, erp_script = render_erp_card(latest, series, obs)
     if erp_script:
         scripts.append(erp_script)
+    etf_html = render_etf_fund_card()
 
     # 导航只给「真渲染出来」的板块出链接（空板块不显示，链接也别留）
     _NAV = [("stock", "股票 · 宽基"), ("futures", "期货 · 基差"),
@@ -3207,7 +3334,8 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
             ("option", "期权 · 波动率"), ("risk", "风险 · 结构"),
             ("health", "任务健康"), ("modules", "模块管理")]
     _has = {
-        "stock": bool((erp_html or "").strip() or cards or reg_in.get("stock")),
+        "stock": bool((erp_html or "").strip() or (etf_html or "").strip()
+                      or cards or reg_in.get("stock")),
         "futures": bool((futures_sec or "").strip() or reg_in.get("futures")),
         "realestate": bool((re_sec or "").strip() or reg_in.get("realestate")),
         "macro": bool((macro_sec or "").strip() or reg_in.get("macro")),
@@ -3274,7 +3402,7 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
 <div class="layout">
   <div class="grid-idx">
 
-    {wrap("stock", erp_html + "".join(cards), reg_in['stock'], obs)}
+    {wrap("stock", erp_html + etf_html + "".join(cards), reg_in['stock'], obs)}
 
     {wrap("futures", futures_sec, reg_in['futures'], None)}
 

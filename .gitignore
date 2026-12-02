@@ -9,6 +9,8 @@ __pycache__/
 *.pyc
 scheduler.pid
 daily.log
+# ETF 资金跟踪的站点快照（每轮刷新，运行时数据，不入库）
+etf_fund_watch.json
 
 # 运行状态（每次跑都在变，不入库）
 state.json
