@@ -41,9 +41,13 @@ BASE = _resolve_base()
 BASE_OK = os.path.isdir(BASE)
 
 # 解析器版本：改动任何 parse_* 逻辑后必须升版，否则增量模式会跳过已入库文件
-PARSER_VER = "2026-11-29b"
+PARSER_VER = "2026-12-02a"
 DB = os.path.join(HERE, "facts.db")
 OPT_DB = os.path.join(BASE, "市场情绪监控/data/options_cache/style_drift.db")
+# 库存/信贷周期库：2026-12-02 起该任务默认不再落 md（关键节点全入库），
+# 页面必须直读这个库，否则 cycle 域会随报告停写而断供。
+CYCLE_DB = (os.environ.get("CYCLE_DB")
+            or os.path.join(BASE, "库存信贷周期", "data", "cycle.db"))
 
 CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩"
 IDX = ["沪深300", "中证500", "中证1000", "创业板指", "科创50", "万得全A"]
@@ -136,6 +140,9 @@ def date_of(path):
 class Facts:
     def __init__(self):
         self.rows = []
+        # (domain, date) -> 来源标记：数据库直读的行没有 md 文件可回填，
+        # 由写入方显式登记，避免页面上「来源」一列空着查不到出处。
+        self.src = {}
 
     def add(self, date, domain, entity, metric, val, text=None):
         if not date:
@@ -858,6 +865,60 @@ def ingest_from_tech_db(conn, F, since=None):
     return n
 
 
+def ingest_cycle_db(conn, F):
+    """库存/信贷周期：直读 cycle.db，返回写入行数。
+
+    2026-12-02 背景：该任务改成「报告默认不落盘，关键节点全部入库」，
+    而本看板的 cycle 域原来是解析 outputs/*周期监控*.md 的 —— 报告一停写，
+    页面上的「信贷周期 / 库存周期」两个 KPI 和对照表就全变 "—"，SLA 还会误报超期。
+    所以这里跟 md 解析并存：库能读到就用库覆盖（口径以库为准），读不到再回落 md。
+    """
+    if not os.path.exists(CYCLE_DB):
+        print("  [cycle_db] %s 不存在，跳过（回落 md）" % CYCLE_DB)
+        return 0
+    try:
+        src = sqlite3.connect("file:%s?mode=ro" % CYCLE_DB, uri=True)
+        try:
+            have = {r[1] for r in src.execute("PRAGMA table_info(cycle_judgments)")}
+            extra = ("credit_round_start", "inventory_round_start",
+                     "credit_phase_start", "inventory_phase_start",
+                     "credit_notes", "inventory_notes")
+            cols = ["date", "credit_cycle", "inventory_cycle", "comprehensive_judgment"]
+            cols += [c if c in have else "NULL" for c in extra]
+            rows = list(src.execute(
+                "SELECT %s FROM cycle_judgments ORDER BY date" % ",".join(cols)))
+        finally:
+            src.close()
+    except Exception as e:
+        print("  [cycle_db] 直读失败，回落 md：%s: %s" % (type(e).__name__, e))
+        return 0
+
+    n = 0
+    for (dt, cc, ic, judge, cr, ir, cp, ip, cn, inn) in rows:
+        if not dt:
+            continue
+        F.src[("cycle", dt)] = "cycle.db"
+        before = len(F.rows)
+        F.add(dt, "cycle", "信贷周期", "状态", None, cc)
+        F.add(dt, "cycle", "信贷周期", "本轮起始", None, cr)
+        F.add(dt, "cycle", "信贷周期", "阶段起始", None, cp)
+        F.add(dt, "cycle", "信贷周期", "研判", None, cn)
+        F.add(dt, "cycle", "库存周期", "状态", None, ic)
+        F.add(dt, "cycle", "库存周期", "本轮起始", None, ir)
+        F.add(dt, "cycle", "库存周期", "阶段起始", None, ip)
+        F.add(dt, "cycle", "库存周期", "研判", None, inn)
+        # 研判要点缺失时（老记录没有这两列）退回综合研判，别让页面空着
+        if not cn and judge:
+            F.add(dt, "cycle", "信贷周期", "研判", None, judge)
+        if not inn and judge:
+            F.add(dt, "cycle", "库存周期", "研判", None, judge)
+        if len(F.rows) > before:
+            n += 1
+    if n:
+        print("  [cycle_db] 直读 %d 条判定（覆盖同名 md 解析值）" % n)
+    return n
+
+
 # ---------------------------------------------------------------- 主流程
 
 # 真实产出目录：各任务跑完后报告就落在各自 case 的 outputs/ 下（真取数得到的报告，
@@ -977,6 +1038,12 @@ def main():
                           "VALUES(?,?,?,?,?,?,?,?)", (name, p, dt, 0, "err", str(e)[:200], now, PARSER_VER))
                 print("  [ERR] %s: %s" % (base, e))
 
+    # 周期库直读：同样放在 md 解析之后（后写覆盖前写）。报告不落盘时，
+    # 这是页面 cycle 域的唯一数据来源。
+    n_cycle = ingest_cycle_db(conn, F)
+    if n_cycle:
+        stat["cycle_db"] = n_cycle
+
     # 指标仓直读：必须放在 md 解析之后 —— F.rows 是列表，写库时 INSERT OR REPLACE，
     # 后写入的同 key 行覆盖前面的，这样才能让「库优先」成立。
     n_tech = ingest_from_tech_db(conn, F)
@@ -1009,7 +1076,8 @@ def main():
     c.executemany(
         "INSERT OR REPLACE INTO facts VALUES(?,?,?,?,?,?,?,?)",
         [(r[0], r[1], r[2], r[3], r[4], r[5],
-          src_of.get((DOM2SRC.get(r[1], ""), r[0]), ""), now) for r in F.rows])
+          F.src.get((r[1], r[0])) or src_of.get((DOM2SRC.get(r[1], ""), r[0]), ""), now)
+         for r in F.rows])
     conn.commit()
 
     tot = c.execute("SELECT COUNT(*) FROM facts").fetchone()[0]
