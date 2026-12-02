@@ -1466,6 +1466,8 @@ def render_etf_fund_card():
         '%s</span></div>' % ratio_txt,
         '<div class="kv"><span class="k">快照时间</span><span class="v sm">%s</span></div>'
         % html.escape(str(j["ts"])),
+        ('<div class="kv"><span class="k">行情来源</span><span class="v sm">%s</span></div>'
+         % html.escape(str(j["source"]))) if "source" in j.keys() else "",
     ])
     body_rows = []
     for r in rows:

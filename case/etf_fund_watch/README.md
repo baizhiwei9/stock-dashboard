@@ -38,13 +38,20 @@ select ts, verdict, core_amount_yi, core_ratio, core_active_yi
 from judge order by ts desc limit 5;
 ```
 
-## 数据源与缓存
+## 数据源与多源降级
 
-- 行情：腾讯 `qt.gtimg.cn` 一次请求拿全部代码（现价、成交额、外盘、内盘、份额）
-- 20 日均额：DataHub `etf_daily`（`amount` 单位千元 /1e5），按交易日缓存到 `data/cache/avg20.json`
-- 份额：tushare `fund_share(trade_date)` 全市场一次取（`fd_share` 单位万份 ×1e4），按日缓存到 `data/cache/share_YYYYMMDD.json`
+每一类指标都走 DataHub，**一档拿不到就换下一档**，落库时把这一轮用了哪一档记在 `source` 里：
 
-首轮预热约 30 秒，之后每轮 ~0.6 秒（全部命中缓存）。
+| 指标 | 链路 |
+|---|---|
+| 行情（价格/涨跌/成交额/外盘/内盘/份额/规模） | `data_hub.get_etf_quote`：AKShare（东财快照）→ 腾讯 → 新浪 → TuShare 日线兜底（stale） |
+| 外盘/内盘 | 缺失时走专链：腾讯 → 东财 push2 → 仍缺就留空，**不伪造成 0** |
+| 份额与净申赎 | `get_etf_net_flow`：AKShare 两所日频 → tushare `fund_share` 全市场 → DataHub `etf_share` → 逐只回补 |
+| 20 日均额 | `get_etf_daily`（内部 AKShare → TuShare → web 降级）→ 按交易日缓存 `data/cache/avg20.json` |
+
+闸门：覆盖率 ≥ 80%、实时档行情时间必须是当日，不过闸门就降级；核心池有 ≥20% 的只缺外盘/内盘 → 判定记「数据不足」，不猜方向。
+
+首轮预热约 30–60 秒（行情 + 份额 + 12 只 20 日均额），之后每轮 1–3 秒。
 
 ## 运行
 
