@@ -126,6 +126,10 @@ K = {
     "ar_days": cur["CN.PROFIT.AR.DAYS"], "ar_days_chg": cur["CN.PROFIT.AR.DAYS.CHG"],
     "opm": cur["CN.PROFIT.OPM"], "pmi_raw": cur["CN.PMI.RAW.INV"], "pmi_fin": cur["CN.PMI.FIN.INV"],
     "pmi": cur["CN.PMI.MFG"], "m1": cur["CN.M1.YOY"],
+    # 利润增长（统计局「1—N 月份」累计口径）：本次新增的分析项
+    "cum_yoy": cur.get("CN.PROFIT.CUM.YOY"), "cum_yoy_prev": prev.get("CN.PROFIT.CUM.YOY"),
+    "month_yoy": cur.get("CN.PROFIT.MONTH.YOY"),
+    "new_order": cur.get("CN.PMI.NEW.ORDER"), "new_order_prev": prev.get("CN.PMI.NEW.ORDER"),
     "w_out_in": w_cur["w_out_in"], "w_out_in_d": w_cur["w_out_in"] - w_prev["w_out_in"],
     "w_ppi_cpi": w_cur["w_ppi_cpi"], "w_ppi_cpi_d": w_cur["w_ppi_cpi"] - w_prev["w_ppi_cpi"],
     "w_mp": w_cur["w_mp"], "w_mp_d": w_cur["w_mp"] - w_prev["w_mp"],
@@ -150,6 +154,10 @@ K["trans"] = K["ppi"] / K["ppirm"]
 K["trans_prod"] = K["prod"] / K["ppirm"]
 K["trans_proc"] = K["proc"] / K["ppirm"]
 K["real_rev"] = K["rev_yoy"] - K["ppi"]
+# 利润累计同比的去年同月（「1—N 月份」同比的基期对照）
+_ly = [i for i in m.index if i.year == last.year - 1 and i.month == last.month]
+K["cum_yoy_ly"] = (float(m.loc[_ly[0], "CN.PROFIT.CUM.YOY"])
+                   if _ly and pd.notna(m.loc[_ly[0], "CN.PROFIT.CUM.YOY"]) else float("nan"))
 
 # 利润占比序列万一取不到，用 nan 兜底（格式化不会抛错，报告仍出得来）
 for _kk in ("share_up", "share_mid", "share_down", "share_util"):
@@ -169,10 +177,21 @@ _before = _sp[_sp.index < _sp.index[-1].replace(day=1)] if len(_sp) else _sp
 K["sp_base_date"] = _before.index[-1].strftime("%Y-%m-%d") if len(_before) else "—"
 K["sp_base_val"] = float(_before.iloc[-1]) if len(_before) else float("nan")
 K["sp_base_txt"] = "—" if pd.isna(K["sp_base_val"]) else ("%+.1f" % K["sp_base_val"])
+# ③ 利润增长叙事的两个派生量（当月同比缺失标「原文未公布」，新订单环比缺失标 —）
+_mv = K.get("month_yoy")
+K["month_yoy_txt"] = ("原文未公布" if (_mv is None or pd.isna(_mv)) else ("%+.1f%%" % _mv))
+_no0, _no1 = K.get("new_order"), K.get("new_order_prev")
+K["no_delta"] = ((_no0 - _no1) if (_no0 is not None and _no1 is not None
+                                   and pd.notna(_no0) and pd.notna(_no1)) else float("nan"))
 
 # ---------- HTML ----------
 def fmt(v, d=1, suf=""):
     return "—" if pd.isna(v) else f"{v:.{d}f}{suf}"
+
+
+def _sg(v, d=1, suf=""):
+    """带正负号的读数；None/nan 一律显示 —（不拿 0 或上月值兜底）。"""
+    return "—" if (v is None or pd.isna(v)) else f"{v:+.{d}f}{suf}"
 
 def row(cells):
     return "<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>"
@@ -265,7 +284,12 @@ ul{{padding-left:20px}} li{{margin:4px 0}}
 <p class="note">梯度形状：<b>陡降型（上游极强、终端贴地）</b>。采掘 {K['mining']:+.1f}% → 原材料 {K['raw']:+.1f}% → 加工 {K['proc']:+.1f}% → 生活资料 {K['live']:+.1f}%，四级落差 {K['mining']-K['live']:.1f}pp。这是典型的<b>成本推动</b>型涨价：源头涨、终端不涨，利润被锁在采掘与原材料环节。
 环比同向印证：10 月采掘环比 +2.8%、原材料 +2.0%、加工 +0.2%、生活资料 −0.1%，环比梯度同样是陡的。</p>
 
-<h2>⑤ 利润转移结论</h2>
+<h2>⑤ 利润增长与转移：增速在哪、被谁拿走</h2>
+<p><b>利润增长（{K['last']}，统计局「1—N 月份」累计口径）：</b>规模以上工业企业利润累计同比 <b>{_sg(K['cum_yoy'],1,'%')}</b>
+（上月 {_sg(K['cum_yoy_prev'],1,'%')}、去年同月 {_sg(K['cum_yoy_ly'],1,'%')}）；当月同比 <b>{K['month_yoy_txt']}</b>；
+营业收入利润率 <b>{fmt(K['opm'],2,'%')}</b>。需求端制造业新订单 <b>{fmt(K['new_order'],1)}</b>
+（上月 {fmt(K['new_order_prev'],1)}，环比 {_sg(K['no_delta'],1,'pt')}）、PMI {fmt(K['pmi'],1)}。
+读数规则：累计同比 ≥10% 记高位、0~3% 记低速；新订单 50 为荣枯线、48 以下记需求收缩；当月同比仅在发布稿明确给出时展示，缺失标「原文未公布」，不用累计值倒算。</p>
 <p><b>重心在上游，而且在往上走。占比口径：</b>上游（采矿+原料）占全部工业利润 <b>{K['share_up']:.1f}%</b>、中游装备 {K['share_mid']:.1f}%、下游消费 {K['share_down']:.1f}%、公用 {K['share_util']:.1f}%。
 8 月上游占比 31.2% → 10 月 32.2%（+1.0pp），同期中游 40.4%→40.3%、下游 18.3%→18.2%，<b>利润正从中下游往上游回流</b>。
 增速口径也一致：1-10 月采矿业利润 +38.8%、制造业 +17.5%、电热气水 −14.8%；行业上看煤炭开采 +61.4%、有色冶炼 +71.7%、电子 +100.9%，而黑色冶炼 −14.2%、汽车 −26.0%。</p>
