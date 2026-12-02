@@ -106,7 +106,16 @@ def build_card(r, report_text):
     elements.append(make_text_element("\n".join(seg)))
     elements.append(make_divider())
 
-    # ④ 数据口径与风险
+    # ④ 利润增长 × 上下游中游利润分配 × 新订单（与 PMI 判定合并成同一份分析）
+    try:
+        from profit_outlook import build_digest as _build_profit_digest
+        elements.append(make_text_element(
+            "**四、利润增长 × 利润分配 × 新订单**\n" + _build_profit_digest()))
+        elements.append(make_divider())
+    except Exception as e:  # DataHub 不可用不阻断 PMI 卡片
+        elements.append(make_note(f"利润增长节跳过：{type(e).__name__}"))
+
+    # ⑤ 数据口径与风险
     gaps = []
     for c in r["checks"]:
         if "原文缺失" in c.get("formula", ""):

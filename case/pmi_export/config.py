@@ -12,6 +12,11 @@ _ROOT = os.path.dirname(os.path.dirname(_HERE))
 _LIB = os.path.join(_ROOT, "case", "_lib")
 if _LIB not in sys.path:
     sys.path.insert(0, _LIB)
+# 跨任务共用实现（profit_outlook 等）。runner 会注入 PYTHONPATH，
+# 这里补一次是为了在任务目录手工直接跑时也能 import。
+_SHARED = os.path.join(_ROOT, "case", "_shared")
+if _SHARED not in sys.path:
+    sys.path.insert(0, _SHARED)
 
 import app_secrets  # noqa: E402
 
