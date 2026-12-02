@@ -304,36 +304,6 @@
       "note": "快照失败必须能看见：push_snapshot.py 在 store.snapshot() 返回空时 exit 1（`python -m data_hub.tech.store --snapshot` 只打印 None 就 exit 0，health 记不到失败）。"
     },
     {
-      "key": "etf_fund_watch",
-      "title": "宽基ETF资金跟踪（准实时）",
-      "desc": "盘中每轮抓宽基ETF成交额/外盘内盘/份额 → 落库 → 判是否上班（判定成立发邮件）",
-      "domains": [
-        "stock"
-      ],
-      "sched": {
-        "mode": "daily",
-        "at": [
-          "09:50",
-          "10:50",
-          "11:30",
-          "13:50",
-          "14:50",
-          "15:05"
-        ],
-        "weekdays": [
-          1,
-          2,
-          3,
-          4,
-          5
-        ]
-      },
-      "cwd": "{{REPO_ROOT}}/case/etf_fund_watch",
-      "cmd": "PYTHONPATH={{DATAHUB_ROOT}} python3 -u etf_fund_watch.py",
-      "timeout": 600,
-      "enabled": false
-    },
-    {
       "key": "build",
       "title": "看板构建与发布",
       "desc": "读指标仓 → 生成 index.html → 发布 Pages",

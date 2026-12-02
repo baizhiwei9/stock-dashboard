@@ -20,6 +20,12 @@ _LIB = os.path.join(CASE_ROOT, "_lib")
 if os.path.isdir(_LIB) and _LIB not in sys.path:
     sys.path.insert(0, _LIB)
 
+# 跨任务共用模块（profit_outlook 等）在 case/_shared：runner 会注入 PYTHONPATH，
+# 手工在任务目录直接跑不会，这里补一次，保证两种跑法都能 import。
+_SHARED = os.path.join(CASE_ROOT, "_shared")
+if os.path.isdir(_SHARED) and _SHARED not in sys.path:
+    sys.path.append(_SHARED)
+
 DATA_DIR = os.environ.get("MACRO_DATA_DIR") or os.path.join(CASE_DIR, "data")
 OUT_DIR = os.environ.get("MACRO_OUT_DIR") or os.path.join(CASE_DIR, "out")
 

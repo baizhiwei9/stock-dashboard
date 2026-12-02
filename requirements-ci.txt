@@ -1,0 +1,14 @@
+# CI 单测最小依赖（.github/workflows/tests.yml）
+#
+# 只列跑 test_*.py / case/_lib/test_*.py 真正 import 到的包：
+#   - pytest      测试框架
+#   - pandas      test_issue76_fixes 的 K 线不截断用例
+#   - akshare     case/tech_consensus/data_fetch.py 顶层 import（测试会 import 它）
+#   - requests    case/_lib/feishu_push.py 顶层 import（被 _lib 测试间接带出）
+#
+# 刻意不用 requirements.txt：那是整机 pylibs 快照（torch / TA-Lib / catboost 等），
+# 与单测无关，装起来慢且容易在干净 CI 机器上失败。
+pytest
+pandas
+akshare
+requests

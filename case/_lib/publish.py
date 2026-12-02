@@ -333,16 +333,32 @@ def _sync_out_template(key: str) -> None:
 
 
 def all_keys() -> List[str]:
+    """所有任务 key：case/ + CASE_EXTRA_DIRS（与 task_dir 同一套找法）。
+
+    2026-12-02：原先只 listdir(CASE_DIR) → `--all` 永远发不到 CASE_EXTRA_DIRS
+    挂进来的私有任务（task_dir 认得出，all_keys 认不出，私有页指标一行都落不了库）。
+    """
     out: List[str] = []
+    roots = [CASE_DIR]
     try:
-        names = sorted(os.listdir(CASE_DIR))
-    except OSError:
-        return out
-    for n in names:
-        if n.startswith("_") or n.startswith("."):
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        import case_registry as CR
+        roots = CR.task_dirs(None)
+    except Exception:
+        pass
+    seen = set()
+    for root in roots:
+        try:
+            names = sorted(os.listdir(root))
+        except OSError:
             continue
-        if os.path.isfile(os.path.join(CASE_DIR, n, "task.json")):
-            out.append(n)
+        for n in names:
+            if n.startswith("_") or n.startswith(".") or n in seen:
+                continue
+            if os.path.isfile(os.path.join(root, n, "task.json")):
+                out.append(n)
+                seen.add(n)
     return out
 
 

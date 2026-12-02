@@ -1,7 +1,7 @@
 # case/macro_monthly — 宏观三条线月报（订单 / 产出 / 物价）
 
-月度宏观简报任务。**只关心三条线**：订单、产出、物价；每个月的推送是一张飞书交互式卡片（含 3 张图）
-加一封内联图邮件，不再发五章长文。
+月度宏观简报任务。核心是三条线：订单、产出、物价；2026-12 起末段并入「利润增长 × 上下游分配 × 新订单」（含四联图）。
+每个月的推送是一张飞书交互式卡片（含六张图）加一封内联图邮件，不再发六章长文。
 
 | 线 | 指标 | EDB 序列 |
 |---|---|---|
@@ -15,13 +15,13 @@
 
 ```bash
 python run_monthly.py              # 全链路：取数 → 长版报告存档 → 简报 → 飞书+邮件
-python run_monthly.py --dry-run    # 只取数 + 生成（含三张图），不推送
+python run_monthly.py --dry-run    # 只取数 + 生成（含六张图），不推送
 python run_monthly.py --no-email   # 只发飞书卡片
 python push_brief.py               # 单独重发简报（读库不重新取数）
 ```
 
-产物全部落在 `out/`：`brief_YYYYMM.md`（简报文本）、`brief_order|output|price.png`（三张图）、
-`brief_email.html`（邮件正文存档）、`card.json` + `card.md`（飞书卡片原文，供展示页复用）；
+产物全部落在 `out/`：`brief_YYYYMM.md`（简报文本）、`brief_order|order_nmfg|output|price|durable.png`（五张线图）
++ `profit_mix_YYYYMM.png`（利润四联图）、`brief_email.html`（邮件正文存档）、`card.json` + `card.md`（飞书卡片原文，供展示页复用）；
 长版报告 `report_YYYYMM.md|html` 也在 `out/`，**只存档、不推送**。
 
 ## 数据来源
@@ -69,8 +69,8 @@ DuMate 定时任务（job_94ab3e93-e839-4623-9c7b-7e388d115399）执行本目录
    `WS = "/home/work/dumate/..."` 与 `ses_gffe5febb5eaeeffe0mTIpBeu5w0Nq0/feishu_config.py` 的硬引用。
 2. 凭据不再从别的会话目录 `exec` 读取，改走 `case/_lib/feishu_creds` / `app_secrets`。
 3. 输出目录 `output/` → `out/`（仓内 .gitignore 已覆盖 `case/*/out/`）。
-4. **推送形态**：从「五章长文（利润/出口/情景/PMI剔除法/PPI 九步）」改为订单/产出/物价三条线简报 +
-   三张图；长版报告仍生成，仅供存档。
+4. **推送形态**：从「六章长文（利润/出口/情景/PMI剔除法/PPI 九步/利润增长×分配×新订单）」改为订单/产出/物价三条线简报 +
+   六张图；长版报告仍生成，仅供存档。
 5. 旧目录里的 `pusher.py`、`rich_push.py`、`pmi_push.py` 等已被 `push_brief.py` 取代，未迁移。
 
 ## 已知边界

@@ -151,7 +151,9 @@ def judgements(d):
         fade = "订单先掉、产出跟随" if d["order"] < 50 and d["prod"] < 50 else "订单与产出一强一弱"
         combo = f"{fade}、物价滞后；三条线组合指向外需动能转弱、上游涨价接近尾声。"
     return {"order": order_txt, "nmfg": nmfg_txt, "output": output_txt,
-            "price": price_txt, "durable": durable_txt, "combo": combo}
+            "price": price_txt, "durable": durable_txt, "combo": combo,
+            # 利润增长 × 分配 × 新订单：由 build() 生成后注入（共用 case/_shared/profit_outlook.py）
+            "profit_mix": d.get("profit_mix_text") or ""}
 
 
 def kpi_pairs(d):
@@ -178,13 +180,14 @@ def title(d):
 
 
 def _sections(d):
-    """五段内容：标题、图 key、判断文本。卡片与邮件共用。"""
+    """六段内容：标题、图 key、判断文本。卡片与邮件共用。"""
     j = judgements(d)
     return [("① 订单 · 制造业（新订单 / 新出口订单）", "order", j["order"]),
             ("② 订单 · 非制造业（服务业 / 建筑业新订单）", "order_nmfg", j["nmfg"]),
             ("③ 产出 · 出口同比 / PMI 生产", "output", j["output"]),
             ("④ 物价 · PPI / 布伦特月均", "price", j["price"]),
-            ("⑤ 耐用品 vs 非耐用品 · PPI", "durable", j["durable"])]
+            ("⑤ 耐用品 vs 非耐用品 · PPI", "durable", j["durable"]),
+            ("⑥ 利润 · 增长 / 上下游分配 / 新订单", "profit", j.get("profit_mix") or "")]
 
 
 def card_blocks(d, img_keys):
@@ -207,7 +210,7 @@ def card_blocks(d, img_keys):
 
 
 def email_html(d, img_names):
-    """邮件 HTML：KPI 三列 + 三图内联 + 三句判断。img_names = {key: 文件名}。"""
+    """邮件 HTML：KPI 三列 + 分段图内联 + 分段判断。img_names = {key: 文件名}。"""
     def kv(k, v):
         return (f'<td style="width:33%;padding:6px;"><div style="border:1px solid #dbe4ef;'
                 f'border-radius:8px;padding:9px 10px;background:#f8fafc;">'
@@ -244,7 +247,7 @@ def email_html(d, img_names):
         f'<h1 style="font-size:20px;color:{BLUE};margin:0 0 6px;padding-bottom:9px;'
         f'border-bottom:2px solid {BLUE};">{title(d)}</h1>'
         f'<p style="margin:6px 0 10px;color:#5b6b7f;font-size:12.5px;">数据截至 {d["month"]}；'
-        '口径见文末。五张图对应制造业订单、非制造业订单、产出、物价、耐用品/非耐用品，只保留读数与判断。</p>'
+        '口径见文末。六张图对应制造业订单、非制造业订单、产出、物价、耐用品/非耐用品、利润增长/分配/新订单，只保留读数与判断。</p>'
         f'<table role="presentation" width="100%" cellspacing="0" cellpadding="0">{rows}</table>'
         + "".join(body) + combo +
         f'<p style="margin:18px 0 0;color:#9aa5b1;font-size:12px;">数据来源：国家统计局（PMI/PPI/利润）、'
@@ -259,7 +262,8 @@ def to_markdown(d):
         lines.append(f"- {k}：{v}")
     lines += ["", "## 判断", f"- 订单（制造业）：{j['order']}",
               f"- 订单（非制造业）：{j['nmfg']}", f"- 产出：{j['output']}",
-              f"- 物价：{j['price']}", f"- 耐用品/非耐用品：{j['durable']}"]
+              f"- 物价：{j['price']}", f"- 耐用品/非耐用品：{j['durable']}",
+              f"- 利润（增长/分配/新订单）：{j.get('profit_mix') or '—'}"]
     if j["combo"]:
         lines.append(f"- 一句话：{j['combo']}")
     lines += ["", "## 图"] + [f"- {os.path.basename(p)}" for p in d["imgs"].values()]
@@ -269,6 +273,21 @@ def to_markdown(d):
 def build(write_files=True):
     """生成简报内容；返回 (payload_dict, 卡片标题, 图路径, 图文件名)。"""
     d = collect()
+    # 利润增长 × 分配 × 新订单：与 m1_pmi_monthly / pmi_export 共用 case/_shared/profit_outlook.py。
+    # 这里顺带生成四联图（落 out/，固定别名 profit_mix.png），卡片与邮件按同一张图出。
+    try:
+        from profit_outlook import build_digest as _profit_digest
+        from profit_outlook import build_section as _profit_section
+        _pmd, _png = _profit_section()
+        d["profit_mix_text"] = _profit_digest()
+        _alias = os.path.join(config.OUT_DIR, "profit_mix.png")
+        if os.path.isfile(_alias):
+            d["imgs"]["profit"] = _alias
+        elif _png and os.path.isfile(_png):
+            d["imgs"]["profit"] = _png
+    except Exception as e:  # 取数/出图失败不阻断三条线简报
+        d["profit_mix_text"] = ""
+        print("[brief] 利润节跳过：%s: %s" % (type(e).__name__, e))
     md = to_markdown(d)
     if write_files:
         os.makedirs(config.OUT_DIR, exist_ok=True)
