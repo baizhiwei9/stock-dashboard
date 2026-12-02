@@ -1,7 +1,7 @@
 {
   "key": "macro_monthly",
   "title": "宏观三条线月报",
-  "desc": "订单/产出/物价三条线月度简报：PMI 新订单与新出口订单、出口同比与 PMI 生产、PPI 同比与布伦特月均；末段并入规上工业利润增长 × 上下游利润分配 × 新订单（共用 case/_shared/profit_outlook.py，带四联图）。五章长版报告仅本地存档不推送。",
+  "desc": "订单/产出/物价三条线月度简报：PMI 新订单与新出口订单、出口同比与 PMI 生产、PPI 同比与布伦特月均；末段并入规上工业利润增长 × 上下游利润分配 × 新订单（共用 case/_shared/profit_outlook.py，带四联图）。六章长版报告仅本地存档不推送。",
   "section": "macro",
   "section_domain": "macro",
   "visibility": "private",

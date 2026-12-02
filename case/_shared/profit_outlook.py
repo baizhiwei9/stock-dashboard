@@ -425,12 +425,17 @@ def build_digest():
     sh = c["share"]
     up, mid, down = sh["up"], sh["mid"], sh["down"]
     parts = [f"利润累计同比 {c['cum_yoy']}%（{c['month']}）"]
+
+    def _mom_txt(v):
+        # 首月/缺上月时 pp_mom 为 None：不能直接 :+.2f（会 TypeError 打断整份报告）
+        return f"{v:+.2f}pp" if v is not None else "—"
+
     if up["cur"] is not None:
-        parts.append(f"上游占比 {up['cur']}%（环比 {up['pp_mom']:+.2f}pp）")
+        parts.append(f"上游占比 {up['cur']}%（环比 {_mom_txt(up['pp_mom'])}）")
     if mid["cur"] is not None:
-        parts.append(f"中游 {mid['cur']}%（{mid['pp_mom']:+.2f}pp）")
+        parts.append(f"中游 {mid['cur']}%（{_mom_txt(mid['pp_mom'])}）")
     if down["cur"] is not None:
-        parts.append(f"下游 {down['cur']}%（{down['pp_mom']:+.2f}pp）")
+        parts.append(f"下游 {down['cur']}%（{_mom_txt(down['pp_mom'])}）")
     if c["new_order"] is not None:
         parts.append(f"新订单 {c['new_order']:.1f}")
     return "；".join(parts) + "。"

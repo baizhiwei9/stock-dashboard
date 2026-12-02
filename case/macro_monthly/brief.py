@@ -180,7 +180,7 @@ def title(d):
 
 
 def _sections(d):
-    """五段内容：标题、图 key、判断文本。卡片与邮件共用。"""
+    """六段内容：标题、图 key、判断文本。卡片与邮件共用。"""
     j = judgements(d)
     return [("① 订单 · 制造业（新订单 / 新出口订单）", "order", j["order"]),
             ("② 订单 · 非制造业（服务业 / 建筑业新订单）", "order_nmfg", j["nmfg"]),
@@ -210,7 +210,7 @@ def card_blocks(d, img_keys):
 
 
 def email_html(d, img_names):
-    """邮件 HTML：KPI 三列 + 三图内联 + 三句判断。img_names = {key: 文件名}。"""
+    """邮件 HTML：KPI 三列 + 分段图内联 + 分段判断。img_names = {key: 文件名}。"""
     def kv(k, v):
         return (f'<td style="width:33%;padding:6px;"><div style="border:1px solid #dbe4ef;'
                 f'border-radius:8px;padding:9px 10px;background:#f8fafc;">'
@@ -247,7 +247,7 @@ def email_html(d, img_names):
         f'<h1 style="font-size:20px;color:{BLUE};margin:0 0 6px;padding-bottom:9px;'
         f'border-bottom:2px solid {BLUE};">{title(d)}</h1>'
         f'<p style="margin:6px 0 10px;color:#5b6b7f;font-size:12.5px;">数据截至 {d["month"]}；'
-        '口径见文末。五张图对应制造业订单、非制造业订单、产出、物价、耐用品/非耐用品，只保留读数与判断。</p>'
+        '口径见文末。六张图对应制造业订单、非制造业订单、产出、物价、耐用品/非耐用品、利润增长/分配/新订单，只保留读数与判断。</p>'
         f'<table role="presentation" width="100%" cellspacing="0" cellpadding="0">{rows}</table>'
         + "".join(body) + combo +
         f'<p style="margin:18px 0 0;color:#9aa5b1;font-size:12px;">数据来源：国家统计局（PMI/PPI/利润）、'
