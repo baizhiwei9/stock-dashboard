@@ -156,7 +156,7 @@ def main():
                         contrib[n] = (float(m.loc[cur, amt]) - float(m.loc[b, amt])) / tot * 100.0
 
     if have:
-        ax.set_title("④ 利润：存量份额（线）+ 谁拿走新增（增量贡献）", fontsize=12.5, loc="left")
+        ax.set_title("④ 利润：增长（同比）+ 存量份额 + 谁拿走新增", fontsize=12.5, loc="left")
         ax.legend(fontsize=8.5, loc="lower left", framealpha=0.9)
         if contrib:
             txt = "增量贡献（%s vs %s 累计）：%s" % (
@@ -165,6 +165,18 @@ def main():
             ax.text(0.015, 0.965, txt, transform=ax.transAxes, fontsize=8.6, color="#333",
                     va="top", ha="left",
                     bbox=dict(boxstyle="round,pad=0.35", fc="#f7f7f7", ec="#dddddd", lw=0.7))
+    # 利润增长（本次新增）：累计同比走右轴，和份额/增量并排看"增速落在哪个环节"
+    if "CN.PROFIT.CUM.YOY" in m.columns and m["CN.PROFIT.CUM.YOY"].notna().any():
+        ax3 = ax.twinx()
+        cy = m["CN.PROFIT.CUM.YOY"].tail(12).astype(float).dropna()
+        ax3.plot(cy.index, cy.values, color="#7a3b8f", lw=1.8, ls="--", marker="s", ms=2.5,
+                 label="利润累计同比（右轴）")
+        ax3.axhline(0, color="#7a3b8f", lw=0.7, alpha=0.4)
+        ax3.set_ylabel("利润累计同比 %", fontsize=9, color="#7a3b8f")
+        ax3.tick_params(axis="y", labelsize=8, colors="#7a3b8f")
+        h1, l1 = ax.get_legend_handles_labels()
+        h3, l3 = ax3.get_legend_handles_labels()
+        ax.legend(h1 + h3, l1 + l3, fontsize=8.5, loc="lower left", framealpha=0.9)
     ax.grid(alpha=0.25)
     ax.set_ylabel("份额 %")
 

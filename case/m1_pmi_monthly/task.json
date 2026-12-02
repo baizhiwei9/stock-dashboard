@@ -3,7 +3,54 @@
   "title": "M1+PMI月度监测",
   "desc": "M1+PMI 月度监测",
   "section": "macro",
-  "metrics": [],
+  "chart": "profit_mix.png",
+  "metrics": [
+    {
+      "key": "m1_pmi_monthly.profit_outlook.cum_yoy",
+      "sec": "CN.MACRO",
+      "name": "规上工业利润累计同比",
+      "unit": "%",
+      "dec": 1
+    },
+    {
+      "key": "m1_pmi_monthly.profit_outlook.opm",
+      "sec": "CN.MACRO",
+      "name": "营业收入利润率",
+      "unit": "%",
+      "dec": 2
+    },
+    {
+      "key": "m1_pmi_monthly.profit_outlook.share.up.cur",
+      "sec": "CN.MACRO",
+      "name": "上游利润占比",
+      "unit": "%",
+      "dec": 2,
+      "note": "采矿+原料"
+    },
+    {
+      "key": "m1_pmi_monthly.profit_outlook.share.mid.cur",
+      "sec": "CN.MACRO",
+      "name": "中游利润占比",
+      "unit": "%",
+      "dec": 2,
+      "note": "装备制造"
+    },
+    {
+      "key": "m1_pmi_monthly.profit_outlook.share.down.cur",
+      "sec": "CN.MACRO",
+      "name": "下游利润占比",
+      "unit": "%",
+      "dec": 2,
+      "note": "消费制造"
+    },
+    {
+      "key": "m1_pmi_monthly.profit_outlook.new_order",
+      "sec": "CN.MACRO",
+      "name": "制造业新订单",
+      "unit": "",
+      "dec": 1
+    }
+  ],
   "sched": {
     "mode": "monthly",
     "at": "11:00",

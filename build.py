@@ -3140,6 +3140,38 @@ def spark_svg(rows: List[Dict], up: str = "#e05a5a", down: str = "#2fa36b") -> s
             % (" ".join(xy), color))
 
 
+def _case_chart_figure(w: Dict) -> str:
+    """case 任务自带的图 → base64 内联 figure（task.json 的 chart，相对任务 out/）。
+
+    公开页是单文件 index.html：``<img src="xxx.png">`` 换机部署或转发就裂图，
+    所以一律内联。chart 未声明、文件不存在或过大时返回空串，卡片保持原样。
+    """
+    src = (w.get("chart") or "").strip()
+    d = w.get("dir")
+    if not src or not d:
+        return ""
+    p = src if os.path.isabs(src) else os.path.join(HERE, d, "out", src)
+    try:
+        if not os.path.isfile(p) or os.path.getsize(p) > 2_500_000:
+            return ""
+        with open(p, "rb") as f:
+            raw = f.read()
+    except OSError:
+        return ""
+    if not raw:
+        return ""
+    import base64
+
+    b64 = base64.b64encode(raw).decode("ascii")
+    cap = (w.get("chart_caption") or "").strip()
+    fig_cap = ('<figcaption style="font-size:12px;color:#666;line-height:1.7;'
+               'margin:8px 0 0 0">%s</figcaption>' % html.escape(cap)) if cap else ""
+    return ('<figure style="margin:10px 0 0 0">'
+            '<img alt="%s" style="width:100%%;height:auto;border:1px solid #e6e6e6;'
+            'border-radius:6px;display:block" src="data:image/png;base64,%s">'
+            '%s</figure>' % (html.escape(w.get("title") or ""), b64, fig_cap))
+
+
 def render_registered_model(w: Dict, latest: Dict, series: Dict) -> tuple:
     """把外部注册的 model 渲染成一个大类下的子块。返回 (html, charts)。"""
     key = w.get("key")
@@ -3206,11 +3238,16 @@ def render_registered_model(w: Dict, latest: Dict, series: Dict) -> tuple:
     meta = ('%s<span class="sm">%s · %s</span>'
             % (badge, meta_txt, html.escape(_sched_txt(w.get("sched")))))
     note = html.escape(w.get("desc") or "")
+    fig = _case_chart_figure(w)
     if not rows:
-        # 暂无指标（多为私有任务首跑前）：出紧凑任务卡，不铺大块空白
-        return ('<div class="blk mini"><h4>%s %s</h4>'
-                '<p class="note">%s <span class="sm">· 暂无指标，跑一次由 publish 回填后自动出数值</span></p>'
-                '</div>' % (html.escape(w.get("title") or key), meta, note)), []
+        # 暂无指标（多为私有任务首跑前）：出紧凑任务卡，不铺大块空白；
+        # 若任务声明了 chart，图照出，避免「有图却被当空卡丢掉」。
+        if not fig:
+            return ('<div class="blk mini"><h4>%s %s</h4>'
+                    '<p class="note">%s <span class="sm">· 暂无指标，跑一次由 publish 回填后自动出数值</span></p>'
+                    '</div>' % (html.escape(w.get("title") or key), meta, note)), []
+        return ('<div class="blk"><h4>%s %s</h4><p class="note">%s</p>%s</div>'
+                % (html.escape(w.get("title") or key), meta, note, fig)), []
     if [g for g in groups if g]:
         head = ('<div class="blk"><h4>%s %s</h4><p class="note">%s</p></div>'
                 % (html.escape(w.get("title") or key), meta, note))
@@ -3221,6 +3258,8 @@ def render_registered_model(w: Dict, latest: Dict, series: Dict) -> tuple:
         head = ('<div class="blk"><h4>%s %s</h4>'
                 '<p class="note">%s</p><div class="kvs">%s</div></div>'
                 % (html.escape(w.get("title") or key), meta, note, "".join(rows)))
+    if fig:
+        head += '<div class="blk">%s</div>' % fig
     return head + ch_html, charts
 
 

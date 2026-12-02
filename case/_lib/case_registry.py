@@ -411,6 +411,8 @@ def as_workers(base: Optional[str] = None, visibility: str = "public",
             "dir": t["_dir"],                 # 私有页据此扫 out/ charts/ runs/ 里的图
             "title": t.get("title") or t["key"],
             "desc": t.get("desc") or "",
+            # 任务自带的图（相对任务 out/，如 "profit_mix.png"）：公开页卡片 base64 内联
+            "chart": t.get("chart") or "",
             "sec": sec,
             "tab": sec,
             "visibility": vis,
