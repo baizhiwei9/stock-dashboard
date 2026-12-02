@@ -1,0 +1,35 @@
+{
+  "key": "etf_fund_watch",
+  "title": "宽基ETF资金跟踪（准实时）",
+  "desc": "盘中每轮抓宽基ETF成交额/外盘内盘/份额 → 落库 → 判国家队是否上班（判定成立发邮件）",
+  "section": "stock",
+  "visibility": "public",
+  "sched": {
+    "mode": "daily",
+    "at": [
+      "09:50",
+      "10:50",
+      "11:30",
+      "13:50",
+      "14:50",
+      "15:05"
+    ],
+    "weekdays": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "metrics": [],
+  "depends_on": [],
+  "enabled": true,
+  "timeout": 600,
+  "deliver": {
+    "report": false,
+    "email": true
+  },
+  "cmd": "PYTHONPATH=\"${DATAHUB_ROOT:+$DATAHUB_ROOT:}${PYTHONPATH:+$PYTHONPATH:}.\" python3 -u etf_fund_watch.py",
+  "cwd": "."
+}
