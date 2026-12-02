@@ -829,6 +829,93 @@ def build_bond():
 
 # ---------------------------------------------------------------- Tab8 自选股
 
+# ---------------------------------------------------------------- 宽基ETF资金
+
+# 数据由 standalone/etf_fund_watch/run.sh 每轮写入（交易时段 6 个时点）。
+# 看板只读库、不重算，避免和任务侧口径分叉。
+ETF_FUND_DB_CANDIDATES = [
+    os.environ.get("ETF_FUND_DB") or "",
+    os.path.join(os.environ.get("STOCK_DASHBOARD_ROOT") or "",
+                 "case/etf_fund_watch/data/etf_fund_watch.db"),
+    "/root/work/stock-dashboard/case/etf_fund_watch/data/etf_fund_watch.db",
+]
+
+
+def _etf_fund_db():
+    for p in ETF_FUND_DB_CANDIDATES:
+        if p and os.path.exists(p):
+            return p
+    return ""
+
+
+def build_etf_fund():
+    """宽基 ETF 资金跟踪：最新一轮快照 + 判定。
+
+    口径：主动净买入 = (外盘−内盘)/(外盘+内盘)×成交额，是二级市场逐笔方向推算，
+    不是资金净流入或申赎；份额为交易所官方披露（T+1）；核心池为主力宽基 ETF 人工配置，
+    非汇金当前持仓名单；所有结论均为量价推测。
+    """
+    title = "宽基ETF资金跟踪"
+    db = _etf_fund_db()
+    if not db:
+        return "", "", block(title, '<p class="note">未找到 etf_fund_watch.db —— '
+                                    'standalone/etf_fund_watch/run.sh 还没落过库。</p>')
+    try:
+        con = sqlite3.connect(db)
+        con.row_factory = sqlite3.Row
+        j = con.execute("SELECT * FROM judge ORDER BY ts DESC LIMIT 1").fetchone()
+        if j is None:
+            con.close()
+            return "", "", block(title, '<p class="note">库是空的，等 etf_fund_watch 首轮落库。</p>')
+        rows = con.execute("SELECT * FROM snapshot WHERE ts=? ORDER BY amount_yi DESC",
+                           (j["ts"],)).fetchall()
+        con.close()
+    except Exception as e:                                   # noqa: BLE001
+        return "", "", block(title, '<p class="note">读库失败：%s</p>' % esc(str(e)))
+    if not rows:
+        return "", "", block(title, '<p class="note">本轮快照没有明细行。</p>')
+
+    verdict = j["verdict"] or "—"
+    vcls = "up" if verdict in ("大概率上班", "有护盘迹象") else \
+           ("down" if verdict == "放量方向不对" else "")
+    ratio_txt = ("%.2f×" % j["core_ratio"]) if j["core_ratio"] is not None else "—"
+    src = (j["source"] if "source" in j.keys() else "") or ""
+
+    kp = "".join([
+        kpi("今日判定", verdict, src, vcls),
+        kpi("核心池成交额", "%.2f 亿" % (j["core_amount_yi"] or 0), "%d 只" % (j["n_core"] or 0)),
+        kpi("主动净买入", fnum(j["core_active_yi"], 2, True) + " 亿",
+            "%d/%d 只含外盘内盘" % (j["n_active"] or 0, j["n_core"] or 0),
+            cls_of(j["core_active_yi"])),
+        kpi("放量倍数", ratio_txt, "÷ 20日均额×已走分钟", ""),
+        kpi("快照时间", str(j["ts"])[:16], str(j["trade_date"])),
+    ])
+
+    body = []
+    for r in rows:
+        body.append([
+            esc(str(r["name"])), esc(str(r["index_name"])),
+            fnum(r["scale_yi"], 1), fnum(r["amount_yi"], 2),
+            colored(fnum(r["active_yi"], 2, True), cls_of(r["active_yi"])),
+            colored(fnum(r["pct"], 2, True) + "%", cls_of(r["pct"])),
+            fnum(r["share_yi"], 1),
+            colored(fnum(r["d_share_yi"], 2, True), cls_of(r["d_share_yi"])),
+            colored(fnum(r["flow_yi"], 2, True), cls_of(r["flow_yi"])),
+            ("%.2f×" % r["vol_ratio"]) if r["vol_ratio"] else "—",
+        ])
+    tb = table(
+        "宽基ETF资金明细 · 快照 %s" % str(j["ts"]),
+        ["ETF", "跟踪指数", "规模(亿)", "成交额(亿)", "主动净买入(亿)", "涨跌",
+         "份额(亿份)", "份额变化(亿份)", "净申赎(亿)", "倍数"],
+        body, numcols=(2, 3, 4, 5, 6, 7, 8, 9))
+
+    hint = ("主动净买入 = (外盘−内盘)/(外盘+内盘)×成交额，属二级市场逐笔方向推算，"
+            "不是资金净流入或申赎；份额为交易所官方披露（T+1），净申赎市值 ≈ 份额变化 × 现价；"
+            "核心池是主力宽基 ETF 人工配置，非汇金当前持仓名单；"
+            "倍数 = 成交额 ÷ (20 日均额 × 已走交易分钟比例)。")
+    return kp, "", block(title, tb, hint)
+
+
 def build_watch():
     inner = ('<div class="block"><h2>自选股 · 待接入</h2>'
              '<p class="note">我全盘搜了云盘（文件名 + 文件内容，关键词：自选 / 自选股 / 股票池 / watchlist / portfolio / '
@@ -865,6 +952,7 @@ def main():
         ("margin", "两融与杠杆", build_margin),
         ("score", "择时与评分", build_score),
         ("bond", "债市与周期", build_bond),
+        ("etf", "宽基ETF资金", build_etf_fund),
         ("watch", "自选股", build_watch),
     ]
     nav, panels = [], []
