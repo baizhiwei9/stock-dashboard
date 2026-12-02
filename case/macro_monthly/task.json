@@ -1,7 +1,7 @@
 {
   "key": "macro_monthly",
   "title": "宏观三条线月报",
-  "desc": "订单/产出/物价三条线月度简报：PMI 新订单与新出口订单、出口同比与 PMI 生产、PPI 同比与布伦特月均；产三张图 + 飞书交互式卡片 + 邮件内联图。五章长版报告仅本地存档不推送。",
+  "desc": "订单/产出/物价三条线月度简报：PMI 新订单与新出口订单、出口同比与 PMI 生产、PPI 同比与布伦特月均；末段并入规上工业利润增长 × 上下游利润分配 × 新订单（共用 case/_shared/profit_outlook.py，带四联图）。五章长版报告仅本地存档不推送。",
   "section": "macro",
   "section_domain": "macro",
   "visibility": "private",
@@ -11,7 +11,54 @@
     "at": "21:00",
     "timezone": "Asia/Shanghai"
   },
-  "metrics": [],
+  "chart": "profit_mix.png",
+  "metrics": [
+    {
+      "key": "macro_monthly.profit_outlook.cum_yoy",
+      "sec": "CN.MACRO",
+      "name": "规上工业利润累计同比",
+      "unit": "%",
+      "dec": 1
+    },
+    {
+      "key": "macro_monthly.profit_outlook.opm",
+      "sec": "CN.MACRO",
+      "name": "营业收入利润率",
+      "unit": "%",
+      "dec": 2
+    },
+    {
+      "key": "macro_monthly.profit_outlook.share.up.cur",
+      "sec": "CN.MACRO",
+      "name": "上游利润占比",
+      "unit": "%",
+      "dec": 2,
+      "note": "采矿+原料"
+    },
+    {
+      "key": "macro_monthly.profit_outlook.share.mid.cur",
+      "sec": "CN.MACRO",
+      "name": "中游利润占比",
+      "unit": "%",
+      "dec": 2,
+      "note": "装备制造"
+    },
+    {
+      "key": "macro_monthly.profit_outlook.share.down.cur",
+      "sec": "CN.MACRO",
+      "name": "下游利润占比",
+      "unit": "%",
+      "dec": 2,
+      "note": "消费制造"
+    },
+    {
+      "key": "macro_monthly.profit_outlook.new_order",
+      "sec": "CN.MACRO",
+      "name": "制造业新订单",
+      "unit": "",
+      "dec": 1
+    }
+  ],
   "cmd": "python3 -u run_monthly.py",
   "cwd": ".",
   "timeout": 1800,
@@ -33,7 +80,9 @@
       "out/brief_email.html",
       "out/card.json",
       "out/report_*.md",
-      "out/report_*.html"
+      "out/report_*.html",
+      "out/profit_mix*.png",
+      "out/profit_outlook.json"
     ]
   },
   "note": "调度实由 DuMate 定时任务 job_94ab3e93-e839-4623-9c7b-7e388d115399 执行；本文件描述入口与产物。"
