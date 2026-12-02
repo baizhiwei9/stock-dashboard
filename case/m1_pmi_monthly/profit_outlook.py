@@ -22,6 +22,7 @@
 import datetime
 import json
 import os
+import shutil
 import sys
 
 import pandas as pd
@@ -379,6 +380,7 @@ def build_section():
 新订单 50 为荣枯线、48 以下记需求收缩。
 """
     out = {
+        "as_of": f"{c['month']}-01",   # auto_extract 只认 json 自带的日期字段，缺了就跳过该文件
         "month": c["month"],
         "readings": readings,
         "cum_yoy": c["cum_yoy"],
@@ -394,6 +396,20 @@ def build_section():
     os.makedirs(DATA_DIR, exist_ok=True)
     with open(os.path.join(DATA_DIR, "profit_outlook.json"), "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, indent=2)
+
+    # 框架产物目录 out/：看板的面板指标（auto_extract 扫 out/*.json）与任务卡片的图
+    # 都从这里取，报告目录 output/ 里的副本只服务报告本身。
+    out_dir = os.environ.get("CASE_OUT_DIR") or ""
+    if out_dir:
+        try:
+            os.makedirs(out_dir, exist_ok=True)
+            with open(os.path.join(out_dir, "profit_outlook.json"), "w", encoding="utf-8") as f:
+                json.dump(out, f, ensure_ascii=False, indent=2)
+            if png_path:
+                # 固定别名：task.json 的 chart 指向它，避免每月换名后看板断图
+                shutil.copyfile(png_path, os.path.join(out_dir, "profit_mix.png"))
+        except OSError as e:
+            print(f"[profit_outlook] 写 out/ 失败：{e}", flush=True)
     return md, png_path
 
 
