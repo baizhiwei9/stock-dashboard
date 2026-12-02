@@ -57,13 +57,15 @@ from judge order by ts desc limit 5;
 
 ```bash
 cd case/etf_fund_watch
-python3 etf_fund_watch.py            # 抓一轮 → 落库 → 命中发邮件
-python3 etf_fund_watch.py --no-email # 只落库不发信
+python3 etf_fund_watch.py            # 抓一轮 → 落库 → 判定（默认不发邮件）
+python3 etf_fund_watch.py --email    # 需要任务自己发邮件时才打开
 python3 etf_fund_watch.py --probe    # 只看抓到的字段，不落库
 python3 etf_fund_watch.py --publish  # 额外重发站点（默认不做，任务只负责落库+报警）
 ```
 
-调度：`modules.json` 的 `etf_fund_watch` 模块，交易时段 6 个时点（09:50 / 10:50 / 11:30 / 13:50 / 14:50 / 15:05）。
+调度：默认由 precious-task 的 standalone 入口按 crontab 直调（`standalone/etf_fund_watch/run.sh`），
+`modules.json` 里的同名模块已置 `enabled: false` 避免双跑；告警统一走 standalone 的 `notify` 出口
+（`--lock-key etf_fund_watch_alert`，同一交易日只推一次）。历史上的 modules.json 写法：`etf_fund_watch` 模块，交易时段 6 个时点（09:50 / 10:50 / 11:30 / 13:50 / 14:50 / 15:05）。
 
 ## 页面
 

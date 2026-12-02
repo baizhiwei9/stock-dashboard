@@ -39,7 +39,7 @@
 用法
 ────
     python3 etf_fund_watch.py                 # 抓一轮、落库、判定，上班则发邮件
-    python3 etf_fund_watch.py --no-email      # 不发邮件
+    python3 etf_fund_watch.py --email        # 自己发邮件（默认不发：告警统一走 standalone 的 notify 出口）
     python3 etf_fund_watch.py --probe         # 只打印行情，不落库
     python3 etf_fund_watch.py --publish       # 额外重发站点（默认不做）
 """
@@ -355,7 +355,7 @@ def email_body(rows: list[dict], j: dict, progress: float, ts: str, source: str)
 
 
 # ── 主流程 ──────────────────────────────────────────────────────────
-def run(probe: bool = False, email_on: bool = True, publish_on: bool = False) -> dict:
+def run(probe: bool = False, email_on: bool = False, publish_on: bool = False) -> dict:
     datahub()                      # 先把 DataHub 注入 sys.path，后面所有取数都走它
     codes = [p["code"] for p in POOL]
     quotes, source, stale = fetch_quotes(codes)
@@ -482,11 +482,12 @@ def publish_site(timeout: int = 300) -> bool:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--probe", action="store_true")
-    ap.add_argument("--no-email", action="store_true")
+    ap.add_argument("--email", action="store_true",
+                    help="判定命中时自己发邮件（默认不发，交给上层 notify 统一预警）")
     ap.add_argument("--publish", action="store_true",
                     help="顺便把站点重发一次（默认不发布：本任务只负责落库 + 报警）")
     a = ap.parse_args()
-    run(probe=a.probe, email_on=not a.no_email, publish_on=a.publish)
+    run(probe=a.probe, email_on=a.email, publish_on=a.publish)
     return 0
 
 

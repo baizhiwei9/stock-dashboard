@@ -308,7 +308,7 @@
       "cwd": "{{REPO_ROOT}}/case/etf_fund_watch",
       "cmd": "PYTHONPATH={{DATAHUB_ROOT}} python3 -u etf_fund_watch.py",
       "timeout": 600,
-      "enabled": true
+      "enabled": false
     },
     {
       "key": "build",
