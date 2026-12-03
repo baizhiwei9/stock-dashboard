@@ -925,8 +925,6 @@ def build_bond():
     return "".join(kp), "".join(ch), "".join(tb)
 
 
-# ---------------------------------------------------------------- Tab8 自选股
-
 # ---------------------------------------------------------------- 宽基ETF资金
 
 # 数据由 standalone/etf_fund_watch/run.sh 每轮写入（交易时段 6 个时点）。
@@ -1014,21 +1012,6 @@ def build_etf_fund():
     return kp, "", block(title, tb, hint)
 
 
-def build_watch():
-    inner = ('<div class="block"><h2>自选股 · 待接入</h2>'
-             '<p class="note">我全盘搜了云盘（文件名 + 文件内容，关键词：自选 / 自选股 / 股票池 / watchlist / portfolio / '
-             '默尔根 / 亚丽），<b>没有找到「默尔根和亚丽」的自选股报告或清单</b>。</p>'
-             '<p class="note">目前云盘里跟持仓有关的只有两处，都不是你说的那份：</p>'
-             '<ul style="margin:6px 0 14px;padding-left:20px;color:var(--tx2);font-size:13px;line-height:1.9">'
-             '<li><code>长期计划/股票早晚报/计划配置.md</code> — 10 只港股持仓（协鑫新能源、中芯、信达、药明合联、心动、美团、百济、长飞、康方、腾讯）</li>'
-             '<li><code>codeact/output/margin_detail.db</code> — 两融个股明细（不是自选股）</li>'
-             '</ul>'
-             '<p class="note">你把清单或文件位置给我（哪怕就是几句话：「默尔根看 A B C，亚丽看 D E」），我立刻接成第 8 个栏目：'
-             '每只标的最新价、日/周涨跌、所属报告里的风险信号、以及走势图，一样是每天自动更新。</p>'
-             '<p class="note">栏目骨架已经留好了，加清单只是补一段解析，不用改架构。</p></div>')
-    return "", "", inner
-
-
 # ---------------------------------------------------------------- 组装
 
 def _bdays_between(d1, d2):
@@ -1051,7 +1034,6 @@ def main():
         ("score", "择时与评分", build_score),
         ("bond", "债市与周期", build_bond),
         ("etf", "宽基ETF资金", build_etf_fund),
-        ("watch", "自选股", build_watch),
     ]
     nav, panels = [], []
     for i, (tid, label, fn) in enumerate(tabs):
