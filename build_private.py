@@ -80,6 +80,9 @@ EXTRA_SECTIONS = {
 IMG_DIRS = ("out", "charts", "runs", "output", "figures", "reports", "assets", "data")
 IMG_EXT = (".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif")
 SKIP_DIRS = {"thumb", "__pycache__", ".git", "venv", "node_modules"}
+# 登录二维码/扫码页永远不进图库：xq_watch 会把雪球登录二维码落在 data/cache/web/，
+# 那是临时凭证，不该镜像到页面、更不该随页面发布出去。
+SENSITIVE_IMG = re.compile(r"(^|[_\-.])(qr|qrcode|login|扫码|二维码)([_\-.]|$)", re.I)
 # 图库保留窗口：只展示/镜像最近这些天的图，更早的不再进页面（镜像清理由 cleanup.py 负责）
 GALLERY_DAYS = 30
 
@@ -600,6 +603,8 @@ def _find_images(task_dir: str, limit: Optional[int] = None,
     found: List[Tuple[float, int, str]] = []
 
     def _add(fp: str) -> None:
+        if SENSITIVE_IMG.search(os.path.basename(fp)):
+            return
         try:
             stt = os.stat(fp)
         except OSError:
