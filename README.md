@@ -109,7 +109,7 @@ case 任务跑完 → out/latest.json → case/_lib/publish.py → data_hub.tech
 | 文件 | 管什么 | 入库吗 |
 |---|---|---|
 | `config/ingest.json` | 总服务器 URL / token / 总开关 | **不入库**（已 gitignore，模板见 `config/ingest.example.json`） |
-| `config/push.json` | 各模块飞书推送开关（`chan_sim` / `wavelet` / `default`） | 入库 |
+| `config/push.json` | 各模块飞书推送开关（模块名 / `default`） | 入库 |
 
 ```bash
 cp config/ingest.example.json config/ingest.json   # 首次部署做一次
@@ -126,15 +126,36 @@ vi config/ingest.json                              # 填 token
 | 推哪些行 | 只推 `quality=ok`；`missing` 是合法 NA，不往总服务器灌 |
 | 幂等 | 靠对端主键 `(date, domain, entity, metric)`，重发只是覆盖 |
 
+### 提交次数限制（2026-12-03）
+
+总服务器 `/api` 按 **client（domain = 任务 key）** 限流，`freq` 由推送方声明：
+
+| freq | 谁 | 每天上限 | 看板「外部推送」栏目 |
+|---|---|---|---|
+| `daily` | 日更 / 周更 / 月更任务 | **成功 2 次** | 展示，附「今日 N/2 次」 |
+| `intraday` | 分钟级任务（`sched.at` 一天 >2 个时间点） | 不限 | **不展示**，只在 `/v1/stats` 服务端看 |
+
+第 3 次提交返回 `429`：
+
+```json
+{"detail": "超出次数限制，每天最多两次（clearance_cycle 今天已成功 2 次）"}
+```
+
+`freq` 由 `ingest_forward._task_freq()` 自动判，读 `case/<key>/task.json` 的 `sched.at`：
+数组且长度 > 2 算分钟级，其余一律日更（读不到配置也按日更，保守）。
+成功响应带 `today_count` / `daily_limit`，方便 client 自己感知还剩几次。
+
+服务端 `/v1/stats` 的 `clients` 段列出每个 client 今天的次数与频率；本机 `pull.py`
+另有硬闸——`ingest_client` 表里已满 2 次的日更 client，后续提交直接丢弃不落库。
+
 ### 推送开关 `config/push.json`
 
 ```json
-{"chan_sim": false, "wavelet": false, "default": true}
+{"default": true}
 ```
 
 `false` = 任务照常跑、照常落库，只是不发飞书。`default` 是没列出的模块的兜底值。
-`chan_sim`（多尺度模拟盘：盘中信号 + 日终汇总）和 `wavelet`（小波信号）默认关，
-避免天天推看不懂的交易信息。
+需要临时静音某个模块，加一条 `"模块名": false` 即可。
 
 手动验证某一台机器通不通：
 

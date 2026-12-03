@@ -83,6 +83,22 @@ def test_no_token_skips():
             os.environ.pop(k, None)
 
 
+def test_task_freq():
+    """频率判定：一天多个时间点（>2）算分钟级，其余日更。
+
+    daily 的任务在总服务器每天最多成功 2 次；intraday 不限次但看板不展示。
+    """
+    assert F._task_freq("clearance_cycle") == "daily", F._task_freq("clearance_cycle")
+    assert F._task_freq("etf_fund_watch") == "intraday", F._task_freq("etf_fund_watch")
+    assert F._task_freq("no_such_task_xyz") == "daily"   # 读不到按日更，保守
+
+
+def test_payload_has_freq():
+    """payload 必须带 freq，否则总服务器按 daily 卡 2 次，分钟级任务会被误拦。"""
+    p = F.build_payload("clearance_cycle", [_OK])
+    assert p.get("freq") in ("daily", "intraday"), p
+
+
 def main() -> int:
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):
