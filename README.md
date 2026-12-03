@@ -148,6 +148,34 @@ vi config/ingest.json                              # 填 token
 服务端 `/v1/stats` 的 `clients` 段列出每个 client 今天的次数与频率；本机 `pull.py`
 另有硬闸——`ingest_client` 表里已满 2 次的日更 client，后续提交直接丢弃不落库。
 
+### 本机页面（Async Dashboard）
+
+stock-dashboard 继承 Async Dashboard：`sections.json` 的板块当标签、任务产出当窗口，本机起一页；
+同一页里还带「中心 · 接收情况」，直接读总服务器 `/v1/stats`，看谁今天同步了几次、还剩几次。
+
+```bash
+./scripts/local_dashboard.sh start      # 起页面，默认 http://<本机IP>:8790/
+./scripts/local_dashboard.sh status     # 健康检查
+./scripts/local_dashboard.sh stop
+./scripts/local_dashboard.sh render     # 静态页 dashboard/index.html
+./scripts/local_dashboard.sh smoke      # 读中心 + 写中心自检
+```
+
+| 环境变量 | 默认 | 管什么 |
+|---|---|---|
+| `ASYNC_DASHBOARD_DIR` | 依次找 `../async-dashboard`、`../../async-dashboard` | 框架目录 |
+| `ASYNC_DASHBOARD_STATE` | `dashboard/state.json` | 页面快照（重启不丢） |
+| `ASYNC_DASHBOARD_SERVER` | 主机名 | 本机节点名（页面不渲染） |
+| `ASYNC_DASHBOARD_CENTER` | `https://stock-dashboard.coze.site` | 中心地址，读 `/v1/stats` |
+| `ASYNC_DASHBOARD_PORT` | `8790` | 端口 |
+
+| 点 | 行为 |
+|---|---|
+| 没产出的任务 | 显示模板样例（「还没有 report/image 产出」），不整块消失 |
+| 中心 tab | 日更显示「N/2 次」，分钟级显示「不限次」；中心读不到时显示原因，不影响本机页 |
+| token | 与写入共用 `config/ingest.json`；没 token 时中心仍可读，写入安静跳过 |
+| 多机 | 每台机器的窗口带 `machine`，页面不显示机器名，`/api/v1/machines` 可查 |
+
 ### 推送开关 `config/push.json`
 
 ```json

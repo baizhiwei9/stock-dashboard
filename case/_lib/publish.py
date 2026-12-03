@@ -315,14 +315,32 @@ def publish_one(key: str, dry: bool, writer_spec: Optional[str],
         return {"key": key, "ok": False,
                 "msg": "写入 0 行（准备 %d 行，ok %s / missing %s）via %s，回填 metrics +%d"
                        % (len(rows), got_ok, got_missing, label, added)}
-    # 本地已落定 → 推一份到总服务器（多机汇总用；失败只记日志，绝不影响本地结果）
+    # 本地已落定 → 优先写 Async Dashboard（配了 ASYNC_DASHBOARD_URL/STATE 才生效）；
+    # 没配/框架没装 → 保持 PR237 的总服务器转发，两条链路不重复推同一批行。
     fwd: Optional[Dict] = None
+    fw_res: Dict = {}
     try:
-        fwd = _forward_to_hub(key, rows)
+        import async_dashboard_adapter as _adh
+        fw_res = _adh.forward_after_publish(key, rows)
     except Exception:                                          # noqa: BLE001
-        fwd = None
+        fw_res = {}
+    if not fw_res or fw_res.get("skipped"):
+        try:
+            fwd = _forward_to_hub(key, rows)
+        except Exception:                                      # noqa: BLE001
+            fwd = None
     msg = ("写入 %d 行（ok %s）via %s，回填 metrics +%d"
            % (len(rows), written, label, added))
+    if fw_res.get("ok"):
+        n_fw = (fw_res.get("written")
+                or (fw_res.get("resp") or {}).get("written") or len(rows))
+        if fw_res.get("synced"):
+            msg += "，已写 Async Dashboard %s 行（已同步）" % n_fw
+        else:
+            msg += "，已写 Async Dashboard %s 行（待同步 %s）" % (
+                n_fw, fw_res.get("pending", "?"))
+    elif fw_res.get("error"):
+        msg += "（Async Dashboard 失败：%s）" % str(fw_res.get("error"))[:80]
     if fwd and fwd.get("ok"):
         msg += "，已推送总服务器 %s 行" % fwd.get("rows")
     return {"key": key, "ok": True, "msg": msg,
