@@ -126,6 +126,29 @@
       "enabled": true
     },
     {
+      "key": "crowd",
+      "title": "拥挤度（成交额占比 z / 占比熵）",
+      "desc": "5 大宽基指数成交额占全A 的 250 日 z-score + 成分成交额占比熵 H，附成交额占比与 Top5 集中度；只出读数",
+      "domains": [
+        "crowd"
+      ],
+      "sched": {
+        "mode": "daily",
+        "at": "22:32",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      "cwd": "{{DATAHUB_ROOT}}",
+      "cmd": "PYTHONPATH={{DATAHUB_ROOT}} python3 -m data_hub.tech.health_run --name \"拥挤度\" --timeout 1800 -- python3 -u -m data_hub.tech.producers.crowd_daily",
+      "timeout": 1800,
+      "enabled": true
+    },
+    {
       "key": "option",
       "title": "期权定价（IV/偏度/PCR/VIX）",
       "desc": "5 个指数对应期权的平值IV / 25D偏度 / 持仓与成交PCR / VIX，收盘后算，看板只读缓存",
@@ -302,6 +325,7 @@
         "rmt",
         "chanlun",
         "dfa",
+        "crowd",
         "risk",
         "task_tags",
         "task_tags_notify",

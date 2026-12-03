@@ -3,114 +3,91 @@
   "title": "库存周期×上下游利润摆动 周频跟踪",
   "desc": "库存周期位置、上下游利润摆动与 PMI 的周频跟踪（每周日）：周中看代理动量，月度发布日校准象限与宽度，产出无日期戳周报 + 四联配图",
   "section": "macro",
+  "chart": "库存周期与利润转移图表.png",
   "metrics": [
     {
-      "key": "macro.inv.yoy",
+      "key": "macro_weekly.key_numbers.inv_yoy",
       "sec": "MACRO.INV",
       "name": "工业企业产成品存货同比",
       "unit": "%",
       "dec": 1
     },
     {
-      "key": "macro.inv.real",
+      "key": "macro_weekly.key_numbers.real_inv",
       "sec": "MACRO.INV",
       "name": "实际库存同比",
       "unit": "%",
       "dec": 2
     },
     {
-      "key": "macro.ppi",
+      "key": "macro_weekly.key_numbers.ppi",
       "sec": "MACRO.INV",
       "name": "PPI同比",
       "unit": "%",
       "dec": 2
     },
     {
-      "key": "macro.rev.yoy",
+      "key": "macro_weekly.key_numbers.rev_yoy",
       "sec": "MACRO.INV",
       "name": "营业收入同比",
       "unit": "%",
       "dec": 1
     },
     {
-      "key": "macro.inv.days",
+      "key": "macro_weekly.key_numbers.inv_days",
       "sec": "MACRO.INV",
       "name": "存货周转天数",
       "unit": "天",
       "dec": 1
     },
     {
-      "key": "macro.ar.days",
+      "key": "macro_weekly.key_numbers.ar_days",
       "sec": "MACRO.INV",
       "name": "应收账款周转天数",
       "unit": "天",
       "dec": 1
     },
     {
-      "key": "macro.opm",
+      "key": "macro_weekly.key_numbers.opm",
       "sec": "MACRO.INV",
       "name": "营业利润率",
       "unit": "%",
       "dec": 2
     },
     {
-      "key": "macro.pmi",
+      "key": "macro_weekly.key_numbers.pmi",
       "sec": "MACRO.INV",
       "name": "PMI",
       "unit": "",
       "dec": 1
     },
     {
-      "key": "macro.m1",
+      "key": "macro_weekly.key_numbers.m1",
       "sec": "MACRO.INV",
       "name": "M1同比",
       "unit": "%",
       "dec": 1
     },
     {
-      "key": "macro.inv.yoy",
-      "sec": "",
-      "name": "macro.inv.yoy"
+      "key": "macro_weekly.key_numbers.cum_yoy",
+      "sec": "MACRO.PROFIT",
+      "name": "规上工业利润累计同比",
+      "unit": "%",
+      "dec": 1
     },
     {
-      "key": "macro.inv.real",
-      "sec": "",
-      "name": "macro.inv.real"
+      "key": "macro_weekly.key_numbers.month_yoy",
+      "sec": "MACRO.PROFIT",
+      "name": "规上工业利润当月同比",
+      "unit": "%",
+      "dec": 1
     },
     {
-      "key": "macro.ppi",
-      "sec": "",
-      "name": "macro.ppi"
-    },
-    {
-      "key": "macro.rev.yoy",
-      "sec": "",
-      "name": "macro.rev.yoy"
-    },
-    {
-      "key": "macro.inv.days",
-      "sec": "",
-      "name": "macro.inv.days"
-    },
-    {
-      "key": "macro.ar.days",
-      "sec": "",
-      "name": "macro.ar.days"
-    },
-    {
-      "key": "macro.opm",
-      "sec": "",
-      "name": "macro.opm"
-    },
-    {
-      "key": "macro.pmi",
-      "sec": "",
-      "name": "macro.pmi"
-    },
-    {
-      "key": "macro.m1",
-      "sec": "",
-      "name": "macro.m1"
+      "key": "macro_weekly.key_numbers.new_order",
+      "sec": "MACRO.PROFIT",
+      "name": "制造业新订单",
+      "unit": "",
+      "dec": 1
     }
   ],
   "sched": {

@@ -77,6 +77,10 @@ PUB="$HERE/pub"
 rm -rf "$PUB" 2>/dev/null
 mkdir -p "$PUB"
 cp -f "$HERE/index.html" "$PUB/index.html"
+# ETF 资金跟踪的准实时快照：页面 JS 每 60 秒拉这份 JSON（有才发，缺了页面仍用内联快照）
+if [ -f "$HERE/etf_fund_watch.json" ]; then
+    cp -f "$HERE/etf_fund_watch.json" "$PUB/etf_fund_watch.json"
+fi
 
 OUT=$("$CLI" deploy --format json --source-root "$PUB" --application-type pages \
         --app-id "$APP_ID" --name "$APP_NAME" --yes 2>&1)

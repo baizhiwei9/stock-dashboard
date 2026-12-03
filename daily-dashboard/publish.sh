@@ -33,7 +33,7 @@ if [ -z "$PY" ]; then
 fi
 APP_ID="${DASH_APP_ID:-7711624744050933823}"
 APP_NAME="${DASH_APP_NAME:-股市监控画布每日看板}"
-URL="${DASH_URL:-https://4hs5cr9vd6.page.coze.site}"
+URL="${DASH_URL:-https://stock-dashboard.page.coze.site}"
 
 [ -f "$DASH/index.html" ] || { echo "$(ts) 发布跳过：index.html 不存在" >> "$LOG"; exit 1; }
 

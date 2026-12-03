@@ -122,8 +122,14 @@ def send(subject: str, body: str, dry_run: bool = False) -> tuple:
     if dry_run:
         print("[邮件][dry] %s -> %s" % (subject, ", ".join(recipients) or "（未配置收件人）"))
         return True, "dry-run"
-    if not sender or not recipients:
-        return False, "未配置 email.sender / email.recipients，跳过发送"
+
+    # 统一邮件出口：机器名与图片由通知库保证（没图自动摘要卡）
+    try:
+        import mail_exit
+        ok, msg = mail_exit.send(subject, body=body, task="nowcast_daily")
+        return bool(ok), msg
+    except Exception as e:                                   # noqa: BLE001
+        print("[邮件] 统一出口不可用，回退旧通道:", str(e)[:120])
 
     ok, info = _dws(subject, body, sender, recipients)
     if ok:

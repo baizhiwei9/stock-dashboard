@@ -303,7 +303,16 @@ def build_pmi_section():
     contrib = a.get("contrib_pct")
     contrib_txt = ""
     if contrib is not None:
-        contrib_txt = f"；贡献度（Δ分项÷Δ新订单）约 {contrib:.0f}%>50%，构成主拉动"
+        # 口径写清：官方权重×分项Δ÷ΔPMI（旧文里的「Δ分项÷Δ新订单」在新订单持平时无定义）
+        contrib_txt = (f"；对 PMI 变动的贡献 {contrib:+.0f}%"
+                       f"（{a.get('contrib_caliber') or '官方权重口径'}；"
+                       f"分项=【{a.get('contrib_item') or max_item}】）")
+        # 2026-12-01：ΔPMI 极小时比值会被单分项放大到 >100%，
+        # 175% 读成「生产拉动七成」是误读，此处明确只表方向、不表量级。
+        if abs(contrib) > 120:
+            contrib_txt += "；比值 >100% = 当月 ΔPMI 过小、被单一分项放大，只表主拉动方向、不表量级"
+    elif a.get("contrib_reason"):
+        contrib_txt = f"；贡献占比本月不可算（{a['contrib_reason']}）"
     head_word = "环比涨幅最大分项" if (max_mom or 0) > 0 else "环比普遍回落、降幅最小分项"
     return f"""## 四、PMI 分项剔除法 · 看真实底色（追加模块）
 
@@ -325,6 +334,16 @@ def md_to_html(md):
     out, in_ul = [], False
     for raw in md.split("\n"):
         line = raw.rstrip()
+        # 图片行：![alt](相对路径)，报告 md 与 png 同在 output/，相对路径可直接用
+        _img = re.match(r'^!\[([^\]]*)\]\(([^)]+)\)$', line)
+        if _img:
+            if in_ul:
+                out.append("</ul>")
+                in_ul = False
+            alt, src = _img.group(1), _img.group(2)
+            out.append(f'<img src="{H.escape(src, quote=True)}" alt="{H.escape(alt)}" '
+                       f'style="max-width:100%;margin:14px 0;border:1px solid #eee">')
+            continue
         if line.startswith("- "):
             if not in_ul:
                 out.append("<ul>")
@@ -374,6 +393,10 @@ def build_report():
     # 追加模块（2026-11）：PPI 九步深度分析（数据来自 fetch_ppi.py -> data/ppi.json）
     from ppi_report import build_ppi_digest, build_ppi_section
     ppi_section = build_ppi_section()
+    # 追加模块（2026-12）：利润增长 × 上下游中游利润分配 × 新订单，合并成一节并出图
+    from profit_outlook import build_digest as build_profit_digest
+    from profit_outlook import build_section as build_profit_section
+    profit_mix_section, profit_mix_png = build_profit_section()
     now = datetime.datetime.now()
     window = "2026年10-12月（按月滚动更新）"
     profit_txt, ptitle, purl = build_profit(data)
@@ -422,6 +445,8 @@ def build_report():
 
 {ppi_section}
 
+{profit_mix_section}
+
 ---
 
 **数据来源**：国家统计局《{ptitle}》（{purl}）、海关总署/东方财富宏观、中国人民银行（M1/M2）。本报告为基于机构公开方法论（中金量价利、华创弹性高频）的框架规则化推演，含区间型预测，**非精确数值承诺**；实际以官方逐月公布数据为准。
@@ -456,6 +481,8 @@ strong{{color:#b23b00}} hr{{border:none;border-top:1px solid #ddd;margin:22px 0}
 **二、出口**：{pick_conclusion(export_txt) or "详见正文"}
 
 {build_ppi_digest()}
+
+**三、利润增长 × 分配 × 新订单**：{build_profit_digest()}
 """
     feishu_path = os.path.join(OUT_DIR, f"report_{now.strftime('%Y%m')}_feishu.md")
     with open(feishu_path, "w", encoding="utf-8") as f:

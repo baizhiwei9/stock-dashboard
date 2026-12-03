@@ -1,0 +1,116 @@
+{
+  "key": "liquidity_monitor",
+  "title": "货币流动性日报",
+  "desc": "央行 OMO/MLF + tushare（SHIBOR/回购/LPR）→ 资金面判断；DR007 偏离政策利率给风险标签",
+  "section": "liquidity",
+  "section_domain": "",
+  "visibility": "public",
+  "metrics": [
+    {
+      "key": "liq.cash.dr007",
+      "sec": "CN.LIQ",
+      "name": "DR007",
+      "dec": 3,
+      "unit": "%"
+    },
+    {
+      "key": "liq.cash.fr007",
+      "sec": "CN.LIQ",
+      "name": "FR007",
+      "dec": 3,
+      "unit": "%"
+    },
+    {
+      "key": "liq.cash.shibor_on",
+      "sec": "CN.LIQ",
+      "name": "SHIBOR 隔夜",
+      "dec": 3,
+      "unit": "%"
+    },
+    {
+      "key": "liq.cash.omo_5d_net",
+      "sec": "CN.LIQ",
+      "name": "近5日逆回购净投放",
+      "dec": 0,
+      "unit": "亿元"
+    },
+    {
+      "key": "liq.cash.deviation_bp",
+      "sec": "CN.LIQ",
+      "name": "DR007 偏离政策利率",
+      "dec": 1,
+      "unit": "bp"
+    },
+    {
+      "key": "liq.cash.judgment",
+      "sec": "CN.LIQ",
+      "name": "货币流动性综合判断",
+      "dec": 0
+    }
+  ],
+  "sched": {
+    "mode": "daily",
+    "at": "12:10",
+    "weekdays": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "cmd": "python3 -u pipeline.py",
+  "cwd": ".",
+  "timeout": 900,
+  "enabled": true,
+  "needs_llm": false,
+  "deliver": {
+    "report": true,
+    "email": false
+  },
+  "pipeline": {
+    "on_fail": "stop",
+    "freshness_days": 3,
+    "min_ok_ratio": 0.5,
+    "require_data": true,
+    "require_report": true,
+    "require_metrics": true,
+    "artifacts": {
+      "data": [
+        "data/stage_fetch.json"
+      ],
+      "report": [
+        "out/report.md"
+      ]
+    },
+    "stages": [
+      {
+        "name": "fetch",
+        "hook": true,
+        "timeout": 600
+      },
+      {
+        "name": "check",
+        "builtin": "artifacts"
+      },
+      {
+        "name": "render",
+        "hook": true,
+        "timeout": 180
+      },
+      {
+        "name": "emit",
+        "hook": true,
+        "builtin": "emit",
+        "timeout": 120
+      },
+      {
+        "name": "dispatch",
+        "hook": true,
+        "timeout": 300,
+        "optional": true
+      }
+    ]
+  },
+  "note": "2026-12-01 从 workspace/scripts/ops/liquidity_monitor.py 收进框架（原为手工跑，无 cron）。12:10 开跑：OMO 公告约 9:20、SHIBOR 11:00 后都齐。推送默认关（LIQ_PUSH=1 才发）。"
+}

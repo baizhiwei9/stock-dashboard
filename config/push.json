@@ -1,0 +1,7 @@
+{
+  "_note": "推送开关中心。true=发飞书，false=只跑不发（任务照常执行、照常落库，只是不打扰人）。改完下一次任务触发即生效，不用重启任何进程。",
+  "_updated": "2026-12-03",
+  "chan_sim": false,
+  "wavelet": false,
+  "default": true
+}

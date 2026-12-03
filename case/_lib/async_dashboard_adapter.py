@@ -1,0 +1,557 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""stock-dashboard → Async Dashboard 子类适配。
+
+它把 stock-dashboard 已有的「板块（sections）」和「任务产出（case/<key>/out）」
+翻译成 Async Dashboard 的「标签 + 窗口」：
+
+    板块        → 标签（tab）
+    任务报告    → iframe 窗口（/files/<key>/out/report.html）
+    任务产图    → 图片窗口：新框架存进 bundle（/files/bundles/<tab>/<key>/<图>），
+                  sync 时自动推到主 Server；旧框架退回 /files/<key>/out/<图>
+    没有产出    → 空标签 → 框架自动展示范本样
+
+用法
+────
+    # 起一个只读看板（默认 8790，和现有 8767 控制台互不冲突）
+    python3 case/_lib/async_dashboard_adapter.py serve --port 8790
+
+    # 渲染成静态页
+    python3 case/_lib/async_dashboard_adapter.py render -o dash.html
+
+    # 把本机数据同步到主 Server
+    python3 case/_lib/async_dashboard_adapter.py sync \
+        --upstream http://main:8790 --token ***
+
+    # 落库后转发（publish.py 会调 forward_after_publish）
+    python3 case/_lib/async_dashboard_adapter.py publish --file out/latest.json --task mine
+
+配置（环境变量，均有默认值）
+────────────────────────────
+    ASYNC_DASHBOARD_DIR      框架仓库目录（默认找同级 ../async-dashboard）
+    ASYNC_DASHBOARD_STATE    文件后端快照（默认 <root>/dashboard/state.json）
+    ASYNC_DASHBOARD_URL      主 Server 写接口（设置后优先走网络）
+    ASYNC_DASHBOARD_TOKEN    写接口 token（也可写本地 config 的 dashboard_token）
+    ASYNC_DASHBOARD_CONF     本地配置 JSON 路径（默认读 config/async_dashboard.local.json、config/ingest.json）
+    ASYNC_DASHBOARD_SERVER   本机节点名（默认主机名；主 Server 用 main）
+    ASYNC_DASHBOARD_ROLE     main | distributed（默认 distributed）
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+import socket
+import sys
+import time
+from typing import Any, Dict, List, Optional
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CASE_DIR = os.path.dirname(HERE)
+ROOT = os.path.dirname(CASE_DIR)
+
+FRAMEWORK_ENV = "ASYNC_DASHBOARD_DIR"
+IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".svg")
+CARD_NAMES = ("card.json", "feishu_card.json", "card_payload.json")
+
+
+def _load_framework():
+    """优先按 AnchorStructor 成员直接 import；没装才退回同级目录。"""
+    try:
+        import async_dashboard
+        return async_dashboard
+    except ImportError:
+        pass
+    cands = [os.environ.get(FRAMEWORK_ENV, ""),
+             os.path.join(ROOT, "async-dashboard"),
+             os.path.join(os.path.dirname(ROOT), "async-dashboard"),
+             "/srv/async-dashboard"]
+    for cand in cands:
+        if cand and os.path.isdir(os.path.join(cand, "async_dashboard")):
+            if cand not in sys.path:
+                sys.path.insert(0, cand)
+            break
+    import async_dashboard                                     # noqa: F401
+    return async_dashboard
+
+
+_CENTER_KEYS = {"ASYNC_DASHBOARD_URL": "url", "ASYNC_DASHBOARD_CENTER": "url",
+                "ASYNC_DASHBOARD_TOKEN": "token",
+                "ASYNC_DASHBOARD_CENTER_TOKEN": "token",
+                "ASYNC_DASHBOARD_PASSWORD": "password"}
+
+
+def _center() -> Dict[str, str]:
+    """仓外 secrets.json 的 center 段（与飞书凭据同一份；值不进仓库）。"""
+    if HERE not in sys.path:                 # 单跑适配层时也能 import 同目录的 app_secrets
+        sys.path.insert(0, HERE)
+    try:
+        import app_secrets
+        sec = app_secrets.section("center")
+        return {str(k): str(v).strip() for k, v in sec.items()
+                if isinstance(v, (str, int, float)) and str(v).strip()}
+    except Exception:                                          # noqa: BLE001
+        return {}
+
+
+def _cfg(name: str, default: str = "") -> str:
+    """环境变量 > secrets.center 段 > 默认值。"""
+    v = os.environ.get(name)
+    if v:
+        return v
+    key = _CENTER_KEYS.get(name)
+    if key:
+        v = _center().get(key, "")
+        if v:
+            return v
+    return default
+
+
+def _read_json(path: str, default=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def _dash_conf() -> Dict[str, Any]:
+    """本地配置：先 ASYNC_DASHBOARD_CONF，再 config/ 下两份本地 JSON（都不入库）。"""
+    cands = [os.environ.get("ASYNC_DASHBOARD_CONF", ""),
+             os.path.join(ROOT, "config", "async_dashboard.local.json"),
+             os.path.join(ROOT, "config", "ingest.json")]
+    merged: Dict[str, Any] = {}
+    for path in cands:
+        got = _read_json(path, {}) if path else {}
+        if isinstance(got, dict):
+            for k, v in got.items():
+                merged.setdefault(k, v)
+    return merged
+
+
+def _dash_token() -> str:
+    """写接口 token：环境变量优先，其次本地配置的 dashboard_token。"""
+    return _cfg("ASYNC_DASHBOARD_TOKEN") or str(_dash_conf().get("dashboard_token") or "")
+
+
+def sections(root: str = "") -> List[Dict[str, Any]]:
+    got = _read_json(os.path.join(root or ROOT, "sections.json"), {}) or {}
+    secs = got.get("sections") if isinstance(got, dict) else got
+    return [s for s in (secs or []) if isinstance(s, dict)]
+
+
+def tasks(root: str = "") -> List[Dict[str, Any]]:
+    """与 scheduler/publish 同口径：case/ + CASE_EXTRA_DIRS。"""
+    root = root or ROOT
+    out: List[Dict[str, Any]] = []
+    seen = set()
+    dirs = [os.path.join(root, "case")]
+    dirs += [p for p in _cfg("CASE_EXTRA_DIRS").split(":") if p.strip()]
+    for base in dirs:
+        for path in sorted(glob.glob(os.path.join(base, "*", "task.json"))):
+            d = _read_json(path, None)
+            if not isinstance(d, dict):
+                continue
+            key = d.get("key")
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            d["_dir"] = os.path.dirname(path)
+            out.append(d)
+    return out
+
+
+def _latest_html(task_dir: str, key: str) -> str:
+    cands = [os.path.join(task_dir, "out", "%s.html" % key),
+             os.path.join(task_dir, "out", "report.html")]
+    cands += glob.glob(os.path.join(task_dir, "out", "*.html"))
+    got = [p for p in cands if os.path.isfile(p)]
+    got.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+    return got[0] if got else ""
+
+
+def _latest_images(task_dir: str, limit: int = 4) -> List[str]:
+    got: List[str] = []
+    for ext in ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.svg"):
+        got += glob.glob(os.path.join(task_dir, "out", "**", ext), recursive=True)
+    got = [p for p in got if os.path.isfile(p)]
+    got.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+    return got[:limit]
+
+
+CENTER_DEFAULT = "https://stock-dashboard.coze.site"
+FREQ_LABEL = {"daily": "日更", "intraday": "分钟级"}
+
+# ── 看板板块统一归并（与 precious-task #238 同一套口径）──
+# 为什么归并：sections.json 里有 10 个板块（stock/futures/realestate/macro/
+# liquidity/bond/option/risk/health/modules），主站上就是十来个标签，手机上横着
+# 划根本找不着。统一收敛成 5 个：地产 / 股票 / 期货 / 宏观债券 / 其他，
+# 历史写法和认不出来的值一律并入「其他」，不丢窗口。
+SECTION_TITLES = {
+    "realestate": ("地产", 10),
+    "stock": ("股票", 20),
+    "futures": ("期货", 30),
+    "macro_bond": ("宏观债券", 40),
+    "misc": ("其他", 50),
+}
+_SECTION_ALIASES = {
+    # 地产
+    "realestate": "realestate", "house": "realestate", "housing": "realestate",
+    "property": "realestate",
+    # 股票
+    "stock": "stock", "equity": "stock", "index": "stock", "factor": "stock",
+    "sector": "stock",
+    # 期货
+    "futures": "futures", "future": "futures", "commodity": "futures",
+    "basis": "futures",
+    # 宏观债券
+    "macro": "macro_bond", "macro_bond": "macro_bond", "bond": "macro_bond",
+    "liquidity": "macro_bond", "credit": "macro_bond", "fiscal": "macro_bond",
+    "rate": "macro_bond",
+    # 其他
+    "risk": "misc", "option": "misc", "health": "misc", "modules": "misc",
+    "misc": "misc", "": "misc",
+}
+
+
+def canonical_section(key) -> str:
+    """把一个 section 名收成 5 个规范板块之一；认不出来的归 ``misc``。"""
+    return _SECTION_ALIASES.get(str(key or "").strip().lower(), "misc")
+
+
+def _fetch_json(url: str, token: str = "", timeout: float = 3.0):
+    """GET 一个 JSON；失败返回 (None, 原因)，绝不抛异常。"""
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(url, method="GET")
+    if token:
+        req.add_header("X-Ingest-Token", token)
+        req.add_header("X-Dashboard-Token", token)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8", "replace")), ""
+    except urllib.error.HTTPError as e:
+        return None, "HTTP %s" % e.code
+    except Exception as e:                                        # noqa: BLE001
+        return None, str(e)[:120]
+
+
+def center_stats(center: str = "", token: str = "", timeout: float = 3.0):
+    """读中心的 /v1/stats：哪个 client 今天成功写了几次、上限几次。"""
+    base = (center or _cfg("ASYNC_DASHBOARD_CENTER", CENTER_DEFAULT)).rstrip("/")
+    if not base:
+        return None, "未配置中心地址"
+    tok = token or _cfg("ASYNC_DASHBOARD_CENTER_TOKEN") or _cfg("DASH_INGEST_TOKEN")
+    got, err = _fetch_json(base + "/v1/stats", tok, timeout)
+    if not isinstance(got, dict):
+        return None, err or "响应不是 JSON"
+    return got, ""
+
+
+def _esc(v) -> str:
+    return (str(v if v is not None else "")
+            .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
+def center_html(stats: Dict[str, Any], center: str = "") -> str:
+    clients = stats.get("clients") or []
+    tr = []
+    for c in clients:
+        freq = str(c.get("freq") or "")
+        ok, lim = c.get("ok_today"), c.get("limit")
+        left = "不限次" if (freq == "intraday" or lim is None) else "%s/%s 次" % (ok, lim)
+        tr.append("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+            _esc(c.get("client")), FREQ_LABEL.get(freq, freq or "—"), _esc(left)))
+    if not tr:
+        tr.append('<tr><td colspan="3">中心今天还没有收到客户端数据</td></tr>')
+    return ('<div class="center"><p>中心 <code>%s</code> 今日接收情况：'
+            '日更每天最多成功 2 次（超了回 429，不影响本机任务）；'
+            '分钟级不限次，只在这里看。</p>'
+            '<table><thead><tr><th>客户端</th><th>频率</th><th>今日</th></tr></thead>'
+            '<tbody>%s</tbody></table></div>') % (_esc(center), "".join(tr))
+
+
+class StockDashboardMixin:
+    """把「板块 + 任务产出」扫成标签与窗口。"""
+
+    name = "stock-dashboard"
+
+    def collect(self) -> None:
+        self.bootstrap_collect()
+
+    def bootstrap_collect(self) -> None:
+        _load_framework()
+        from async_dashboard import Label, Panel
+        # 标签固定成 5 个规范板块：标题与顺序都写死，跟 sections.json 有几栏无关
+        for ckey, (title, order) in SECTION_TITLES.items():
+            self.register_label(Label(
+                id="sec_%s" % ckey, title=title, order=order,
+                server_id="",           # 板块是全局定义；窗口才按机器过滤
+                meta={"canonical": ckey}))
+        for i, t in enumerate(tasks(getattr(self, "root", ROOT))):
+            if t.get("enabled", True) is False:
+                continue
+            tab = "sec_%s" % canonical_section(t.get("section"))
+            key = str(t.get("key"))
+            title = t.get("title") or key
+            report = _latest_html(t.get("_dir") or "", key)
+            images = _latest_images(t.get("_dir") or "", 4)
+            # 没有真正产出的任务（只有 status.json/auth.json 这类框架文件）不上标签：
+            # 否则页面里全是点开空白的窗口，跟「同名日报只留最近的」是同一件事。
+            if not report and not images:
+                continue
+            rel_dir = os.path.relpath(t.get("_dir") or CASE_DIR, CASE_DIR)
+            if report:
+                rel = os.path.relpath(report, CASE_DIR).replace(os.sep, "/")
+                self.register_panel(Panel(
+                    id="%s__report" % key, label_id=tab, title=title,
+                    kind="iframe", source="/files/%s" % rel,
+                    order=10 + i, height="520px",
+                    server_id=self.server_id,
+                    meta={"task": key, "artifact": "report"}))
+            sources, pushed = [], False
+            if images and hasattr(self, "put_images"):
+                # 先把图存进 bundle 根并登记，sync 时才会自动推到主 Server；
+                # 旧框架没有 put_images 就退回 /files 本地路径，不改变原有行为。
+                files = []
+                for img in images:
+                    out_dir = os.path.join(t.get("_dir") or "", "out")
+                    name = os.path.join(key, os.path.relpath(img, out_dir))
+                    try:
+                        with open(img, "rb") as fh:
+                            files.append((name.replace(os.sep, "/"), fh.read()))
+                    except OSError:
+                        continue
+                if files:
+                    try:
+                        self.put_images(tab, files, title=title, register=False)
+                        keep = {name for name, _ in files}
+                        # 同一个任务旧图（时间戳文件名）不再引用，顺手清掉 bundle 副本
+                        for doc in self.images(tab):
+                            name = str(doc.get("name") or "")
+                            if name.startswith(key + "/") and name not in keep:
+                                self.delete_image(tab, name)
+                        sources = ["/files/bundles/%s/%s" % (tab, name)
+                                   for name, _ in files]
+                        pushed = True
+                    except Exception:                             # noqa: BLE001
+                        sources = []
+            if not pushed:
+                sources = ["/files/%s" % os.path.relpath(img, CASE_DIR).replace(os.sep, "/")
+                           for img in images]
+            for n, src in enumerate(sources, 1):
+                self.register_panel(Panel(
+                    id="%s__img%d" % (key, n), label_id=tab,
+                    title="%s · 图 %d" % (title, n), kind="image",
+                    source=src, order=10 + i,
+                    server_id=self.server_id,
+                    meta={"task": key, "artifact": "image", "pushed": pushed}))
+            if not report and not images:
+                # 留一个模板窗口，让页面显示「该任务还没产出」，而不是整块消失
+                self.register_panel(Panel(
+                    id="%s__pending" % key, label_id=tab, title=title,
+                    kind="template", order=10 + i, server_id=self.server_id,
+                    content="<div>任务 <b>{{task}}</b> 还没有 report/image 产出。</div>",
+                    sample="<div>任务 <b>%s</b> 还没有 report/image 产出（模板样例）。</div>"
+                           % key,
+                    data={"task": key},
+                    meta={"task": key, "artifact": "pending"}))
+        self.collect_center()
+
+    def collect_center(self) -> None:
+        """把中心的 /v1/stats 搬成一页，本机页面也能看到谁同步了几次。"""
+        from async_dashboard import Label, Panel
+        center = _cfg("ASYNC_DASHBOARD_CENTER", CENTER_DEFAULT).rstrip("/")
+        self.register_label(Label(id="center", title="中心 · 接收情况", order=9991,
+                                  server_id=""))
+        stats, err = center_stats(center)
+        if stats is None:
+            self.register_panel(Panel(
+                id="center__err", label_id="center", title="中心不可达",
+                kind="template", order=1, server_id=self.server_id,
+                content="<div>中心 <b>{{center}}</b> 读不到：{{err}}</div>",
+                sample="<div>中心 <b>%s</b> 读不到（模板样例）。</div>" % center,
+                data={"center": center, "err": err},
+                meta={"artifact": "center"}))
+            return
+        self.register_panel(Panel(
+            id="center__stats", label_id="center", title="今日接收",
+            kind="html", content=center_html(stats, center), order=1,
+            server_id=self.server_id, meta={"artifact": "center"}))
+
+
+def _native_rows_to_pr237(rows: List[Dict[str, Any]], key: str) -> Dict[str, Any]:
+    out_rows = []
+    for r in rows or []:
+        if not isinstance(r, dict):
+            continue
+        item = {
+            "date": r.get("obs_date") or r.get("date") or "",
+            "metric": r.get("metric_key") or r.get("metric") or "",
+            "entity": r.get("security_id") or r.get("entity") or "_",
+        }
+        if r.get("value_num") is not None:
+            item["value_num"] = r.get("value_num")
+        if r.get("value_text") not in (None, ""):
+            item["value_text"] = r.get("value_text")
+        if r.get("quality"):
+            item["quality"] = r.get("quality")
+        if "value_num" not in item and "value_text" not in item:
+            continue
+        out_rows.append(item)
+    return {"domain": key, "source": "case/%s" % key, "rows": out_rows}
+
+
+def forward_after_publish(key: str, rows: List[Dict[str, Any]], timeout: float = 5.0) -> Dict[str, Any]:
+    """publish.py 落库成功后调用：写进 Async Dashboard，永不抛异常。
+
+    优先级：`ASYNC_DASHBOARD_URL`（网络）→ `ASYNC_DASHBOARD_STATE`（本机文件后端）。
+    两者都没配就返回 skipped，不改变现有 PR237 的转发行为。
+
+    返回值带同步结果：
+        {"ok": True, "synced": True/False, "pending": n, "written": n, ...}
+    ``synced=False`` 表示数据已写本地库，但还没同步到主 Server —— 账本里是
+    pending/failed，交给 ``sync-worker`` 或 ``sync`` 补推，不会假装成功。
+    """
+    try:
+        if not rows:
+            return {"skipped": "no rows"}
+        payload = _native_rows_to_pr237(rows, key)
+        if not payload.get("rows"):
+            return {"skipped": "no rows"}
+        url = _cfg("ASYNC_DASHBOARD_URL")
+        if url:
+            _load_framework()
+            from async_dashboard.client import DashboardClient
+            client = DashboardClient(url, _dash_token(),
+                                     timeout=timeout,
+                                     server_id=_cfg("ASYNC_DASHBOARD_SERVER",
+                                                    socket.gethostname()),
+                                     client_id=_cfg("ASYNC_DASHBOARD_CLIENT_ID"),
+                                     client_secret=_cfg("ASYNC_DASHBOARD_CLIENT_SECRET"))
+            resp = client.publish_sync(payload)
+            return {"ok": True, "via": "url", "synced": bool(resp.get("ok")),
+                    "written": len(payload["rows"]), "resp": resp}
+        state = _cfg("ASYNC_DASHBOARD_STATE")
+        if state:
+            dash = build_dashboard(storage="file:%s" % state)
+            got = dash.publish_payload(payload)
+            sr = got.get("sync_result") or {}
+            entries = got.get("sync") or []
+            synced = bool(entries) and all(bool(e.get("synced")) for e in entries)
+            return {"ok": True, "via": "file", "synced": synced,
+                    "pending": sr.get("pending", 0 if synced else len(entries)),
+                    "written": got.get("written"), "resp": got}
+        return {"skipped": "not configured"}
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "error": "%s: %s" % (type(e).__name__, str(e)[:200])}
+
+
+def build_dashboard(*, storage: str = "", role: str = "", server_id: str = "",
+                    upstream: str = "", token: str = "", host: str = "127.0.0.1",
+                    port: int = 8790):
+    ad = _load_framework()
+    from async_dashboard import AsyncDashboard
+    from async_dashboard.storage import backend_from_spec
+
+    class StockDashboard(StockDashboardMixin, AsyncDashboard):
+        pass
+
+    state = storage or _cfg("ASYNC_DASHBOARD_STATE",
+                            os.path.join(ROOT, "dashboard", "state.json"))
+    be = backend_from_spec(state)
+    return StockDashboard(
+        storage=be,
+        role=role or _cfg("ASYNC_DASHBOARD_ROLE", "distributed"),
+        server_id=server_id or _cfg("ASYNC_DASHBOARD_SERVER", socket.gethostname()),
+        upstream=upstream or _cfg("ASYNC_DASHBOARD_URL"),
+        token=token or _dash_token(),
+        machine=_cfg("ASYNC_DASHBOARD_MACHINE", socket.gethostname()),
+        client_id=_cfg("ASYNC_DASHBOARD_CLIENT_ID"),
+        client_secret=_cfg("ASYNC_DASHBOARD_CLIENT_SECRET"),
+        title="stock-dashboard",
+        host=host, port=port,
+        files_roots=[CASE_DIR],
+    )
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="stock-dashboard × Async Dashboard")
+    ap.add_argument("--storage", default="", help="file:<path> | sqlite:<path> | memory")
+    ap.add_argument("--role", default="", choices=["main", "distributed"])
+    ap.add_argument("--server-id", dest="server_id", default="")
+    ap.add_argument("--upstream", default="")
+    ap.add_argument("--token", default="")
+    sub = ap.add_subparsers(dest="cmd")
+
+    sp = sub.add_parser("serve")
+    sp.add_argument("--host", default="127.0.0.1")
+    sp.add_argument("--port", type=int, default=8790)
+
+    sp = sub.add_parser("render")
+    sp.add_argument("-o", "--out", default="dash.html")
+    sp.add_argument("--scope", default="all")
+
+    sp = sub.add_parser("sync")
+    sp = sub.add_parser("sync-worker")
+    sp.add_argument("--interval", type=float, default=60.0)
+    sp.add_argument("--once", action="store_true")
+    sp.add_argument("--date", default="")
+    sp = sub.add_parser("status")
+    sp.add_argument("--date", default="")
+    sp.add_argument("--domain", default="")
+    sp = sub.add_parser("dump")
+
+    sp = sub.add_parser("publish")
+    sp.add_argument("--task", required=True)
+    sp.add_argument("--file", required=True, help="latest.json 或 rows JSON")
+
+    args = ap.parse_args(argv)
+    if not args.cmd:
+        ap.print_help()
+        return 2
+
+    dash = build_dashboard(storage=args.storage, role=args.role,
+                           server_id=args.server_id, upstream=args.upstream,
+                           token=args.token,
+                           host=getattr(args, "host", "127.0.0.1"),
+                           port=getattr(args, "port", 8790))
+    dash.bootstrap()
+    if args.cmd == "serve":
+        dash.serve()
+        return 0
+    if args.cmd == "render":
+        html = dash.render(args.scope)
+        out = os.path.abspath(args.out)
+        os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+        with open(out, "w", encoding="utf-8") as f:
+            f.write(html)
+        print("写出 %s（%d 字节）" % (out, len(html.encode())))
+        return 0
+    if args.cmd == "dump":
+        print(json.dumps(dash.state("all"), ensure_ascii=False, indent=2)[:200000])
+        return 0
+    if args.cmd == "sync":
+        out = {"pages": dash.sync_once(), "ledger": dash.sync_pending()}
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0 if out["ledger"].get("ok") else 1
+    if args.cmd == "sync-worker":
+        got = dash.sync_worker(interval=args.interval, once=args.once, date=args.date)
+        print(json.dumps(got, ensure_ascii=False, indent=2))
+        return 0 if got.get("ok") else 1
+    if args.cmd == "status":
+        got = dash.sync_status(date=args.date, domain=args.domain)
+        print(json.dumps(got, ensure_ascii=False, indent=2))
+        return 0 if (got["all_synced"] or not got["total"]) else 1
+    if args.cmd == "publish":
+        got = _read_json(os.path.expanduser(args.file), {}) or {}
+        rows = got.get("points") or got.get("rows") or got
+        payload = _native_rows_to_pr237(rows if isinstance(rows, list) else [], args.task)
+        print(json.dumps(dash.publish_payload(payload), ensure_ascii=False, indent=2))
+        return 0
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

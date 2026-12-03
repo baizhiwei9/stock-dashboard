@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""wsenv —— 宽基三个任务（wide_t1 / wide_t5 / wide_ens_weekly）的公共环境层
+"""wsenv —— 宽基任务的公共环境层（现存 wide_t5；wide_t1 / wide_ens_weekly 已停用）
 
 为什么要这一层
 ==============
-这三套脚本原来长在宿主机的 ``/root/.openclaw/workspace`` 里，模块里到处是
+这套脚本原来长在宿主机的 ``/root/.openclaw/workspace`` 里，模块里到处是
 
     WS = '/root/.openclaw/workspace'
     CACHE = os.path.join(WS, '.cache/wide_ens')

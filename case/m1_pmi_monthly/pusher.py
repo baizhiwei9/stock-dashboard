@@ -21,8 +21,12 @@ def build_feishu_card(title, md_content, max_len=3800):
     """构建飞书交互式卡片（interactive card）结构。
 
     标题置于卡片 header，正文以 lark_md 元素承载；去掉正文首行 H1 避免与标题重复。
+    图片行先剔除：lark_md 只能渲染公网 URL，本地 PNG 在卡片里会变成坏图
+    （图表走报告 HTML / 邮件内嵌，卡片只承载结论文字）。
     """
     body = re.sub(r"^#\s*.*\n?", "", md_content, count=1).strip()
+    body = re.sub(r"^!\[[^\]]*\]\([^)]*\)\s*$", "", body, flags=re.M)
+    body = re.sub(r"\n{3,}", "\n\n", body)
     if len(body) > max_len:
         body = body[:max_len] + "\n\n…（全文见邮件）"
     return {
@@ -102,8 +106,50 @@ def send_via_smtp(subject, html_body):
         return False
 
 
+def _inline_images(html_body, base_dir, max_bytes=3_000_000):
+    """把 HTML 里的本地相对图片转成 base64 data URI。
+
+    邮件客户端不认本地路径，报告 HTML 直接用 `<img src="xxx.png">` 会裂图；
+    报告 md 与 png 同在 output/，这里按 base_dir + src 找文件并内嵌。
+    超过 max_bytes 的单图不内嵌（避免邮件过大被退信），保留原标签由正文文字兜底。
+    """
+    import base64
+
+    def repl(m):
+        src = m.group("src")
+        if re.match(r"^(https?:|data:)", src, flags=re.I):
+            return m.group(0)
+        p = os.path.normpath(os.path.join(base_dir, src))
+        try:
+            if not os.path.isfile(p) or os.path.getsize(p) > max_bytes:
+                return m.group(0)
+            with open(p, "rb") as fh:
+                b64 = base64.b64encode(fh.read()).decode("ascii")
+            mime = "image/png" if p.lower().endswith(".png") else "image/jpeg"
+            return m.group(0).replace(src, f"data:{mime};base64,{b64}", 1)
+        except Exception:  # 图片内嵌失败不应阻断邮件
+            return m.group(0)
+
+    return re.sub(r'<img[^>]*src="(?P<src>[^"]+)"[^>]*>', repl, html_body, flags=re.I)
+
+
 def send_email(subject, markdown_body, html_body=None):
     """邮件发送：主通道 dws，失败回退 163 SMTP。"""
+    # 2026-12-03 统一邮件出口：机器名 + 图片（飞书图优先，无图用摘要卡）
+    try:
+        import os as _os, sys as _sys
+        _lib = _os.path.abspath(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', "_lib"))
+        if _lib not in _sys.path:
+            _sys.path.insert(0, _lib)
+        import mail_exit as _mail_exit
+        _r = _mail_exit.send(subject, body=markdown_body, body_html=html_body, images=None, task='pusher')
+        _ok = _r[0] if isinstance(_r, tuple) else bool(_r)
+        if _ok:
+            return _ok
+        print("[邮件] 统一出口未成功，回落原通道：", _r[1] if isinstance(_r, tuple) else _r)
+    except Exception as _e:
+        print("[邮件] 统一出口不可用，回落原通道：", str(_e)[:120])
+
     if not (EMAIL_FROM and EMAIL_TO):
         print("[邮件] 未配置 email.sender/email.recipients（见 config/secrets.json），跳过发送")
         return False
@@ -128,6 +174,8 @@ def main():
     if args.html and os.path.exists(args.html):
         with open(args.html, encoding="utf-8") as f:
             html_body = f.read()
+        # 邮件正文内嵌本地图（相对路径在客户端会裂图）
+        html_body = _inline_images(html_body, os.path.dirname(os.path.abspath(args.html)))
 
     # 标题（首行）
     first = md.split("\n")[0].strip()

@@ -276,6 +276,18 @@ def build_report(r):
     else:
         L.append("  无")
     L.append("")
+    L.append("五、利润增长 × 利润分配 × 新订单（含图）")
+    try:
+        from profit_outlook import build_section as _build_profit_section
+        _pmd, _png = _build_profit_section()
+        for line in _pmd.split("\n"):
+            if line.startswith("## ") or line.startswith("!["):
+                continue  # 章节标题由本节编号行承担；纯文本报告不保留 md 图片语法（图见下方路径）
+            L.append(f"  {line}" if line.strip() else "")
+        L.append(f"  图表：{_png}" if _png else "  图表：本期未生成")
+    except Exception as e:  # 取数/出图失败不应拖垮 PMI 判定主链路
+        L.append(f"  【本节跳过】{type(e).__name__}: {e}，未用上月值硬凑")
+    L.append("")
     L.append(f"结论：{'触发邮件提醒（黄色及以上仓位）' if r['alert_email'] else '未触发邮件（绿色仓位）'}")
     return "\n".join(L)
 

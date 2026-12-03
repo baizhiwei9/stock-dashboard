@@ -14,6 +14,17 @@
 输出：data/pmi_analysis.json + 打印渲染文本（report_builder 直接读取）。
 
 说明：PMI 分项本身即环比指数（官方口径），分项Δ = 本月值 − 上月值（pct）。
+
+两个「贡献」口径（2026-12-01 分开，别混用）：
+  · contrib_order_pct —— 分项Δ ÷ 新订单Δ，**只用来判分支/写措辞**（>50% 即「主要由
+    XX 拉动」）。新订单Δ<=0 时需求没扩张，这个分母无意义，故为 None。
+  · contrib_pct —— 对外指标 ``macro.pmi.contrib_pct``：制造业分项中环比涨幅最大者
+    对 **PMI 变动**的贡献占比 = w_i × Δ_i ÷ ΔPMI × 100，w_i 取统计局官方权重。
+    旧实现直接把 contrib_order_pct 当指标交出去，于是「新订单Δ=0」的月份（如
+    2026-11：新订单 49.4→49.4）恒为 None → 指标键整月不落库、库里 0 行；
+    改用 PMI 变动口径后只要 ΔPMI≠0 就有定义，且 ΔPMI = Σ w_i Δ_i 恒成立，
+    >100% 也是真话（其余分项是拖累）。算不出来（ΔPMI=0 / 该分项无官方权重）
+    一律给 None + 原因，由 emit 写 quality=missing，不填 0、不拿旧值顶替。
 """
 import json
 import os
@@ -24,6 +35,10 @@ from config import DATA_DIR
 
 # 制造 PMI 合成指数官方权重（新订单30/生产25/从业人员20/供应商配送15/原材料库存10）
 PMI_WEIGHTS = {"new_orders": 0.30, "production": 0.25}
+# 本任务接入了的、且属制造业 PMI 权重分项的那几项（中文名 → 权重）
+PMI_ITEM_WEIGHT = {"制造业新订单": PMI_WEIGHTS["new_orders"],
+                   "生产": PMI_WEIGHTS["production"]}
+CONTRIB_CALIBER = "制造业PMI官方权重×分项Δ÷ΔPMI"
 
 
 def load_pmi():
@@ -56,6 +71,35 @@ def build_subitems(d):
     return items
 
 
+def contrib_to_pmi(items, d):
+    """制造业分项里环比涨幅最大者对 PMI 变动的贡献占比（%，官方权重口径）。
+
+    ``w_i × Δ_i ÷ ΔPMI × 100`` —— 只用官方权重分项（新订单/生产）：
+    新出口订单、服务业新订单、建筑业新订单**不进制造业 PMI 合成**，没有权重可乘，
+    拿它们算「对 PMI 的贡献」是错的（而且 pmi.json 里服务业/建筑业还是 EDB 上月口径）。
+    这三项若是最大拉动项，就不给数（返回 None + 原因），由 emit 写 missing。
+
+    返回 (贡献%, 分项名, 不可算原因)；可算时原因为空串。
+    """
+    m = d.get("manu") or {}
+    mp = m.get("prev") or {}
+    cur, prev = m.get("PMI"), mp.get("PMI")
+    d_pmi = None
+    if isinstance(cur, (int, float)) and isinstance(prev, (int, float)):
+        d_pmi = round(cur - prev, 1)          # 两位小数的浮点噪声在这里收掉
+    cand = {k: items[k]["mom"] for k in PMI_ITEM_WEIGHT
+            if (items.get(k) or {}).get("mom") is not None}
+    if not cand:
+        return None, "", "本月制造业 PMI 权重分项（新订单/生产）缺值，无法归因"
+    name = max(cand, key=lambda k: cand[k])
+    mom = cand[name]
+    if d_pmi is None:
+        return None, name, "本月或上月 PMI 总值缺值，ΔPMI 无法计算"
+    if d_pmi == 0:
+        return None, name, "PMI 环变为 0（%s→%s），贡献占比无定义" % (prev, cur)
+    return round(PMI_ITEM_WEIGHT[name] * mom / d_pmi * 100.0, 2), name, ""
+
+
 def analyze(d):
     if not d or not d.get("manu") or "new_orders" not in d["manu"]:
         return {"missing": True,
@@ -82,10 +126,14 @@ def analyze(d):
     max_name = max(cand, key=lambda k: cand[k])
     max_mom = cand[max_name]
 
-    # 贡献度：分项Δ ÷ 新订单总Δ（>50% 标"主要由XX拉动"；新订单Δ<=0 时需求未扩张，该口径不适用）
+    # 分支判定用的旧口径：分项Δ ÷ 新订单总Δ（>50% 标"主要由XX拉动"；
+    # 新订单Δ<=0 时需求未扩张，该口径不适用 → None）。对外指标不用它，见 contrib_to_pmi。
     contrib = None
     if no > 0 and max_mom > 0:
         contrib = max_mom / no * 100.0
+
+    # 对外指标口径：最大拉动分项对 PMI 变动的贡献占比（官方权重 × 分项Δ ÷ ΔPMI）
+    contrib_pct, contrib_item, contrib_reason = contrib_to_pmi(items, d)
 
     branch = ""
     alerts = []
@@ -178,7 +226,13 @@ def analyze(d):
         "items": items,
         "max_mom_item": max_name,
         "max_mom": max_mom,
-        "contrib_pct": round(contrib, 1) if contrib is not None else None,
+        # 对外指标：最大拉动分项对 PMI 变动的贡献占比（官方权重口径）
+        "contrib_pct": contrib_pct,
+        "contrib_item": contrib_item,
+        "contrib_caliber": CONTRIB_CALIBER,
+        "contrib_reason": contrib_reason,
+        # 旧口径（Δ分项÷Δ新订单），只用于分支判定与报告措辞，不再当指标交出去
+        "contrib_order_pct": round(contrib, 1) if contrib is not None else None,
         "branch": branch,
         "real_baseline": real_baseline,
         "base_label": base_label,

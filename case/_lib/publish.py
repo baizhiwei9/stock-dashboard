@@ -44,6 +44,17 @@ import os
 import sys
 from typing import Dict, List, Optional, Tuple
 
+# 落库成功后把同一批行推一份到「总服务器」/api（多机汇总）。
+# 默认开启、零配置；云主机自己识别为总服务器后跳过。任何异常都不影响本地落库。
+try:
+    from ingest_forward import forward as _forward_to_hub
+except ImportError:                                           # 被当包导入时
+    try:
+        from .ingest_forward import forward as _forward_to_hub
+    except ImportError:
+        def _forward_to_hub(key: str, rows: List[Dict]) -> Dict:   # 模块缺失不影响主流程
+            return {"skipped": "no module"}
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 CASE_DIR = os.path.dirname(HERE)
 ROOT = os.path.dirname(CASE_DIR)
@@ -304,9 +315,36 @@ def publish_one(key: str, dry: bool, writer_spec: Optional[str],
         return {"key": key, "ok": False,
                 "msg": "写入 0 行（准备 %d 行，ok %s / missing %s）via %s，回填 metrics +%d"
                        % (len(rows), got_ok, got_missing, label, added)}
-    return {"key": key, "ok": True,
-            "msg": "写入 %d 行（ok %s）via %s，回填 metrics +%d"
-                   % (len(rows), written, label, added)}
+    # 本地已落定 → 优先写 Async Dashboard（配了 ASYNC_DASHBOARD_URL/STATE 才生效）；
+    # 没配/框架没装 → 保持 PR237 的总服务器转发，两条链路不重复推同一批行。
+    fwd: Optional[Dict] = None
+    fw_res: Dict = {}
+    try:
+        import async_dashboard_adapter as _adh
+        fw_res = _adh.forward_after_publish(key, rows)
+    except Exception:                                          # noqa: BLE001
+        fw_res = {}
+    if not fw_res or fw_res.get("skipped"):
+        try:
+            fwd = _forward_to_hub(key, rows)
+        except Exception:                                      # noqa: BLE001
+            fwd = None
+    msg = ("写入 %d 行（ok %s）via %s，回填 metrics +%d"
+           % (len(rows), written, label, added))
+    if fw_res.get("ok"):
+        n_fw = (fw_res.get("written")
+                or (fw_res.get("resp") or {}).get("written") or len(rows))
+        if fw_res.get("synced"):
+            msg += "，已写 Async Dashboard %s 行（已同步）" % n_fw
+        else:
+            msg += "，已写 Async Dashboard %s 行（待同步 %s）" % (
+                n_fw, fw_res.get("pending", "?"))
+    elif fw_res.get("error"):
+        msg += "（Async Dashboard 失败：%s）" % str(fw_res.get("error"))[:80]
+    if fwd and fwd.get("ok"):
+        msg += "，已推送总服务器 %s 行" % fwd.get("rows")
+    return {"key": key, "ok": True, "msg": msg,
+            "forwarded": (fwd or {}).get("rows")}
 
 
 def _sync_out_template(key: str) -> None:
@@ -333,16 +371,32 @@ def _sync_out_template(key: str) -> None:
 
 
 def all_keys() -> List[str]:
+    """所有任务 key：case/ + CASE_EXTRA_DIRS（与 task_dir 同一套找法）。
+
+    2026-12-02：原先只 listdir(CASE_DIR) → `--all` 永远发不到 CASE_EXTRA_DIRS
+    挂进来的私有任务（task_dir 认得出，all_keys 认不出，私有页指标一行都落不了库）。
+    """
     out: List[str] = []
+    roots = [CASE_DIR]
     try:
-        names = sorted(os.listdir(CASE_DIR))
-    except OSError:
-        return out
-    for n in names:
-        if n.startswith("_") or n.startswith("."):
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        import case_registry as CR
+        roots = CR.task_dirs(None)
+    except Exception:
+        pass
+    seen = set()
+    for root in roots:
+        try:
+            names = sorted(os.listdir(root))
+        except OSError:
             continue
-        if os.path.isfile(os.path.join(CASE_DIR, n, "task.json")):
-            out.append(n)
+        for n in names:
+            if n.startswith("_") or n.startswith(".") or n in seen:
+                continue
+            if os.path.isfile(os.path.join(root, n, "task.json")):
+                out.append(n)
+                seen.add(n)
     return out
 
 

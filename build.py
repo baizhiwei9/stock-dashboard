@@ -51,6 +51,9 @@ DFA_KEYS = ["dfa.hurst_short", "dfa.hurst_long", "dfa.hurst_diff",
             "dfa.hurst_vol", "dfa.signal"]
 TREND_KEYS = ["trend.ma20_slope", "trend.ma60_dist", "trend.pct_20d", "trend.vol_20d"]
 
+# 拥挤度：成交额占比 250 日 z + 成分占比熵（只出读数，不合成/不分档）
+CROWD_KEYS = ["crowd.index_z", "crowd.index_h", "crowd.index_share", "crowd.index_top5"]
+
 # 宏观 / 流动性 / 两融（全市场口径，security 用虚拟标的）
 MACRO_CN_KEYS = ["macro.m2_yoy", "macro.m1m2_scissor", "macro.gdp_yoy",
                  "macro.cpi_yoy", "macro.ppi_yoy", "macro.tsf_inc"]
@@ -119,6 +122,9 @@ LIB_TAB_DEF = [
         ("liquidity.omo_net", ["CN.LIQ"]),
         ("margin.rzye", ["CN.MARGIN"]),
         ("liq.stress_level", ["CN.LIQ"]),
+        # 2026-12-01：中国侧压力分原先只在库里写、页面没有格（任务是停用状态，
+        # 不出任务卡），补进流动性库指标，与「美国信用压力分」成对显示。
+        ("liq.credit.cn_score", ["CN.LIQ"]),
         ("liq.credit.us_score", ["GLOBAL.MACRO"]),
     ]),
     ("lib_macro", "宏观 · 库指标", "PMI · 库存周期 · 盈利", [
@@ -127,6 +133,8 @@ LIB_TAB_DEF = [
         ("macro.pmi.cons_new_orders", [""]), ("macro.pmi.input_price", [""]),
         ("macro.pmi.output_price", [""]), ("macro.pmi.production", [""]),
         ("macro.pmi.svc_new_orders", [""]), ("macro.pmi.max_mom", [""]),
+        # 2026-12-01：贡献占比原先只写在报告正文里、页面没有格，补进宏观库指标
+        ("macro.pmi.contrib_pct", [""]),
         ("macro.m1", [""]), ("macro.opm", [""]), ("macro.ppi", [""]),
         ("macro.rev.yoy", [""]), ("macro.ar.days", [""]),
         ("macro.inv.days", [""]), ("macro.inv.real", [""]),
@@ -202,7 +210,7 @@ def load_all(asof: Optional[str] = None) -> Tuple[Dict, Dict, Optional[str]]:
     latest  = {(metric_key, security_id): row}
     series  = {(metric_key, security_id): [rows]}
     """
-    all_keys = CHANLUN_KEYS + RMT_KEYS + DFA_KEYS + TREND_KEYS
+    all_keys = CHANLUN_KEYS + RMT_KEYS + DFA_KEYS + TREND_KEYS + CROWD_KEYS
     latest = read_latest(all_keys, INDEX_ORDER, asof=asof)
 
     obs = None
@@ -237,9 +245,13 @@ def load_all(asof: Optional[str] = None) -> Tuple[Dict, Dict, Optional[str]]:
     # 环流日报告警汇总：任务侧已判完阈值，这里只转录展示
     latest.update(read_latest(FLOW_KEYS, [""], asof=asof))
 
-    # 土狗框架（rate_board 写入 RATE.BOARD）——页面直接从库读，取不到就回退历史
+    # 土狗框架 + 降准降息预期档位（rate_board 写入 RATE.BOARD）——页面直接从库读
     latest.update(read_latest(["rate.cn.tugou_neutral", "rate.cn.tugou_discount",
-                               "rate.cn.tugou_kill_spread", "rate.cn.tugou_state"],
+                               "rate.cn.tugou_kill_spread", "rate.cn.tugou_state",
+                               # 2026-12-01：regime_* 之前没进 latest → 「降准降息预期」
+                               # 那格恒显示 —（chg5 靠 _hist_last 兜到了，text 没兜到）
+                               "rate.cn.regime_label", "rate.cn.regime_level",
+                               "rate.cn.regime_chg5"],
                               ["RATE.BOARD"], asof=asof))
 
     # 地产：报告文件常缺，库里 re.* 有值就直接读库渲染
@@ -258,7 +270,8 @@ def load_all(asof: Optional[str] = None) -> Tuple[Dict, Dict, Optional[str]]:
     series: Dict[Tuple[str, str], List[Dict]] = {}
     for sid in INDEX_ORDER:
         for k in ("chanlun.bull_score", "rmt.ar5", "rmt.outlier_energy",
-                  "dfa.hurst_short", "dfa.hurst_long", "trend.pct_20d"):
+                  "dfa.hurst_short", "dfa.hurst_long", "trend.pct_20d",
+                  "crowd.index_z"):
             series[(k, sid)] = read_series(k, sid)
 
     # 宏观/流动性时序
@@ -390,6 +403,24 @@ _FREQ_SLACK = {"D": 1, "W": 7, "M": 31, "Q": 92, "Y": 366}
 _FREQ_REF: Dict[str, str] = {}      # freq -> 该频率下页面内最新观测日
 _PAGE_OBS = ""                      # 全页最新观测日
 
+# 顶部汇总条计数（#223）：渲染时按实际打出的标记累计，只做展示，不改判定口径。
+# stale=红（落后/旧值回填）、estimated=黄（csv 兜底）、file=黄（文件源兜底）。
+_FRESH_STATS: Dict[str, int] = {"stale": 0, "estimated": 0, "file": 0}
+_FRESH_FREQ: Dict[str, int] = {}    # freq -> 标红条数（日/周/月/季/年）
+_FRESH_SUMMARY_MARK = "__FRESH_SUMMARY__"
+
+
+def reset_fresh_stats() -> None:
+    _FRESH_STATS.update(stale=0, estimated=0, file=0)
+    _FRESH_FREQ.clear()
+
+
+def _bump_fresh(kind: str, mkey: Optional[str] = None) -> None:
+    _FRESH_STATS[kind] = _FRESH_STATS.get(kind, 0) + 1
+    if kind == "stale":
+        f = _freq_of(mkey)
+        _FRESH_FREQ[f] = _FRESH_FREQ.get(f, 0) + 1
+
 
 def _freq_of(mkey: Optional[str]) -> str:
     md = REGISTRY.get(mkey) if mkey else None
@@ -439,6 +470,7 @@ def stale_tag(vv) -> str:
     gap = _obs_gap_days(obs, ref) if ref else None
     slack = _FREQ_SLACK.get(f, 1)
     if q == "file":
+        _bump_fresh("file", getattr(vv, "mkey", None))
         d = html.escape(str(obs)[:10])
         return (' <em class="file" title="数据库无该指标，当前取自文件源 %s（已标黄）">'
                 '文件源 %s</em>' % (d, d))
@@ -446,8 +478,10 @@ def stale_tag(vv) -> str:
         d = html.escape(str(obs)[:10])
         if q == "estimated":
             # 2026-12-01 用户口径：数据层没有、由 csv 兜底适配层回填 → 标黄（区别于历史标红）
+            _bump_fresh("estimated", getattr(vv, "mkey", None))
             return (' <em class="estimated" title="该指标来自 csv 兜底（数据库无记录），观测日 %s">'
                     '兜底 %s</em>' % (d, d))
+        _bump_fresh("stale", getattr(vv, "mkey", None))
         why = ("旧值回填" if q == "stale" else "落后 %d 天" % (gap or 0))
         return (' <em class="stale" title="该指标观测日 %s（%s），不是最新数据">'
                 '历史 %s</em>' % (d, why, d))
@@ -582,12 +616,54 @@ def stale_obs_html(mkey: Optional[str], obs: Optional[str],
     if quality in ("stale", "estimated") or (gap is not None and gap > _FREQ_SLACK.get(f, 1)):
         if quality == "estimated":
             # 2026-12-01：csv 兜底回填 → 黄色（与历史数据的红色区分）
+            _bump_fresh("estimated", mkey)
             return ('<em class="estimated" title="该观测日来自 csv 兜底（数据库无记录）">'
                     '%s</em>' % html.escape(o))
+        _bump_fresh("stale", mkey)
         why = ("旧值回填" if quality == "stale" else "落后 %d 天" % (gap or 0))
         return ('<em class="stale" title="该指标观测日 %s（%s），不是最新数据">'
                 '%s</em>' % (html.escape(o), why, html.escape(o)))
     return '<span class="sm">%s</span>' % html.escape(o)
+
+
+def fresh_summary_html(obs: str, na_n: int) -> str:
+    """顶部「数据新鲜度汇总条」（#223）。
+
+    计数全部来自渲染时实际打出的标记（stale_tag / stale_obs_html / NA 常量），
+    只做展示，不参与任何判定；标红/黄标/NA 可点击跳到页面里第一个对应标记。
+    """
+    red = _FRESH_STATS.get("stale", 0)
+    yellow = _FRESH_STATS.get("estimated", 0) + _FRESH_STATS.get("file", 0)
+    labels = {"D": "日频", "W": "周频", "M": "月频", "Q": "季频", "Y": "年频"}
+    bits = []
+    for f, n in sorted(_FRESH_FREQ.items(),
+                       key=lambda kv: "DWMQY".find(kv[0]) if kv[0] in "DWMQY" else 99):
+        if n:
+            bits.append("%s %d" % (labels.get(f, f), n))
+    dist = " · ".join(bits) or "无"
+
+    def _item(css: str, label: str, n: int, sel: str) -> str:
+        if n <= 0:
+            return '<span class="fs-%s">%s <b>0</b></span>' % (css, label)
+        # 跳过顶部说明条里的示例 <em class="stale">（它不是数据行）
+        js = ("var es=document.querySelectorAll('%s');"
+              "for(var i=0;i<es.length;i++){var e=es[i];"
+              "if(!e.closest('.fresh-bar')){e.scrollIntoView({block:'center'});break;}}"
+              "return false;" % sel)
+        return ('<a class="fs-%s" href="#" onclick="%s">%s <b>%d</b></a>'
+                % (css, js, label, n))
+
+    return ('<div class="fresh-sum" id="fresh-sum">'
+            '<span class="fs-title">数据新鲜度汇总</span>'
+            '<span>基准观测日 <b>%s</b></span>'
+            '%s%s%s'
+            '<span class="fs-dist">落后分布：<b>%s</b></span>'
+            '</div>'
+            % (html.escape(str(obs or "—")),
+               _item("red", "标红", red, ".stale"),
+               _item("yellow", "黄标", yellow, ".estimated, .file"),
+               _item("na", "NA", na_n, ".na"),
+               html.escape(dist)))
 
 
 def kvh(label_html, val_html):
@@ -824,14 +900,35 @@ def render_index_card(sid: str, latest: Dict, series: Dict, obs: Optional[str]) 
     else:
         tr.append(kv("期权 25D偏度", NA))
     if _o and _o.get("pcr_oi") is not None:
+        # 2026-12-01：VIX 最新一行常是当天「missing」占位（链上 IV 还没出），
+        # 直接取 None 会让整格显 NA；这里回退到最近一个有值的观测日，并标出日期。
+        _vix, _vix_tag = _o.get("vix"), ""
+        if _vix is None:
+            _hv = _hist_last("option.vix", sid) or {}
+            _vix = _hv.get("value_num")
+            if _vix is not None and _hv.get("obs_date"):
+                _vix_tag = ' <span class="sm">%s</span>' % _hv["obs_date"]
         tr.append(kv("期权 PCR / VIX", "%.2f / %s" % (
             _o["pcr_oi"],
-            "%.1f" % _o["vix"] if _o.get("vix") is not None else NA)))
+            ("%.1f%s" % (_vix, _vix_tag)) if _vix is not None else NA)))
     else:
         tr.append(kv("期权 PCR / VIX", NA))
     tr.append('</div>')
     tr.append(chart_block("t_%s" % sid.replace(".", "_"), series.get(("trend.pct_20d", sid))))
     tr.append('</div>')
+
+    # ── 拥挤度区（成交额占比 z + 成分占比熵；只出读数） ──
+    cr = ['<div class="blk">',
+          '<h4>拥挤度 <em>250 日 · 成交额占比</em></h4>',
+          '<div class="kvs">']
+    cr.append(kv("拥挤度因子", num(v(latest, "crowd.index_z", sid), 2)))
+    cr.append(kv("占比熵 H", num(v(latest, "crowd.index_h", sid), 3, " nats")))
+    cr.append(kv("成交额占比", num(v(latest, "crowd.index_share", sid), 2, "%")))
+    cr.append(kv("Top5 占比", num(v(latest, "crowd.index_top5", sid), 2, "%")))
+    cr.append('</div>')
+    cr.append(chart_block("k_%s" % sid.replace(".", "_"),
+                          series.get(("crowd.index_z", sid))))
+    cr.append('</div>')
 
     _pr = pair_of(sid)
     _pt = []
@@ -845,7 +942,7 @@ def render_index_card(sid: str, latest: Dict, series: Dict, obs: Optional[str]) 
             '<header><div class="ttl"><h3>%s</h3><code>%s</code>%s</div>'
             '<div class="bds">%s</div></header>%s</section>'
             % (sid.replace(".", "_"), html.escape(name), code, _pair_html,
-               "".join(badges), "".join(chan + rmt + dfa + tr)))
+               "".join(badges), "".join(chan + rmt + dfa + tr + cr)))
 
 
 # ════════════════════════════════════════════════════════════════
@@ -935,6 +1032,7 @@ def render_side_panel(latest: Dict, st: Optional[Dict] = None,
     # ── 接入进度：查库统计，不写死 ──
     items = [("缠论结构", "chanlun"), ("RMT 随机矩阵", "rmt"),
              ("DFA / Hurst", "dfa"), ("趋势 / 偏多", "trend"),
+             ("拥挤度", "crowd"),
              ("宏观", "macro"), ("流动性", "liquidity"),
              ("两融 / 杠杆", "margin"), ("期权 IV / 偏度", "option"),
              ("市场宽度", "breadth"), ("北向资金", "watch")]
@@ -1028,7 +1126,7 @@ nav.jump a:hover{border-color:var(--blue);color:var(--blue)}
 #side::-webkit-scrollbar{width:5px}
 #side::-webkit-scrollbar-thumb{background:#26313f;border-radius:3px}
 @media(max-width:1240px){#side{position:static;max-height:none}}
-.grid-idx{display:grid;grid-template-columns:1fr;gap:16px}
+.grid-idx{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,620px),1fr));gap:16px}
 
 /* ── 指数卡片 ── */
 .idx-card{background:var(--card);border:1px solid var(--line);border-radius:12px;
@@ -1046,17 +1144,16 @@ nav.jump a:hover{border-color:var(--blue);color:var(--blue)}
 .bd.mid{border-color:rgba(224,163,62,.4);color:var(--mid);background:rgba(224,163,62,.08)}
 .bd.na{color:var(--tx3)}
 
-/* 卡片内部四块：宽屏 2×2，窄屏 1 列 */
-.idx-card{display:block}
-.idx-card>.blk,.idx-card>section{display:inline-block}
-.idx-card{position:relative}
-.idx-card{--x:0}
-.idx-body{display:grid;grid-template-columns:1fr 1fr;gap:0}
-@media(max-width:1000px){.idx-body{grid-template-columns:1fr}}
-.blk{padding:14px 18px;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
-.blk:nth-child(2n){border-right:none}
-.blk:nth-last-child(-n+2){border-bottom:none}
-@media(max-width:1000px){.blk{border-right:none}}
+/* 卡片内模块：自动流网格（2026-12-01 响应式）
+   旧写法 1fr 1fr + nth-child 边框 + 直子元素 inline-block：模块数为奇数、
+   或某模块缺数据不渲染时，最后一块只占半行、边框错位，看着就是个空洞。
+   改为 auto-fit + 1px gap 当分隔线：列数随可用宽度自动增减，
+   缺掉的模块后面自动前移补位，不留空。 */
+.idx-card{display:block;position:relative;--x:0}
+.idx-card>.blk,.idx-card>section{display:block}
+.idx-body{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));
+  gap:1px;background:var(--line)}
+.blk{padding:14px 18px;background:var(--card)}
 .blk h4{margin:0 0 11px;font-size:13px;font-weight:600;color:var(--tx);
   display:flex;align-items:baseline;gap:8px}
 .blk h4 em{font-style:normal;font-size:10.5px;color:var(--tx3);font-weight:400}
@@ -1107,12 +1204,29 @@ nav.jump a:hover{border-color:var(--blue);color:var(--blue)}
   margin-left:5px;padding:0 4px;border:1px solid rgba(230,162,60,.45);
   border-radius:3px;background:rgba(230,162,60,.12);white-space:nowrap;
   font-family:ui-monospace,monospace;letter-spacing:.2px}
+/* 迷你趋势线：有 3 期以上历史的指标在值后面挂一条 64×14 的内联折线 */
+svg.spark{vertical-align:-2px;margin-left:6px;opacity:.85;overflow:visible}
+svg.spark polyline{shape-rendering:geometricPrecision}
 /* 顶部数据新鲜度说明条：解释标红含义，避免被当成风险告警 */
 .fresh-bar{margin:0 0 14px;padding:9px 14px;background:rgba(255,77,94,.06);
   border:1px solid rgba(255,77,94,.25);border-radius:8px;font-size:12.5px;
   color:var(--tx2);line-height:1.75}
 .fresh-bar b{color:var(--tx);font-weight:600}
 .fresh-bar .stale{margin:0 2px}
+/* #223 数据新鲜度汇总：标红/黄标/NA 计数 + 落后频率分布，只做展示不做判定 */
+.fresh-sum{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;
+  margin:0 0 10px;padding:8px 14px;background:rgba(120,140,170,.06);
+  border:1px solid rgba(120,140,170,.22);border-radius:8px;font-size:12.5px;
+  color:var(--tx2);line-height:1.7}
+.fresh-sum b{color:var(--tx);font-weight:600}
+.fresh-sum .fs-title{color:var(--tx);font-weight:600}
+.fresh-sum a,.fresh-sum span{text-decoration:none;white-space:nowrap}
+.fresh-sum a{border-bottom:1px dotted transparent}
+.fresh-sum a:hover{border-bottom-color:currentColor}
+.fresh-sum .fs-red{color:#ff6b7a}
+.fresh-sum .fs-yellow{color:#e0a33e}
+.fresh-sum .fs-na{color:#7c8798}
+.fresh-sum .fs-dist{color:var(--tx2)}
 .file{color:#e0a33e;font-style:normal;font-size:10.5px;line-height:1.4}
 em.file{color:#e0a33e;font-style:normal}
 .na{color:#4d5866;font-style:italic}
@@ -1186,7 +1300,7 @@ header.top{position:relative}
 .sec-head p{margin:3px 0 0;font-size:12px;color:var(--tx3)}
 .sec-obs{margin-left:auto;font-size:12px;color:var(--tx3);
   font-variant-numeric:tabular-nums;white-space:nowrap}
-.sec-grid{display:grid;grid-template-columns:1fr;gap:16px;margin-top:14px}
+.sec-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,620px),1fr));gap:16px;margin-top:14px}
 nav.jump .sub{font-size:12px;padding:3px 10px;background:transparent;
   color:var(--tx3);border-color:transparent}
 nav.jump .sub:hover{background:var(--card);color:var(--blue)}
@@ -1278,6 +1392,68 @@ table.mod-tab.fut td:nth-child(2){font-variant-numeric:tabular-nums}
 .erp-card{grid-column:1/-1}
 .erp-card .idx-body{padding:0}
 .erp-card .kvs{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+
+/* ══ 响应式：PC 与安卓手机双端（2026-12-01）══
+   宽屏并排、窄屏单列；模块缺数据时后排自动前移，不留空位；
+   表格在窄屏内部横向滚动，不把整页撑宽。 */
+.layout>*,.grid-idx>*,.sec-grid>*,.idx-body>*{min-width:0}
+.blk,.mod-tab,.opt-tab{max-width:100%}
+
+@media(max-width:1100px){
+  .wrap{padding:16px 14px 48px}
+}
+
+@media(max-width:900px){
+  header.top{padding:14px 15px;border-radius:10px}
+  header.top h1{font-size:19px}
+  .top-meta{margin-left:0;gap:14px 22px;width:100%}
+  .adm-btn{position:static;margin-left:auto;align-self:flex-start}
+  nav.jump{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;
+    scrollbar-width:none;padding-bottom:2px}
+  nav.jump::-webkit-scrollbar{display:none}
+  nav.jump a{flex:none;padding:7px 14px}
+  nav.jump .jump-sep,.jump-sep{display:none}
+  .sec-head{flex-wrap:wrap;gap:8px}
+  .sec-obs{margin-left:0;white-space:normal}
+}
+
+@media(max-width:760px){
+  /* 表格自己内部滚，页面不横向溢出 */
+  .mod-tab,.opt-tab{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .mod-tab thead,.mod-tab tbody,.opt-tab thead,.opt-tab tbody{display:table;width:100%}
+  .al-item{flex-wrap:wrap;gap:6px}
+  .al-item .note{white-space:normal;flex:1 1 100%;margin-left:0}
+  .al-item .src{min-width:0;flex:1 1 100%}
+  .kv .k{white-space:normal}
+  .kv .v{word-break:break-word}
+  .fresh-bar{font-size:12px;padding:8px 11px}
+  .fresh-sum{font-size:12px;padding:7px 11px;gap:4px 10px}
+  .chart .tip{display:none}          /* 触屏没有 hover，浮层只会挡内容 */
+  /* 长路径/长代码串不会换行，会把整页撑宽（390 实测被一条 637px 的 code 撑到 664） */
+  code,pre,.note,.adm-note{word-break:break-word;overflow-wrap:anywhere}
+  html,body{overflow-x:hidden}       /* 兜底：残留 1-2px 内联元素不产生横向拖动 */
+}
+
+@media(max-width:480px){
+  .wrap{padding:12px 10px 40px}
+  .idx-card>header{padding:11px 13px;flex-wrap:wrap;gap:8px}
+  .idx-card .bds{margin-left:0;width:100%}
+  .idx-card h3{font-size:15.5px}
+  .blk{padding:12px 13px}
+  .kvs{gap:4px 10px}
+  .kv .k{font-size:11.5px}
+  .kv .v{font-size:12px}
+  .sec-head h2{font-size:15.5px}
+  .sec-num{font-size:18px}
+  table{font-size:11.5px}
+  .stale,.estimated{font-size:10px;margin-left:3px;padding:0 3px}
+}
+
+/* 触屏：抬高可点区域 */
+@media(hover:none){
+  nav.jump a{padding-top:8px;padding-bottom:8px}
+  .adm-row{padding-top:11px;padding-bottom:11px}
+}
 
 """
 
@@ -1714,6 +1890,7 @@ _LIB_FALLBACK = {
     "opt.basis.pct.IF": "IF 基差率", "opt.basis.pct.IC": "IC 基差率",
     "opt.basis.pct.IM": "IM 基差率",
     "liq.stress_level": "流动性压力档",
+    "liq.credit.cn_score": "中国信用压力分",
     "liq.credit.us_score": "美国信用压力分",
     "macro.pmi": "PMI 综合", "macro.pmi.manu": "制造业 PMI",
     "macro.pmi.new_orders": "新订单", "macro.pmi.new_export": "新出口订单",
@@ -1721,6 +1898,7 @@ _LIB_FALLBACK = {
     "macro.pmi.input_price": "购进价格", "macro.pmi.output_price": "出厂价格",
     "macro.pmi.production": "生产", "macro.pmi.svc_new_orders": "服务业新订单",
     "macro.pmi.max_mom": "PMI 最大动量",
+    "macro.pmi.contrib_pct": "PMI 拉动分项贡献（%）",
     "macro.m1": "M1 同比", "macro.opm": "工业企业利润", "macro.ppi": "PPI 同比",
     "macro.rev.yoy": "营收同比", "macro.ar.days": "应收周转天数",
     "macro.inv.days": "库存周转天数", "macro.inv.real": "实际库存",
@@ -1736,6 +1914,14 @@ _LIB_FALLBACK = {
     "re.consumption": "消费判断", "re.double_kill": "双杀判定",
     "re.neutral_rate": "中性利率", "re.discount_rate": "贴现率",
     "re.kill_spread": "杀估值利差", "re.bj_alert": "北京房价告警",
+}
+
+# 2026-12-01：个别库指标光看数值会误读，附一句口径提示（小字挂在数值右侧）。
+# macro.pmi.contrib_pct 是其中之一：ΔPMI 极小时比值被单一分项放大到 175%，
+# 读成「生产拉动七成」就错了，这里明确只表方向、不表量级。
+_LIB_NOTE = {
+    "macro.pmi.contrib_pct": "官方权重口径；>100% 表示当月 ΔPMI 过小、"
+                             "被单一分项放大，只表主拉动方向、不表量级",
 }
 
 
@@ -1756,8 +1942,11 @@ def render_lib_section(tab_id: str, title: str, sub: str,
             tt = t(latest, key, sid)
             if vv is None and not tt:
                 continue
+            # 2026-12-01：有 3 期以上历史的指标挂一条迷你趋势线（内联 SVG，不依赖图表库）
+            _sv2 = _series_of(key, sid, {})
+            _spk = (" " + spark_svg(_sv2)) if _n_valid(_sv2) >= 3 else ""
             if vv is not None:
-                val = num(vv, dec, "" if unit in ("", "text") else unit)
+                val = num(vv, dec, "" if unit in ("", "text") else unit) + _spk
             else:
                 rec = latest.get((key, sid)) or {}
                 val = ('<span class="tx">%s</span> %s'
@@ -1765,6 +1954,9 @@ def render_lib_section(tab_id: str, title: str, sub: str,
                           stale_obs_html(key, rec.get("obs_date"), rec.get("quality"))))
             who = "" if sid in _VIRT_SEC else (security_name(sid) or sid)
             lab = html.escape(label) + ((' <span class="sm">%s</span>' % html.escape(who)) if who else "")
+            _ln = (_LIB_NOTE.get(key) or "").strip()
+            if _ln:
+                lab += ' <span class="sm">%s</span>' % html.escape(_ln)
             rows.append(kvh(lab, val))
     if not rows:
         return ""
@@ -1829,6 +2021,134 @@ def render_erp_card(latest: Dict, series: Dict, obs: Optional[str]):
     body = '<div class="idx-body">%s</div>' % blk
     return ('<section class="idx-card erp-card" data-sec="erp" data-def="1">'
             '%s%s</section>' % (head, body)), script
+
+def render_etf_fund_card():
+    """宽基ETF资金跟踪卡（股票栏）：盘中每轮落库的快照 + 判定 + 数据时间戳。
+
+    数据来自 case/etf_fund_watch/data/etf_fund_watch.db（任务 etf_fund_watch 每轮写入），
+    页面只读库、不重算；JS 每 60 秒拉同目录 etf_fund_watch.json 刷新（发布时一并上传）。
+
+    口径：主动净买入 = (外盘−内盘)/(外盘+内盘)×成交额，属二级市场逐笔方向推算；
+          份额为交易所 T+1 官方披露；核心池为主力宽基 ETF 人工配置，非官方持仓名单。
+    """
+    import sqlite3
+    db = os.path.join(HERE, "case", "etf_fund_watch", "data", "etf_fund_watch.db")
+    json_path = os.path.join(HERE, "etf_fund_watch.json")
+    if not os.path.exists(db):
+        return ""
+    try:
+        con = sqlite3.connect(db)
+        con.row_factory = sqlite3.Row
+        j = con.execute("SELECT * FROM judge ORDER BY ts DESC LIMIT 1").fetchone()
+        if j is None:
+            con.close()
+            return ""
+        rows = con.execute("SELECT * FROM snapshot WHERE ts=? ORDER BY amount_yi DESC",
+                           (j["ts"],)).fetchall()
+        con.close()
+    except Exception:                                        # noqa: BLE001
+        return ""
+    if not rows:
+        return ""
+
+    verdict = j["verdict"] or "—"
+    vcls = "up" if verdict in ("大概率上班", "有护盘迹象") else \
+           ("down" if verdict == "放量方向不对" else "flat")
+    ratio_txt = ("%.2f×" % j["core_ratio"]) if j["core_ratio"] is not None else "—"
+    kvs = "".join([
+        '<div class="kv"><span class="k">今日判定</span><span class="v">'
+        '<span id="etf-fund-verdict" class="%s" style="font-weight:600">%s</span></span></div>'
+        % (vcls, html.escape(verdict)),
+        '<div class="kv"><span class="k">核心池成交额</span>'
+        '<span class="v" id="etf-fund-amt">%.2f 亿元</span></div>' % j["core_amount_yi"],
+        '<div class="kv"><span class="k">主动净买入</span>'
+        '<span class="v" id="etf-fund-act">%s</span></div>'
+        % signed(j["core_active_yi"], 2, " 亿元"),
+        '<div class="kv"><span class="k">放量倍数</span><span class="v" id="etf-fund-ratio">'
+        '%s</span></div>' % ratio_txt,
+        '<div class="kv"><span class="k">快照时间</span><span class="v sm">%s</span></div>'
+        % html.escape(str(j["ts"])),
+        ('<div class="kv"><span class="k">行情来源</span><span class="v sm">%s</span></div>'
+         % html.escape(str(j["source"]))) if "source" in j.keys() else "",
+    ])
+    body_rows = []
+    for r in rows:
+        body_rows.append(
+            "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td>"
+            "<td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+                html.escape(str(r["name"])), html.escape(str(r["index_name"])),
+                num(r["scale_yi"], 1), num(r["amount_yi"], 2),
+                signed(r["active_yi"], 2), signed(r["pct"], 2, "%"),
+                num(r["share_yi"], 1),
+                signed(r["d_share_yi"], 2) if r["d_share_yi"] is not None else NA,
+                signed(r["flow_yi"], 2) if r["flow_yi"] is not None else NA,
+                ("%.2f×" % r["vol_ratio"]) if r["vol_ratio"] else "—"))
+    thead = ("<tr><th>ETF</th><th>跟踪指数</th><th>规模(亿)</th><th>成交额(亿)</th>"
+             "<th>主动净买入(亿)</th><th>涨跌</th><th>份额(亿份)</th>"
+             "<th>份额变化(亿份)</th><th>净申赎(亿)</th><th>倍数</th></tr>")
+    note = ('<p class="note" style="margin:10px 0 0">'
+            '主动净买入 = (外盘−内盘)/(外盘+内盘)×成交额，是二级市场逐笔方向推算，'
+            '不是资金净流入或申赎；份额 = 交易所官方披露（T+1），申赎市值 ≈ 份额变化 × 现价；'
+            '核心池为主要宽基主力 ETF 人工配置，非汇金当前持仓名单；'
+            '倍数 = 成交额 ÷ (20 日均额 × 已走交易分钟比例)；所有结论均为量价推测。'
+            '数据时间戳 <b>' + html.escape(str(j["ts"])) + '</b>，页面每 60 秒自动对齐最新快照。</p>')
+    inner = ('<div class="blk"><div class="kvs">' + kvs + '</div>'
+             '<div style="overflow:auto"><table class="mod-tab fut" '
+             'style="width:100%;min-width:840px"><thead>' + thead +
+             '</thead><tbody id="etf-fund-rows">' + "".join(body_rows) +
+             '</tbody></table></div>' + note + '</div>')
+    head = ('<header><div class="ttl"><h3>宽基ETF资金跟踪</h3>'
+            '<span class="sm pair">成交额 · 主动净买入 · 份额变化</span></div>'
+            '<div class="bds"><span>%s</span></div></header>'
+            % html.escape(str(j["ts"])))
+
+    js = """
+<script>
+(function(){
+  var box=document.getElementById('etf-fund');
+  if(!box) return;
+  function f2(x,d){ return (x===null||x===undefined||x==='')?'NA':Number(x).toFixed(d); }
+  function sg(x,d){ if(x===null||x===undefined||x==='') return 'NA';
+    var n=Number(x), c=n>0?'up':(n<0?'down':'flat');
+    return '<span class="'+c+'">'+(n>0?'+':'')+n.toFixed(d)+'</span>'; }
+  function esc(s){ return String(s==null?'':s).replace(/[&<>]/g,function(m){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;'}[m]; }); }
+  function render(d){
+    var j=d.judge||{};
+    var v=document.getElementById('etf-fund-verdict');
+    if(v){ v.textContent=j.verdict||'—';
+      v.className=(j.verdict==='大概率上班'||j.verdict==='有护盘迹象')?'up':
+                  ((j.verdict==='放量方向不对')?'down':'flat'); }
+    var a=document.getElementById('etf-fund-amt');
+    if(a) a.textContent=f2(j.core_amount_yi,2)+' 亿元';
+    var b=document.getElementById('etf-fund-act');
+    if(b) b.innerHTML=sg(j.core_active_yi,2)+' 亿元';
+    var c=document.getElementById('etf-fund-ratio');
+    if(c) c.textContent=(j.core_ratio===null||j.core_ratio===undefined)?'—':
+                        Number(j.core_ratio).toFixed(2)+'×';
+    var tb=document.getElementById('etf-fund-rows');
+    if(!tb) return;
+    var rows=(d.rows||[]).slice().sort(function(x,y){return (y.amount_yi||0)-(x.amount_yi||0);});
+    tb.innerHTML=rows.map(function(r){
+      return '<tr><td>'+esc(r.name)+'</td><td>'+esc(r.index_name)+'</td><td>'+f2(r.scale_yi,1)+'</td>'
+        +'<td>'+f2(r.amount_yi,2)+'</td><td>'+sg(r.active_yi,2)+'</td><td>'+sg(r.pct,2)+'%</td>'
+        +'<td>'+f2(r.share_yi,1)+'</td><td>'+sg(r.d_share_yi,2)+'</td><td>'+sg(r.flow_yi,2)+'</td>'
+        +'<td>'+(r.vol_ratio?Number(r.vol_ratio).toFixed(2)+'×':'—')+'</td></tr>';
+    }).join('');
+  }
+  function tick(){
+    fetch('./etf_fund_watch.json?t='+Date.now(),{cache:'no-store'})
+      .then(function(r){ return r.ok?r.json():null; })
+      .then(function(d){ if(d&&d.rows&&d.rows.length) render(d); })
+      .catch(function(){});
+  }
+  setInterval(tick, 60000);
+  setTimeout(tick, 3000);
+})();
+</script>"""
+    return ('<section class="idx-card erp-card" id="etf-fund" data-sec="etf_fund" data-def="1">'
+            + head + '<div class="idx-body">' + inner + '</div>' + js + '</section>')
+
 
 def section_head(num_txt: str, title: str, sub: str, obs: Optional[str],
                  enabled: bool = True) -> str:
@@ -2249,7 +2569,8 @@ def render_macro_section(latest: Dict, series: Dict, obs: Optional[str]) -> str:
         ("CPI 同比", "macro.cpi_yoy", 1, "%", "居民端通胀"),
         ("PPI 同比", "macro.ppi_yoy", 1, "%", "上游盈利周期"),
         ("社融增量", "macro.tsf_inc", 0, "亿", "当月新增"),
-        ("社融存量", "macro.tsf_stock", 0, "亿", "信用总水位"),
+        # 2026-12-01 用户口径：「社融存量·信用总水位」源侧停在 2026-04 且值为 NULL，
+        # 长期只能标红/标 missing，直接不展示这一格（任务里也不再声明）。
     ]
     gl = [
         ("美元指数 DXY", "macro.dxy", 2, "", "走强压制新兴市场"),
@@ -2489,7 +2810,9 @@ def render_rate_section(latest: Dict, series: Dict, obs: Optional[str]) -> tuple
         ("土狗中性利率", _val("rate.cn.tugou_neutral", 2, "%"), "潜在增速+CPI"),
         ("贴现率", _val("rate.cn.tugou_discount", 3, "%"), "FFTR+1Y掉期年化"),
         ("按揭-租金利差", _val("rate.cn.tugou_kill_spread", 2, " pp"), "双杀判定"),
-        ("土狗状态机", _txt("rate.cn.tugou_state"), ""),
+        # 2026-12-01 用户口径：「土狗状态机」是文本判定、producer 一直落 NULL，
+        # 修不了就不占格子。task.json 声明保持不动（rate_board 是 build_workers=false，
+        # 页面不走通用 worker 块），这里只是 render_rate_section 不再出这一格。
     ]
     cn_html = "".join(kvh("%s <span class=\"sm\">%s</span>" % (n, note), val)
                       for n, val, note in cn)
@@ -2540,7 +2863,7 @@ def render_rate_section(latest: Dict, series: Dict, obs: Optional[str]) -> tuple
         if _p:
             ch_html += ('<div class="blk"><h4>%s</h4><div class="chart" id="%s"></div></div>'
                         % (_nm, _cid))
-            charts.append(_p)
+            charts.append((_cid, (_k, RSEC), _nm, _c, _u, _d))
 
     _any = any(_v2(k) is not None for k in (
         "rate.us.fedwatch.hike_next", "rate.cn.cdb_1y3m", "rate.cn.rrr"))
@@ -2890,6 +3213,93 @@ def render_risk_section(latest: Dict, series: Dict,
                ch_html)), charts
 
 
+_SPARK: Dict[Tuple[str, str], List[Dict]] = {}
+
+
+def _series_of(k: str, sc: str, cache: Dict) -> List[Dict]:
+    """指标历史序列（按 (key, sec) 缓存，缺失时按需查库）。
+
+    2026-12-01 用户要求「有趋势就填趋势图」：原先只有 chanlun/rmt/dfa/trend 等
+    少数 key 预加载了 series，其余指标即使库里有几十期历史也不出图。这里按需兜底。
+    """
+    ck = (k, sc)
+    if ck in _SPARK:
+        return _SPARK[ck]
+    sv = (cache or {}).get(ck)
+    if sv is None:
+        try:
+            sv = read_series(k, sc) or []
+        except Exception:                                    # noqa: BLE001
+            sv = []
+    _SPARK[ck] = sv
+    return sv
+
+
+def spark_svg(rows: List[Dict], up: str = "#e05a5a", down: str = "#2fa36b") -> str:
+    """历史序列 → 64×14 内联 SVG 迷你趋势线（不依赖任何前端图表库）。
+
+    不足 3 个有效点返回空串：两期连不出形状，硬画会误导。
+    """
+    pts = []
+    for r in rows or []:
+        v = r.get("value_num")
+        try:
+            fv = float(v)
+        except (TypeError, ValueError):
+            continue
+        if fv != fv:
+            continue
+        pts.append(fv)
+    if len(pts) < 3:
+        return ""
+    pts = pts[-60:]
+    lo, hi = min(pts), max(pts)
+    span = (hi - lo) or 1.0
+    w, h, pad = 64.0, 14.0, 1.5
+    n = len(pts) - 1
+    xy = [("%.1f,%.1f" % (pad + i * (w - 2 * pad) / n,
+                          h - pad - (p - lo) / span * (h - 2 * pad)))
+          for i, p in enumerate(pts)]
+    color = up if pts[-1] >= pts[0] else down
+    return ('<svg class="spark" width="64" height="14" viewBox="0 0 64 14" '
+            'preserveAspectRatio="none" role="img" aria-label="趋势">'
+            '<polyline points="%s" fill="none" stroke="%s" stroke-width="1.2" '
+            'stroke-linejoin="round" stroke-linecap="round"/></svg>'
+            % (" ".join(xy), color))
+
+
+def _case_chart_figure(w: Dict) -> str:
+    """case 任务自带的图 → base64 内联 figure（task.json 的 chart，相对任务 out/）。
+
+    公开页是单文件 index.html：``<img src="xxx.png">`` 换机部署或转发就裂图，
+    所以一律内联。chart 未声明、文件不存在或过大时返回空串，卡片保持原样。
+    """
+    src = (w.get("chart") or "").strip()
+    d = w.get("dir")
+    if not src or not d:
+        return ""
+    p = src if os.path.isabs(src) else os.path.join(HERE, d, "out", src)
+    try:
+        if not os.path.isfile(p) or os.path.getsize(p) > 2_500_000:
+            return ""
+        with open(p, "rb") as f:
+            raw = f.read()
+    except OSError:
+        return ""
+    if not raw:
+        return ""
+    import base64
+
+    b64 = base64.b64encode(raw).decode("ascii")
+    cap = (w.get("chart_caption") or "").strip()
+    fig_cap = ('<figcaption style="font-size:12px;color:#666;line-height:1.7;'
+               'margin:8px 0 0 0">%s</figcaption>' % html.escape(cap)) if cap else ""
+    return ('<figure style="margin:10px 0 0 0">'
+            '<img alt="%s" style="width:100%%;height:auto;border:1px solid #e6e6e6;'
+            'border-radius:6px;display:block" src="data:image/png;base64,%s">'
+            '%s</figure>' % (html.escape(w.get("title") or ""), b64, fig_cap))
+
+
 def render_registered_model(w: Dict, latest: Dict, series: Dict) -> tuple:
     """把外部注册的 model 渲染成一个大类下的子块。返回 (html, charts)。"""
     key = w.get("key")
@@ -2922,12 +3332,20 @@ def render_registered_model(w: Dict, latest: Dict, series: Dict) -> tuple:
             vs = "—"
         else:
             vs = (("%." + str(dec) + "f") % vnum) + unit
-        _row = kv(nm, '<b>%s</b> %s' % (vs, stale_obs_html(k, o, d.get("quality"))))
+        _sv = _series_of(k, sc, series)
+        _spark = (" " + spark_svg(_sv)) if _n_valid(_sv) >= 3 else ""
+        # 2026-12-01：指标声明可带 note —— 口径陷阱提示，按小字挂在数值右侧。
+        # 典型场景：macro.pmi.contrib_pct 在 ΔPMI 极小时比值被单分项放大，
+        # 光看 175% 会被读成「生产拉动七成」，实际只表明方向不表明量级。
+        _note = (it.get("note") or "").strip()
+        _row = kv(nm, '<b>%s</b>%s %s%s' % (
+            vs, _spark, stale_obs_html(k, o, d.get("quality")),
+            (' <span class="sm">%s</span>' % html.escape(_note)) if _note else ""))
         rows.append(_row)
         # 主子项（2026-11-28）：指标声明带 group 时按组出多个子块（h4=组名），
         # 不带 group 的任务仍是原来那一块，行为不变。
         groups.setdefault(it.get("group") or "", []).append(_row)
-        sv = series.get((k, sc))
+        sv = _sv
         if sv and _n_valid(sv) >= 3:
             cid = "rw_%s_%d" % (key, len(charts))
             # series 的 key 是 (metric_key, security_id) 元组，不是单个指标名
@@ -2948,11 +3366,16 @@ def render_registered_model(w: Dict, latest: Dict, series: Dict) -> tuple:
     meta = ('%s<span class="sm">%s · %s</span>'
             % (badge, meta_txt, html.escape(_sched_txt(w.get("sched")))))
     note = html.escape(w.get("desc") or "")
+    fig = _case_chart_figure(w)
     if not rows:
-        # 暂无指标（多为私有任务首跑前）：出紧凑任务卡，不铺大块空白
-        return ('<div class="blk mini"><h4>%s %s</h4>'
-                '<p class="note">%s <span class="sm">· 暂无指标，跑一次由 publish 回填后自动出数值</span></p>'
-                '</div>' % (html.escape(w.get("title") or key), meta, note)), []
+        # 暂无指标（多为私有任务首跑前）：出紧凑任务卡，不铺大块空白；
+        # 若任务声明了 chart，图照出，避免「有图却被当空卡丢掉」。
+        if not fig:
+            return ('<div class="blk mini"><h4>%s %s</h4>'
+                    '<p class="note">%s <span class="sm">· 暂无指标，跑一次由 publish 回填后自动出数值</span></p>'
+                    '</div>' % (html.escape(w.get("title") or key), meta, note)), []
+        return ('<div class="blk"><h4>%s %s</h4><p class="note">%s</p>%s</div>'
+                % (html.escape(w.get("title") or key), meta, note, fig)), []
     if [g for g in groups if g]:
         head = ('<div class="blk"><h4>%s %s</h4><p class="note">%s</p></div>'
                 % (html.escape(w.get("title") or key), meta, note))
@@ -2963,6 +3386,8 @@ def render_registered_model(w: Dict, latest: Dict, series: Dict) -> tuple:
         head = ('<div class="blk"><h4>%s %s</h4>'
                 '<p class="note">%s</p><div class="kvs">%s</div></div>'
                 % (html.escape(w.get("title") or key), meta, note, "".join(rows)))
+    if fig:
+        head += '<div class="blk">%s</div>' % fig
     return head + ch_html, charts
 
 
@@ -3312,6 +3737,7 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
     latest, series, obs = load_all(asof)
     # 先定「非最新数据」的标红基准，之后所有 num()/signed() 自动带上日期标
     mark_stale_refs(latest)
+    reset_fresh_stats()          # #223 汇总计数从零开始，只统计本页实际打出的标记
     st = stats()
     # 先加载风险标签：卡片打标与排序都要用
     load_risk(ALERT_DAYS)
@@ -3402,21 +3828,23 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
                            % (json.dumps("d_%s" % sk), json.dumps(cfg, ensure_ascii=False)))
         scripts.append(chart_payload("t_%s" % sk, series.get(("trend.pct_20d", sid)),
                                      "20日涨跌", "#22c55e", unit="%", dec=2))
+        scripts.append(chart_payload("k_%s" % sk, series.get(("crowd.index_z", sid)),
+                                     "拥挤度", "#a78bfa", dec=2))
 
     # ── 分区内容 ──
     futures_sec = render_futures_section()
     re_sec = render_realestate_section()
     if not (re_sec or "").strip():
         # 报告文件不在（任务未产出/未挂目录）→ 用库里 re.* 渲染，保证板块有数
-        _RE_ITEMS = [("re.tugou_state", ["CN.REALESTATE"]),
-                     ("re.cycle_stage", ["CN.REALESTATE"]),
+        # 2026-12-01：re.tugou_state（土狗状态机）同样修不了、不再占格
+        _RE_ITEMS = [("re.cycle_stage", ["CN.REALESTATE"]),
                      ("re.consumption", ["CN.REALESTATE"]),
                      ("re.double_kill", ["CN.REALESTATE"]),
                      ("re.neutral_rate", ["CN.REALESTATE"]),
                      ("re.discount_rate", ["CN.REALESTATE"]),
                      ("re.kill_spread", ["CN.REALESTATE"]),
                      ("re.bj_alert", ["CN.REALESTATE"])]
-        re_sec = render_lib_section("realestate", "地产 · 周期", "土狗状态机 · 付鹏周期 · 京沪告警", latest, _RE_ITEMS)
+        re_sec = render_lib_section("realestate", "地产 · 周期", "付鹏周期 · 京沪告警", latest, _RE_ITEMS)
     lib_secs = {tid: render_lib_section(tid, tt, sub, latest, items)
                 for tid, tt, sub, items in LIB_TAB_DEF}
     macro_sec, macro_charts = render_macro_section(latest, series, obs)
@@ -3516,6 +3944,7 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
     erp_html, erp_script = render_erp_card(latest, series, obs)
     if erp_script:
         scripts.append(erp_script)
+    etf_html = render_etf_fund_card()
 
     # 导航只给「真渲染出来」的板块出链接（空板块不显示，链接也别留）
     _NAV = [("stock", "股票 · 宽基"), ("lib_stock", "股票 · 库指标"),
@@ -3529,7 +3958,8 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
             ("risk", "风险 · 结构"),
             ("health", "任务健康"), ("modules", "模块管理")]
     _has = {
-        "stock": bool((erp_html or "").strip() or cards or reg_in.get("stock")),
+        "stock": bool((erp_html or "").strip() or (etf_html or "").strip()
+                      or cards or reg_in.get("stock")),
         "futures": bool((futures_sec or "").strip() or reg_in.get("futures")),
         "realestate": bool((re_sec or "").strip() or reg_in.get("realestate")),
         "macro": bool((macro_sec or "").strip() or reg_in.get("macro")),
@@ -3571,7 +4001,7 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Stock Dashboard · 股票 / 期货 / 宏观 / 流动性 / 债券理财</title>
 <style>{CSS}
 </style>
@@ -3591,6 +4021,7 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
   </div>
 </header>
 
+{_FRESH_SUMMARY_MARK}
 <div class="fresh-bar">数据新鲜度：全页最新观测日 <b>{obs or "—"}</b>。
   带 <em class="stale">历史 YYYY-MM-DD</em> 标记的数值<b>不是最新</b> —— 按各自指标频率判定，
   日频落后 1 天、周频 7 天、月频 31 天以上即标红；旧值回填/估算值一律标红。
@@ -3603,7 +4034,7 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
 <div class="layout">
   <div class="grid-idx">
 
-    {wrap("stock", erp_html + "".join(cards), reg_in['stock'], obs)}
+    {wrap("stock", erp_html + etf_html + "".join(cards), reg_in['stock'], obs)}
 
     {wrap("lib_stock", lib_secs.get("lib_stock", ""), "", None)}
 
@@ -3719,6 +4150,10 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
 {"".join(scripts)}
 </body>
 </html>"""
+
+    # #223：整页拼完后才知道 NA 总数，用实际字符计数回填汇总条
+    na_n = doc.count('<span class="na">')
+    doc = doc.replace(_FRESH_SUMMARY_MARK, fresh_summary_html(obs, na_n), 1)
 
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(doc)

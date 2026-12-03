@@ -272,30 +272,67 @@ def build_index():
                           rows, numcols=(1, 2, 3, 4)),
                     "中证500 的结构风险在多数日报中标注 N/A（该指数 CFC/结构数据未覆盖）。"))
 
-    # 结构因子
+    # 结构因子（2026-12-03 起脚本直写 facts.db，不再落 md，栏目改从库里读）
     sd = last_date("struct_factor")
+    _ab = last_num("struct_factor", "中证全A", "AbsFactor")
+    _rl = last_num("struct_factor", "中证全A", "RelFactor")
+    if _ab is not None or _rl is not None:
+        kp.append(kpi("结构因子 AbsFactor", fnum(_ab, 2, True) + "σ",
+                      "上穿零轴 = 场外资金回流拐点",
+                      "c-red" if (_ab or 0) > 0 else "c-green"))
+        kp.append(kpi("结构因子 RelFactor", fnum(_rl, 2, True) + "σ",
+                      "< 0 资金流入 / > 0 挤出",
+                      "c-green" if (_rl or 0) < 0 else "c-red"))
+        kp.append(kpi("当前区间", last_txt("struct_factor", "中证全A", "区间") or "—",
+                      "赔率 %s · 胜率 %s" % (last_txt("struct_factor", "中证全A", "赔率信号") or "—",
+                                          last_txt("struct_factor", "中证全A", "胜率信号") or "—"), ""))
+
+    # 趋势图：每天一条，直接读库
+    lb, ss = merge([("AbsFactor（绝对值）", "#58a6ff", ser("struct_factor", "中证全A", "AbsFactor")),
+                    ("RelFactor（相对值）", "#f85149", ser("struct_factor", "中证全A", "RelFactor"))],
+                   last_n=120)
+    if lb:
+        chart("c-struct-trend", "结构因子趋势（中证全A）", lb, ss, 250, "sign2",
+              legend="l-c-struct-trend", zero=True)
+        ch.append(block("结构因子趋势 · 中证全A（%s）" % sd,
+                        '<div class="chart" id="c-struct-trend"></div>'
+                        '<div class="legend" id="l-c-struct-trend"></div>',
+                        "AbsFactor 上穿零轴 = 场外资金回归拐点；RelFactor < 0 资金流入，> 0 资金挤出。"
+                        "每日一条，由结构因子脚本直写数据库累积。"))
+    lb2, ss2 = merge([("中证全A 收盘", "#8b949e", ser("struct_factor", "中证全A", "收盘价"))], last_n=120)
+    if lb2:
+        chart("c-struct-px", "中证全A 收盘价（对照）", lb2, ss2, 200, "f0", legend="l-c-struct-px")
+        ch.append(block("中证全A 收盘价（结构因子对照）",
+                        '<div class="chart" id="c-struct-px"></div>'
+                        '<div class="legend" id="l-c-struct-px"></div>',
+                        "同一取数窗口，方便把因子拐点对上价格位置。"))
+
     rows = []
-    # 结构因子日报的数据源是「中证全A(000985)」，不在 IDX_ORDER（宽基清单）里；
-    # 只循环 IDX_ORDER 会让整栏恒空。这里把结构因子自身实体并进候选。
-    _struct_ents = list(IDX_ORDER) + [n for n in ("中证全A", "中证全指") if n not in IDX_ORDER]
-    for n in _struct_ents:
+    # 只展示「最新日期」有数据的实体：旧版 md 留下的 5 个宽基停在 2026-11-13，
+    # 一并显示会把 20 天前的数当最新。
+    for n in ["中证全A", "中证全指"] + list(IDX_ORDER):
+        dn = C.execute("SELECT MAX(date) FROM facts WHERE domain='struct_factor' AND entity=? "
+                       "AND metric IN ('AbsFactor','RelFactor')", (n,)).fetchone()[0]
+        if not dn or dn != sd:
+            continue
         ab = last_num("struct_factor", n, "AbsFactor")
         rl = last_num("struct_factor", n, "RelFactor")
         if ab is None and rl is None:
             continue
         rows.append([n,
                      colored(fnum(ab, 2, True) + "σ", cls_of(ab)),
-                     esc(last_txt("struct_factor", n, "Abs状态") or "—"),
                      colored(fnum(rl, 2, True) + "σ", cls_of(rl)),
-                     esc(last_txt("struct_factor", n, "Rel状态") or "—"),
                      fnum(last_num("struct_factor", n, "价格分位_pct"), 1) + "%",
-                     esc(last_txt("struct_factor", n, "综合信号") or "—")])
+                     esc(last_txt("struct_factor", n, "区间") or "—"),
+                     esc(last_txt("struct_factor", n, "赔率信号") or "—"),
+                     esc(last_txt("struct_factor", n, "胜率信号") or "—")])
     if rows:
         key = last_txt("struct_factor", "综合", "关键信号") or ""
         tb.append(block("结构因子（AbsFactor / RelFactor）· %s" % sd,
-                        table("RelFactor < 0 = 资金流入，> 0 = 资金流出/挤出", ["指数", "AbsFactor", "状态", "RelFactor", "状态", "价格分位", "综合信号"],
-                              rows, numcols=(1, 3, 5)) + ('<p class="note">关键信号：%s</p>' % esc(key) if key else ""),
-                        "数据来自结构因子日报，最新一份为 %s，比风险日报滞后。" % sd))
+                        table("RelFactor < 0 = 资金流入，> 0 = 资金流出/挤出",
+                              ["指数", "AbsFactor", "RelFactor", "价格分位", "区间", "赔率", "胜率"],
+                              rows, numcols=(1, 2, 3)) + ('<p class="note">关键信号：%s</p>' % esc(key) if key else ""),
+                        "数据由结构因子脚本每日直写 facts.db（domain=struct_factor），不再经 md 中转。"))
 
     # 风险 / 机会信号
     rd_ = last_date("signal")
@@ -314,6 +351,22 @@ def build_index():
     if opp_rows:
         tb.append(block("潜在机会信号（%s）" % rd_,
                         table("", ["#", "信号"], opp_rows, numcols=(0,))))
+
+    # 风险/机会信号数量走势（2026-12-03）：只有表没有图，看不出信号密度在变多还是变少
+    _sc = {}
+    for _d, _e in C.execute("SELECT date, entity FROM facts WHERE domain='signal'"):
+        _k = "风险" if _e.startswith("风险") else "机会"
+        _sc.setdefault(_d, {"机会": 0, "风险": 0})[_k] += 1
+    _days = sorted(_sc)[-60:]
+    if _days:
+        lb, ss = merge([("机会信号（条）", "#3fb950", [(_d, _sc[_d]["机会"]) for _d in _days]),
+                        ("风险信号（条）", "#f85149", [(_d, _sc[_d]["风险"]) for _d in _days])])
+        chart("c-sig-cnt", "风险机会信号数量走势", lb, ss, 190, "f0", legend="l-c-sig-cnt")
+        ch.append(block("风险 / 机会信号数量（近 %d 个交易日）" % len(_days),
+                        '<div class="chart" id="c-sig-cnt"></div>'
+                        '<div class="legend" id="l-c-sig-cnt"></div>',
+                        "每天从「风险预测日报」解析出的风险/机会条目数。"
+                        "风险条数突然堆高=多个维度同时报警；机会条数堆高=多维度同时转好。"))
 
     return "".join(kp), "".join(ch), "".join(tb)
 
@@ -584,6 +637,19 @@ def build_cn():
                         table("利差极低位=宽松预期已被充分定价", ["指标", "最新", "日变动", "位置", "阶段"],
                               rows, numcols=(1, 2, 3))))
 
+    # HIBOR 期限结构走势（2026-12-03 加）：原来只有一张静态表，看不出利率在往上还是往下
+    items = [("HIBOR 1M", "#58a6ff", ser("hibor", "HIBOR1M", "利率_pct")),
+             ("HIBOR 3M", "#39d2c0", ser("hibor", "HIBOR3M", "利率_pct")),
+             ("HIBOR 12M", "#f85149", ser("hibor", "HIBOR12M", "利率_pct"))]
+    lb, ss = merge(items, last_n=120)
+    if lb:
+        chart("c-cn-hibor", "HIBOR 期限结构走势", lb, ss, 210, "f2", legend="l-c-cn-hibor")
+        ch.append(block("HIBOR 各期限走势（%）",
+                        '<div class="chart" id="c-cn-hibor"></div>'
+                        '<div class="legend" id="l-c-cn-hibor"></div>',
+                        "HIBOR 是香港银行间拆借利率，港股流动性的直接温度计。"
+                        "警戒线 3.0%，急升=港元流动性收紧/资金外流压力。"))
+
     rows = []
     for k in ("ON", "1M", "3M", "6M", "12M"):
         v = last_num("hibor", "HIBOR" + k, "利率_pct")
@@ -711,6 +777,18 @@ def build_score():
     ch.append(block("兴登堡指标（新高 / 新低家数）", '<div class="chart" id="c-sc-hb"></div><div class="legend" id="l-c-sc-hb"></div>',
                     "新高与新低同时放大且指数在 50 日均线下方=市场内部撕裂，是崩盘前兆信号。"))
 
+    # 三维择时多空家数走势（2026-12-03 加）：六维度投票分布，比只看当天评级有信息量
+    items = [("看多", "#3fb950", ser("timing", "综合", "看多数")),
+             ("中性", "#d29922", ser("timing", "综合", "中性数")),
+             ("看空", "#f85149", ser("timing", "综合", "看空数"))]
+    lb, ss = merge(items, last_n=60)
+    if lb:
+        chart("c-tm-cnt", "三维择时多空家数走势", lb, ss, 200, "f0", legend="l-c-tm-cnt")
+        ch.append(block("三维择时 · 看多 / 中性 / 看空家数",
+                        '<div class="chart" id="c-tm-cnt"></div>'
+                        '<div class="legend" id="l-c-tm-cnt"></div>',
+                        "六个维度每天投票的分布。看空家数连续占优=整体仓位该往下压。"))
+
     rows = []
     six = [("① ETF资金流",), ("② 市场拥挤度",), ("③ 期权情绪(PCR)",),
            ("④ 热门板块持仓",), ("⑤ 杠杆水平(两融)",), ("⑥ 量价关系",)]
@@ -807,6 +885,26 @@ def build_bond():
                         table("月频报告，最新一份 %s" % cd, ["周期", "当前状态", "本轮起始", "阶段起始", "研判"],
                               rows, numcols=(2, 3))))
 
+    # 热点概念热度趋势（2026-12-03 加）：只有一期 TOP20 表，看不出热度是升还是降
+    _agg = {}
+    for _d, _v in C.execute("SELECT date, value_num FROM facts WHERE domain='concept' "
+                            "AND metric='两周涨幅_pct' AND value_num IS NOT NULL "
+                            "ORDER BY date, value_num DESC"):
+        _agg.setdefault(_d, []).append(_v)
+    if len(_agg) >= 2:
+        _ds = sorted(_agg)
+        _t1 = [(_d, _agg[_d][0]) for _d in _ds]
+        _t10 = [(_d, sum(_agg[_d][:10]) / len(_agg[_d][:10])) for _d in _ds]
+        lb, ss = merge([("榜首概念两周涨幅", "#f85149", _t1),
+                        ("TOP10 平均涨幅", "#58a6ff", _t10)])
+        chart("c-cc-trend", "热点概念热度走势", lb, ss, 200, "f1",
+              legend="l-c-cc-trend", zero=True)
+        ch.append(block("热点概念热度趋势（%d 期）" % len(_ds),
+                        '<div class="chart" id="c-cc-trend"></div>'
+                        '<div class="legend" id="l-c-cc-trend"></div>',
+                        "每期「热点概念 TOP20」报告里榜首与 TOP10 的平均两周涨幅。"
+                        "榜首越飙=主线越集中；两条线一起塌=热点熄火、赚钱效应转弱。"))
+
     # 热点概念 TOP20（去个股）
     gd = last_date("concept")
     rows = C.execute(
@@ -827,21 +925,91 @@ def build_bond():
     return "".join(kp), "".join(ch), "".join(tb)
 
 
-# ---------------------------------------------------------------- Tab8 自选股
+# ---------------------------------------------------------------- 宽基ETF资金
 
-def build_watch():
-    inner = ('<div class="block"><h2>自选股 · 待接入</h2>'
-             '<p class="note">我全盘搜了云盘（文件名 + 文件内容，关键词：自选 / 自选股 / 股票池 / watchlist / portfolio / '
-             '默尔根 / 亚丽），<b>没有找到「默尔根和亚丽」的自选股报告或清单</b>。</p>'
-             '<p class="note">目前云盘里跟持仓有关的只有两处，都不是你说的那份：</p>'
-             '<ul style="margin:6px 0 14px;padding-left:20px;color:var(--tx2);font-size:13px;line-height:1.9">'
-             '<li><code>长期计划/股票早晚报/计划配置.md</code> — 10 只港股持仓（协鑫新能源、中芯、信达、药明合联、心动、美团、百济、长飞、康方、腾讯）</li>'
-             '<li><code>codeact/output/margin_detail.db</code> — 两融个股明细（不是自选股）</li>'
-             '</ul>'
-             '<p class="note">你把清单或文件位置给我（哪怕就是几句话：「默尔根看 A B C，亚丽看 D E」），我立刻接成第 8 个栏目：'
-             '每只标的最新价、日/周涨跌、所属报告里的风险信号、以及走势图，一样是每天自动更新。</p>'
-             '<p class="note">栏目骨架已经留好了，加清单只是补一段解析，不用改架构。</p></div>')
-    return "", "", inner
+# 数据由 standalone/etf_fund_watch/run.sh 每轮写入（交易时段 6 个时点）。
+# 看板只读库、不重算，避免和任务侧口径分叉。
+ETF_FUND_DB_CANDIDATES = [
+    os.environ.get("ETF_FUND_DB") or "",
+    os.path.join(os.environ.get("STOCK_DASHBOARD_ROOT") or "",
+                 "case/etf_fund_watch/data/etf_fund_watch.db"),
+    "/root/work/stock-dashboard/case/etf_fund_watch/data/etf_fund_watch.db",
+]
+
+
+def _etf_fund_db():
+    for p in ETF_FUND_DB_CANDIDATES:
+        if p and os.path.exists(p):
+            return p
+    return ""
+
+
+def build_etf_fund():
+    """宽基 ETF 资金跟踪：最新一轮快照 + 判定。
+
+    口径：主动净买入 = (外盘−内盘)/(外盘+内盘)×成交额，是二级市场逐笔方向推算，
+    不是资金净流入或申赎；份额为交易所官方披露（T+1）；核心池为主力宽基 ETF 人工配置，
+    非汇金当前持仓名单；所有结论均为量价推测。
+    """
+    title = "宽基ETF资金跟踪"
+    db = _etf_fund_db()
+    if not db:
+        return "", "", block(title, '<p class="note">未找到 etf_fund_watch.db —— '
+                                    'standalone/etf_fund_watch/run.sh 还没落过库。</p>')
+    try:
+        con = sqlite3.connect(db)
+        con.row_factory = sqlite3.Row
+        j = con.execute("SELECT * FROM judge ORDER BY ts DESC LIMIT 1").fetchone()
+        if j is None:
+            con.close()
+            return "", "", block(title, '<p class="note">库是空的，等 etf_fund_watch 首轮落库。</p>')
+        rows = con.execute("SELECT * FROM snapshot WHERE ts=? ORDER BY amount_yi DESC",
+                           (j["ts"],)).fetchall()
+        con.close()
+    except Exception as e:                                   # noqa: BLE001
+        return "", "", block(title, '<p class="note">读库失败：%s</p>' % esc(str(e)))
+    if not rows:
+        return "", "", block(title, '<p class="note">本轮快照没有明细行。</p>')
+
+    verdict = j["verdict"] or "—"
+    vcls = "up" if verdict in ("大概率上班", "有护盘迹象") else \
+           ("down" if verdict == "放量方向不对" else "")
+    ratio_txt = ("%.2f×" % j["core_ratio"]) if j["core_ratio"] is not None else "—"
+    src = (j["source"] if "source" in j.keys() else "") or ""
+
+    kp = "".join([
+        kpi("今日判定", verdict, src, vcls),
+        kpi("核心池成交额", "%.2f 亿" % (j["core_amount_yi"] or 0), "%d 只" % (j["n_core"] or 0)),
+        kpi("主动净买入", fnum(j["core_active_yi"], 2, True) + " 亿",
+            "%d/%d 只含外盘内盘" % (j["n_active"] or 0, j["n_core"] or 0),
+            cls_of(j["core_active_yi"])),
+        kpi("放量倍数", ratio_txt, "÷ 20日均额×已走分钟", ""),
+        kpi("快照时间", str(j["ts"])[:16], str(j["trade_date"])),
+    ])
+
+    body = []
+    for r in rows:
+        body.append([
+            esc(str(r["name"])), esc(str(r["index_name"])),
+            fnum(r["scale_yi"], 1), fnum(r["amount_yi"], 2),
+            colored(fnum(r["active_yi"], 2, True), cls_of(r["active_yi"])),
+            colored(fnum(r["pct"], 2, True) + "%", cls_of(r["pct"])),
+            fnum(r["share_yi"], 1),
+            colored(fnum(r["d_share_yi"], 2, True), cls_of(r["d_share_yi"])),
+            colored(fnum(r["flow_yi"], 2, True), cls_of(r["flow_yi"])),
+            ("%.2f×" % r["vol_ratio"]) if r["vol_ratio"] else "—",
+        ])
+    tb = table(
+        "宽基ETF资金明细 · 快照 %s" % str(j["ts"]),
+        ["ETF", "跟踪指数", "规模(亿)", "成交额(亿)", "主动净买入(亿)", "涨跌",
+         "份额(亿份)", "份额变化(亿份)", "净申赎(亿)", "倍数"],
+        body, numcols=(2, 3, 4, 5, 6, 7, 8, 9))
+
+    hint = ("主动净买入 = (外盘−内盘)/(外盘+内盘)×成交额，属二级市场逐笔方向推算，"
+            "不是资金净流入或申赎；份额为交易所官方披露（T+1），净申赎市值 ≈ 份额变化 × 现价；"
+            "核心池是主力宽基 ETF 人工配置，非汇金当前持仓名单；"
+            "倍数 = 成交额 ÷ (20 日均额 × 已走交易分钟比例)。")
+    return kp, "", block(title, tb, hint)
 
 
 # ---------------------------------------------------------------- 组装
@@ -865,7 +1033,7 @@ def main():
         ("margin", "两融与杠杆", build_margin),
         ("score", "择时与评分", build_score),
         ("bond", "债市与周期", build_bond),
-        ("watch", "自选股", build_watch),
+        ("etf", "宽基ETF资金", build_etf_fund),
     ]
     nav, panels = [], []
     for i, (tid, label, fn) in enumerate(tabs):
@@ -902,6 +1070,16 @@ def main():
                 ("liq_risk", "流动性风险偏好"), ("bond", "国债四因子"),
                 ("cycle", "库存信贷周期"), ("concept", "热点概念"),
                 ("struct_factor", "结构因子"), ("signal", "风险/机会信号")]
+    # 域 → 所在栏目（2026-12-03）：数据源状态表只给条数，内容藏在各 tab 里不好找，
+    # 给每行加个跳转，点一下直接切到对应栏目。
+    DOM_TAB = {"index": ("idx", "宽基指数风险"), "option": ("opt", "期权·偏度/VIX"),
+               "usd": ("usd", "美元环流"), "cn_liq": ("cn", "中国流动性"),
+               "swap": ("cn", "中国流动性"), "hibor": ("cn", "中国流动性"),
+               "jgb": ("cn", "中国流动性"), "margin": ("margin", "两融与杠杆"),
+               "timing": ("score", "择时与评分"), "liq_risk": ("score", "择时与评分"),
+               "bond": ("bond", "债市与周期"), "cycle": ("bond", "债市与周期"),
+               "concept": ("bond", "债市与周期"), "struct_factor": ("idx", "宽基指数风险"),
+               "signal": ("idx", "宽基指数风险")}
     # 正常更新节奏（交易日）：超过标黄，超过 2 倍标红
     DOM_SLA = {"index": 1, "option": 1, "usd": 1, "cn_liq": 1, "swap": 1,
                "hibor": 1, "jgb": 1, "margin": 2, "timing": 1, "liq_risk": 1,
@@ -943,9 +1121,13 @@ def main():
         fresh_cls, fresh_txt = "bad", "数据截至 %s（落后 %d 日）" % (_imx, worst_lag)
 
     srctab = ('<table class="srctab"><thead><tr><th>数据源</th><th>最新日期</th>'
-              '<th>落后(交易日)</th><th>状态</th></tr></thead><tbody>'
-              + "".join('<tr><td>%s</td><td class="mono">%s</td><td class="mono">%s</td><td>%s</td></tr>'
-                        % (cn, mx, lag, st) for cn, mx, lag, st in st_rows)
+              '<th>落后(交易日)</th><th>状态</th><th>所在栏目</th></tr></thead><tbody>'
+              + "".join(
+                  '<tr><td>%s</td><td class="mono">%s</td><td class="mono">%s</td><td>%s</td>'
+                  '<td><a href="#panel-%s" class="domlink" data-goto="%s">%s →</a></td></tr>'
+                  % (cn, mx, lag, st, DOM_TAB.get(dm, ("idx", ""))[0],
+                     DOM_TAB.get(dm, ("idx", ""))[0], DOM_TAB.get(dm, ("idx", ""))[1])
+                  for (dm, cn), (_, mx, lag, st) in zip(ALL_DOMS, st_rows))
               + "</tbody></table>")
     alerts_html = ""
     if hard_alerts:
@@ -1009,6 +1191,12 @@ var tabs=[].slice.call(document.querySelectorAll('nav.tabs button'));
       else if(k==='Home') j=0;
       else if(k==='End') j=tabs.length-1;
       if(j>=0){ e.preventDefault(); activate(tabs[j],true); }
+    });
+  });
+  [].forEach.call(document.querySelectorAll('a.domlink'),function(a){
+    a.addEventListener('click',function(e){
+      var t=document.getElementById('tab-'+a.getAttribute('data-goto'));
+      if(t){ e.preventDefault(); activate(t,false); t.scrollIntoView({block:'center'}); }
     });
   });
 })();

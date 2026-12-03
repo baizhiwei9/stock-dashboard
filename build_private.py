@@ -32,6 +32,7 @@
 from __future__ import annotations
 
 import argparse
+import glob
 import html
 import json
 import os
@@ -79,6 +80,9 @@ EXTRA_SECTIONS = {
 IMG_DIRS = ("out", "charts", "runs", "output", "figures", "reports", "assets", "data")
 IMG_EXT = (".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif")
 SKIP_DIRS = {"thumb", "__pycache__", ".git", "venv", "node_modules"}
+# 登录二维码/扫码页永远不进图库：xq_watch 会把雪球登录二维码落在 data/cache/web/，
+# 那是临时凭证，不该镜像到页面、更不该随页面发布出去。
+SENSITIVE_IMG = re.compile(r"(^|[_\-.])(qr|qrcode|login|扫码|二维码)([_\-.]|$)", re.I)
 # 图库保留窗口：只展示/镜像最近这些天的图，更早的不再进页面（镜像清理由 cleanup.py 负责）
 GALLERY_DAYS = 30
 
@@ -208,6 +212,39 @@ nav.jump a.gal-link{font-weight:600;border-color:#2a6df5;color:#dbe7ff}
   -webkit-user-drag:none;max-width:none}
 .lb-tip{position:absolute;left:14px;bottom:12px;font-size:11.5px;color:var(--tx3);
   background:rgba(10,14,20,.7);padding:5px 10px;border-radius:8px;pointer-events:none}
+
+/* ── 杨康平顶底监控：KPI + 指标表 + 趋势图 ── */
+.sec-grid>.tb-wide{grid-column:1/-1}
+.tb-kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(148px,1fr));gap:10px}
+.tb-k{background:#0e131b;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.tb-k span{display:block;font-size:11px;color:var(--tx3)}
+.tb-k b{display:block;margin-top:4px;font-size:17px;font-variant-numeric:tabular-nums}
+.tb-k b.sm{font-size:13px;font-weight:500;line-height:1.45}
+.tb-charts{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.tb-c{min-width:0}
+.tb-c h5{margin:0 0 4px;font-size:11.5px;font-weight:500;color:var(--tx2)}
+.tb-c h5 em{font-style:normal;color:var(--tx3);font-weight:400}
+.tb-c .chart{height:auto}
+.tb-flag{display:inline-block;padding:1px 7px;border-radius:10px;font-size:10.5px;
+  border:1px solid var(--line);color:var(--tx3);white-space:nowrap}
+.tb-flag.on{color:var(--up);border-color:rgba(255,77,94,.45);background:rgba(255,77,94,.08)}
+.tb-flag.warn{color:var(--mid);border-color:rgba(224,163,62,.45);background:rgba(224,163,62,.08)}
+.tb-num{font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* ── 窄屏（安卓手机）：内嵌窗口与图库收敛，模块单列不挤压 ── */
+@media(max-width:900px){
+  .emb-frame{height:min(62vh,720px);min-height:420px}
+  .emb-head a.btn{margin-left:0}
+  .gal-wrap{padding:12px 12px 14px;margin:16px 0 22px}
+  .pk-hd .note{margin-left:0;max-width:100%;white-space:normal;overflow:visible}
+}
+@media(max-width:480px){
+  .shots,.gal-grid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:9px}
+  .gal-grid.big{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+  .shot img,.gal-card img{height:150px}
+  .gal-grid.big .gal-card img{height:190px}
+  .excerpt li,.pk-sum,.picks-note{font-size:11.5px}
+}
 """
 
 # 内嵌入口：https 父页面里 iframe 指向 http 会被浏览器当混合内容拦掉，
@@ -566,6 +603,8 @@ def _find_images(task_dir: str, limit: Optional[int] = None,
     found: List[Tuple[float, int, str]] = []
 
     def _add(fp: str) -> None:
+        if SENSITIVE_IMG.search(os.path.basename(fp)):
+            return
         try:
             stt = os.stat(fp)
         except OSError:
@@ -1089,6 +1128,14 @@ PICK_CSS = """
 .pk-kv th{text-align:left;font-weight:400;color:var(--tx3);width:110px;
   padding:5px 10px 5px 0;border-bottom:1px solid rgba(255,255,255,.05);vertical-align:top}
 .pk-kv td{color:var(--tx);padding:5px 0;border-bottom:1px solid rgba(255,255,255,.05)}
+
+/* 表格容器：窄屏内部横向滚动，整页不被表格撑宽（安卓 390 实测溢出 598px 的根因） */
+.pk-tbwrap{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
+@media(max-width:760px){
+  .pk-tb{min-width:600px;font-size:11.5px}
+  .pk-tb .rs{font-size:11px;line-height:1.5}
+  .pk-tb .rk{width:22px}
+}
 """
 
 
@@ -1124,14 +1171,15 @@ def _pick_table(picks: List[Dict], limit: int = 30,
             '<tr><td class="rk">%d</td><td class="nmc">%s</td><td class="cd">%s</td>'
             '<td>%s</td><td class="sc">%s</td><td class="rs">%s</td></tr>'
             % (i, name_html, html.escape(code), html.escape(ind), sc_txt, rcell))
-    return ('<table class="pk-tb"><thead><tr><th></th><th>名称</th><th>代码</th>'
+    return ('<div class="pk-tbwrap"><table class="pk-tb"><thead><tr><th></th>'
+            '<th>名称</th><th>代码</th>'
             '<th>行业</th><th>分数</th><th>理由 / 标签</th></tr></thead>'
-            '<tbody>%s</tbody></table>' % "".join(rows))
+            '<tbody>%s</tbody></table></div>' % "".join(rows))
 
 
 PICK_PAGE_TMPL = """<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>__TITLE__</title>
 <style>__CSS__</style>
 </head><body><div class="wrap">
@@ -1371,6 +1419,338 @@ def _pick_summary(picks: List[Dict], n: int = 6) -> str:
     return "、".join(bits) + more
 
 
+# ════════════════════════════════════════════════════════════════
+# 杨康平顶底监控（12 条底部红线 + 7 条顶部信号）
+#
+# 数据与任务完全同源：任务库 ``topbottom_daily``（vix_history.db）里存的是
+# 每天跑完的 payload；库里还没落当天时，用任务输出的 ``yangkangping_*.json``
+# 兜底。页面只读、不重算，口径与任务 emit 一致。
+# ════════════════════════════════════════════════════════════════
+TB_DB = (os.environ.get("TOP_BOTTOM_DB")
+         or os.path.expanduser("~/.local/share/cozedb/vix_history.db"))
+TB_JSON_DIR = (os.environ.get("YANGKANGPING_OUT_DIR")
+               or "/Coze/Drive/蓁宝/所有对话/主对话/output")
+
+# 指标顺序 / 名称 / 数据说明 / 小数位 / 单位
+TB_REDLINE_ORDER = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12", "13")
+TB_REDLINE_META = {
+    "1": ("中证1000 VIX > 35", "中证1000 股指期权链自算 VIX", 2, ""),
+    "2": ("融资余额 < 2.45 万亿", "两融余额", 4, " 万亿"),
+    "3": ("IM 贴水 < -160 点", "IM 主力基差", 2, " 点"),
+    "4": ("近 15 日大阴线 ≥ 3 根", "大阴线根数", 0, " 根"),
+    "5": ("缩量→放量形态", "形态检测", 0, ""),
+    "6": ("大小盘比 MAX > 90% 分位", "沪深300 / 中证1000 比价", 4, ""),
+    "7": ("CPI 通缩 / MLF 收缩", "CPI 同比", 2, " %"),
+    "8": ("IM 点位 < 6600", "IM 主力合约", 1, " 点"),
+    "9": ("科创50 < 1250", "科创50 指数", 1, " 点"),
+    "11": ("PCR 达标（≥3 个指数 > 80% 分位）", "高 PCR 指数数", 0, " 个"),
+    "12": ("科技板块深度回撤", "H30184 距 120 日高回撤", 1, " %"),
+    "13": ("宽基资金流 3 月新高/新低", "宽基资金流信号", 0, ""),
+}
+TB_TOP_ORDER = ("1", "2", "3", "4", "5", "6", "7")
+TB_TOP_META = {
+    "1": ("IM-IC 价差 > 550 点", "IM-IC 价差", 1, " 点"),
+    "2": ("Vol PCR 偏低（≥3 个 < 20% 分位）", "低 PCR 指数数", 0, " 个"),
+    "3": ("基差异常升水（>90% 分位）", "IF / IC / IM 基差 5 日变化", None, ""),
+    "4": ("PE 分位极高（中证1000）", "中证1000 PE 5 年分位", None, " %"),
+    "5": ("连续大阳 + 量能衰减", "大阳线根数", 0, " 根"),
+    "6": ("融资余额高位", "两融余额 / 250 日分位", None, ""),
+    "7": ("自算 VIX 极高（>90% 分位）", "300ETF 期权链自算 VIX", 2, ""),
+}
+TB_COLORS = ("#4a9eff", "#e0a33e", "#ff4d5e", "#9b7bff",
+             "#22c55e", "#d97757", "#5ec8d8", "#c2a14d")
+
+
+def _tb_isnum(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _tb_date(x) -> str:
+    """``20261202`` / ``2026-12-02`` / ``2026/12/02`` → ``2026-12-02``"""
+    d = re.sub(r"\D", "", str(x or ""))
+    if len(d) < 8:
+        return ""
+    return "%s-%s-%s" % (d[:4], d[4:6], d[6:8])
+
+
+def _tb_load() -> List[Dict]:
+    """按交易日合并任务库与 JSON 输出（库优先，JSON 只补库中没有的日子）。"""
+    out: Dict[str, Dict] = {}
+
+    def _add(date, p, row=None) -> None:
+        if not isinstance(p, dict):
+            p = {}
+        d = _tb_date(date or p.get("trade_date"))
+        if not d or d in out:
+            return
+        combined = p.get("combined") if isinstance(p.get("combined"), dict) else {}
+        rs = p.get("redline_summary") if isinstance(p.get("redline_summary"), dict) else {}
+        ts = p.get("top_summary") if isinstance(p.get("top_summary"), dict) else {}
+        rl = p.get("redlines") if isinstance(p.get("redlines"), dict) else {}
+        tp = p.get("top_signals") if isinstance(p.get("top_signals"), dict) else {}
+
+        def _pick(a, b):
+            return a if _tb_isnum(a) else (b if _tb_isnum(b) else None)
+
+        def _cnt(trig, avail, sigs):
+            t = _pick(trig, sum(1 for x in sigs.values()
+                                if isinstance(x, dict) and x.get("triggered")))
+            a = _pick(avail, sum(1 for x in sigs.values()
+                                 if isinstance(x, dict) and x.get("has_data")))
+            return t or 0, a or 0
+
+        rt, ra = _cnt(rs.get("triggered_count"), rs.get("available_count"), rl)
+        tt, ta = _cnt(ts.get("triggered_count"), ts.get("available_count"), tp)
+        out[d] = {
+            "date": d,
+            "bottom": _pick(combined.get("bottom_score"), (row or {}).get("bottom_score")),
+            "top": _pick(combined.get("top_score"), (row or {}).get("top_score")),
+            "verdict": str(combined.get("verdict") or ""),
+            "red": rl, "tops": tp,
+            "red_trig": rt, "red_avail": ra,
+            "top_trig": tt, "top_avail": ta,
+            "pos": str(rs.get("position_advice") or ""),
+            "pos_emoji": str(rs.get("position_emoji") or ""),
+            "level": str(ts.get("level_name") or ""),
+            "level_emoji": str(ts.get("level_emoji") or ""),
+        }
+
+    # 1) 任务库 topbottom_daily
+    if os.path.isfile(TB_DB):
+        try:
+            import sqlite3
+            con = sqlite3.connect("file:%s?mode=ro" % TB_DB, uri=True, timeout=5)
+            con.row_factory = sqlite3.Row
+            for r in con.execute(
+                    "SELECT trade_date,bottom_score,top_score,redline_triggered,"
+                    "redline_available,top_triggered,top_total,payload "
+                    "FROM topbottom_daily ORDER BY trade_date"):
+                row = dict(r)
+                p = row.pop("payload", None)
+                if isinstance(p, (str, bytes)):
+                    try:
+                        p = json.loads(p)
+                    except ValueError:
+                        p = {}
+                if isinstance(p, dict) and p:
+                    p.setdefault("trade_date", row.get("trade_date"))
+                    _add(row.get("trade_date"), p, row)
+                else:                     # payload 坏了也至少保住汇总数
+                    _add(row.get("trade_date"), {}, row)
+            con.close()
+        except Exception as e:            # noqa: BLE001 库不可读不拖垮整页
+            print("[build_private] topbottom 读库失败: %s" % e, file=sys.stderr)
+
+    # 2) 任务 JSON 输出兜底（库里还没落的日子，例如当天 14:40 才写库）
+    try:
+        files = sorted(glob.glob(os.path.join(TB_JSON_DIR, "yangkangping_*.json")))
+    except Exception:                     # noqa: BLE001
+        files = []
+    for fp in files[-120:]:
+        try:
+            p = json.load(open(fp, encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        _add(p.get("trade_date"), p)
+    return [out[k] for k in sorted(out)]
+
+
+def _tb_fmt_value(kind: str, idx: str, d: Dict) -> str:
+    if not isinstance(d, dict) or not d.get("has_data"):
+        return '<span class="na">无数据</span>'
+    v = d.get("value")
+    if kind == "top" and idx == "6" and not _tb_isnum(v):
+        mv = d.get("margin_value")
+        if _tb_isnum(mv):
+            s = "%.4f 万亿" % mv
+            pct = d.get("margin_pct_250")
+            if _tb_isnum(pct):
+                s += " · 250日分位%.0f%%" % (pct * 100)
+            return s
+    if kind == "top" and idx == "4" and _tb_isnum(v) and abs(v) <= 1.5:
+        return "%.1f%%" % (v * 100)
+    if _tb_isnum(v):
+        dec = TB_TOP_META[idx][2] if kind == "top" else TB_REDLINE_META[idx][2]
+        unit = TB_TOP_META[idx][3] if kind == "top" else TB_REDLINE_META[idx][3]
+        return ("%." + str(int(dec or 0)) + "f") % v + (unit or "")
+    if isinstance(v, str) and v:
+        return html.escape(v[:48])
+    return '<span class="na">—</span>'
+
+
+def _tb_ind_value(kind: str, idx: str, d: Dict):
+    """趋势图用的数值；取不到就返回 None。"""
+    v = (d or {}).get("value")
+    if kind == "top" and idx == "6" and not _tb_isnum(v):
+        v = (d or {}).get("margin_value")
+    if kind == "top" and idx == "4" and _tb_isnum(v) and abs(v) <= 1.5:
+        v = v * 100.0
+    return float(v) if _tb_isnum(v) else None
+
+
+def _tb_series(rows: List[Dict], getter) -> List[Dict]:
+    s = []
+    for r in rows:
+        v = getter(r)
+        if _tb_isnum(v):
+            s.append({"obs_date": r["date"], "value_num": float(v),
+                      "quality": "ok"})
+    return s
+
+
+def _tb_table(kind: str, latest: Dict) -> str:
+    if kind == "top":
+        order, metas, data, title = (TB_TOP_ORDER, TB_TOP_META, latest["tops"],
+                                     "顶部信号（7 条）")
+        note = "顶部信号触发越多，越接近顶部区域、越需要警惕追高。"
+        flag = 'tb-flag warn'
+    else:
+        order, metas, data, title = (TB_REDLINE_ORDER, TB_REDLINE_META,
+                                     latest["red"], "底部红线（12 条）")
+        note = "底部红线触发越多，越接近底部区域；分母是当天有数据的条数。"
+        flag = 'tb-flag on'
+    body = []
+    for i in order:
+        d = data.get(i) if isinstance(data, dict) else None
+        d = d if isinstance(d, dict) else {}
+        nm, sub, _dec, _unit = metas[i]
+        detail = str(d.get("detail") or "")
+        if len(detail) > 170:
+            detail = detail[:168] + "…"
+        if d.get("triggered"):
+            st = '<span class="%s">● 触发</span>' % flag
+        elif d.get("has_data"):
+            st = '<span class="na">—</span>'
+        else:
+            st = '<span class="tb-flag">无数据</span>'
+        body.append(
+            '<tr><td><b>%s. %s</b><div class="sm">%s%s</div></td>'
+            '<td class="tb-num">%s</td><td>%s</td></tr>'
+            % (html.escape(i), html.escape(nm), html.escape(sub),
+               (" · " + html.escape(detail)) if detail else "",
+               _tb_fmt_value(kind, i, d), st))
+    return ('<div class="blk tb-wide"><h4>%s</h4>'
+            '<div style="overflow:auto"><table class="mod-tab">'
+            '<thead><tr><th>指标</th><th class="nw">当前值</th>'
+            '<th class="nw">状态</th></tr></thead><tbody>%s</tbody></table></div>'
+            '<p class="note">%s</p></div>'
+            % (html.escape(title), "".join(body), note))
+
+
+def _tb_charts(kind: str, rows: List[Dict]) -> Tuple[str, List[Tuple]]:
+    """把一组指标画成趋势图；纯信号型指标改画触发状态（1=触发）。"""
+    order, metas = ((TB_TOP_ORDER, TB_TOP_META) if kind == "top"
+                    else (TB_REDLINE_ORDER, TB_REDLINE_META))
+    key = "tops" if kind == "top" else "red"
+    cards: List[str] = []
+    regs: List[Tuple] = []
+    for n, i in enumerate(order):
+        nm, _sub, _dec, unit = metas[i]
+
+        def _get(r, i=i):
+            d = (r.get(key) or {}).get(i)
+            if not isinstance(d, dict) or not d.get("has_data"):
+                return None
+            return _tb_ind_value(kind, i, d)
+
+        srows = _tb_series(rows, _get)
+        distinct = len({round(p["value_num"], 6) for p in srows})
+        suffix = ""
+        if distinct < 2:                       # 信号型：没有可比数值就画触发状态
+            def _trig(r, i=i):
+                d = (r.get(key) or {}).get(i)
+                if not isinstance(d, dict) or not d.get("has_data"):
+                    return None
+                return 1 if d.get("triggered") else 0
+            srows = _tb_series(rows, _trig)
+            suffix = "（触发=1）"
+        if len(srows) < 3:
+            cards.append('<div class="tb-c"><h5>%s</h5>'
+                         '<div class="note">数据点不足，暂不绘图</div></div>'
+                         % html.escape(nm))
+            continue
+        cid = "tb_%s_%s" % (kind, i)
+        color = TB_COLORS[n % len(TB_COLORS)]
+        cards.append('<div class="tb-c"><h5>%s <em>%s</em></h5>'
+                     '<div class="chart" id="%s"></div></div>'
+                     % (html.escape(nm), html.escape(suffix), cid))
+        regs.append((cid, srows, nm + suffix, color, unit, 2))
+    return "".join(cards), regs
+
+
+def _topbottom_section() -> Tuple[str, str, List[Tuple]]:
+    """私有页的「杨康平顶底监控」板块；没数据就返回空，不占位。"""
+    rows = _tb_load()
+    if not rows:
+        return "", "", []
+    latest = rows[-1]
+    regs: List[Tuple] = []
+
+    def _cnt_series(key: str):
+        return _tb_series(rows, lambda r: r.get(key))
+
+    agg = [
+        ("tb_bscore", _cnt_series("bottom"), "底部得分", "#4a9eff", "", 0),
+        ("tb_tscore", _cnt_series("top"), "顶部得分", "#ff4d5e", "", 0),
+        ("tb_redcnt", _cnt_series("red_trig"), "底部红线触发数", "#e0a33e", " 条", 0),
+        ("tb_topcnt", _cnt_series("top_trig"), "顶部信号触发数", "#9b7bff", " 条", 0),
+    ]
+    agg_cards = []
+    for cid, srows, nm, color, unit, dec in agg:
+        if len(srows) < 3:
+            continue
+        regs.append((cid, srows, nm, color, unit, dec))
+        agg_cards.append('<div class="tb-c"><h5>%s <em>%s</em></h5>'
+                         '<div class="chart" id="%s"></div></div>' % (nm, unit, cid))
+
+    kpi = [
+        ("数据日", html.escape(latest["date"]), ""),
+        ("底部得分", "—" if latest["bottom"] is None else "%.0f" % latest["bottom"], ""),
+        ("顶部得分", "—" if latest["top"] is None else "%.0f" % latest["top"], ""),
+        ("底部红线", "%d / %d 条" % (latest["red_trig"], latest["red_avail"]), ""),
+        ("顶部信号", "%d / %d 条" % (latest["top_trig"], latest["top_avail"]), ""),
+        ("仓位建议", (latest["pos_emoji"] + " " + latest["pos"]).strip() or "—", "sm"),
+        ("顶部级别", (latest["level_emoji"] + " " + latest["level"]).strip() or "—", "sm"),
+    ]
+    kpi_html = "".join('<div class="tb-k"><span>%s</span><b class="%s">%s</b></div>'
+                       % (k, c, v) for k, v, c in kpi)
+    verdict = latest["verdict"]
+    v_html = ""
+    if verdict:
+        v_html = ('<p class="note">综合判断：<b>%s</b></p>' % html.escape(verdict))
+
+    red_charts, red_regs = _tb_charts("red", rows)
+    top_charts, top_regs = _tb_charts("top", rows)
+    regs.extend(red_regs)
+    regs.extend(top_regs)
+
+    cards = [
+        '<div class="blk tb-wide"><h4>今日总览 <em>%s</em></h4>'
+        '<div class="tb-kpi">%s</div>%s</div>' % (html.escape(latest["date"]), kpi_html, v_html),
+        _tb_table("red", latest),
+        _tb_table("top", latest),
+        ('<div class="blk tb-wide"><h4>综合得分与触发数趋势</h4>'
+         '<div class="tb-charts">%s</div></div>'
+         % ("".join(agg_cards) or '<p class="note">数据点不足，暂不绘图</p>')),
+        ('<div class="blk tb-wide"><h4>底部红线 · 各指标变化</h4>'
+         '<div class="tb-charts">%s</div></div>' % red_charts),
+        ('<div class="blk tb-wide"><h4>顶部信号 · 各指标变化</h4>'
+         '<div class="tb-charts">%s</div>'
+         '<p class="note">信号型指标（形态 / 资金流 / 基差升水）没有连续可比数值时，'
+         '趋势图画的是触发状态：1=当天触发，0=未触发。</p></div>' % top_charts),
+    ]
+    block = ('<div class="sec-wrap" data-sec="p_topbottom" id="p_topbottom">'
+             '<div class="sec-head"><span class="sec-num">顶底</span>'
+             '<div><h2>杨康平顶底监控</h2>'
+             '<p>12 条底部红线 + 7 条顶部信号，逐条给出当前值与历史趋势；'
+             '数据取自任务库 topbottom_daily 与任务 JSON 输出，与任务同源</p></div>'
+             '<span class="sec-obs">%d 个指标 · %d 张趋势图</span></div>'
+             '<div class="sec-grid">%s</div></div>'
+             % (len(TB_REDLINE_ORDER) + len(TB_TOP_ORDER), len(regs), "".join(cards)))
+    nav = '<a href="#p_topbottom">顶底监控</a>'
+    return nav, block, regs
+
+
 def build_private(out_path: str, with_images: bool = True,
                   max_images: int = 0,
                   assets: Optional[str] = None,
@@ -1385,6 +1765,7 @@ def build_private(out_path: str, with_images: bool = True,
     series = _series_for(ws)
     # 标红基准：非最新指标的观测日在指标行尾用红框显示（与公开页同一套判定）
     B.mark_stale_refs(latest)
+    B.reset_fresh_stats()        # #223 复用公开页的汇总计数（私有页同样展示）
 
     page_dir = os.path.dirname(os.path.abspath(out_path))
     assets_root = assets or os.path.join(page_dir, "assets", "private")
@@ -1433,6 +1814,19 @@ def build_private(out_path: str, with_images: bool = True,
                 if _lg:
                     cards.append(_lg)
                 cards.append(_pick_block(w, _task_root(w), page_dir))
+                # 2026-12-01：选股算法自己声明的指标（wyckoff 的吸筹/过闸/入选计数、
+                # longxia 的行业层口径等）原先在 pick 板块无处渲染 —— 库里有值、页面看不见。
+                # 有 metrics 声明才出卡，无声明不占位；charts 一并注册，和普通板块同口径。
+                if w.get("metrics"):
+                    _blk, _charts = B.render_registered_model(w, latest, series)
+                    if "blk mini" not in _blk:
+                        cards.append(_blk)
+                        for _cid, _key, _nm, _color, _unit, _dec in (_charts or []):
+                            _js = B.chart_payload(_cid, series.get(_key) or [], _nm,
+                                                  _color, unit=_unit, dec=_dec)
+                            if _js:
+                                n_chart += 1
+                                scripts_js.append(_js)
                 if with_report:
                     ex = _excerpt_html(w)
                     if ex:
@@ -1480,6 +1874,18 @@ def build_private(out_path: str, with_images: bool = True,
                html.escape(m.get("title") or sec), html.escape(m.get("sub") or ""),
                len(items), "".join(cards)))
 
+    # 杨康平顶底监控：独立数据源（任务库 / 任务 JSON），不依附某个私有任务卡片
+    _tb_nav, _tb_block, _tb_regs = _topbottom_section()
+    if _tb_nav:
+        nav.append(_tb_nav)
+        blocks.append(_tb_block)
+        for _cid, _srows, _nm, _color, _unit, _dec in _tb_regs:
+            _js = B.chart_payload(_cid, _srows, _nm, _color,
+                                  unit=_unit, dec=_dec)
+            if _js:
+                n_chart += 1
+                scripts_js.append(_js)
+
     n_with = sum(1 for w in ws if w.get("metrics"))
     if _emb_block:
         blocks.append(_emb_block)
@@ -1497,7 +1903,7 @@ def build_private(out_path: str, with_images: bool = True,
 
     head = (
         '<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n'
-        '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
+        '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">\n'
         '<title>Private Tasks · 私有任务展示区</title>\n<style>'
         + B.CSS + PRIVATE_CSS + PICK_CSS + FCD.CSS +
         '</style>\n</head>\n<body>\n<div class="wrap">\n\n'
@@ -1514,6 +1920,7 @@ def build_private(out_path: str, with_images: bool = True,
         '    <div><b>' + str(n_page) + '</b><span>完整页面</span></div>\n'
         '    <div><b><a href="index.html">公开看板 →</a></b><span>另一套页面</span></div>\n'
         '  </div>\n' + gal_btn + '</header>\n\n'
+        + B._FRESH_SUMMARY_MARK + '\n'
         '<div class="fresh-bar">数据新鲜度：私有任务最新观测日 <b>' + html.escape(str(asof)) + '</b>。'
         '带 <em class="stale">历史 YYYY-MM-DD</em> 标记的数值<b>不是最新</b> —— 按各指标频率判定，'
         '旧值回填/估算值一律标红。没有指标的卡片是任务尚未跑出数值（跑一次后自动回填）。'
@@ -1543,6 +1950,10 @@ def build_private(out_path: str, with_images: bool = True,
           "\n".join(scripts_js)) if scripts_js else "") +
         '</body>\n</html>\n'
     )
+
+    # #223：整页拼完后回填汇总条（NA 需按实际字符计数）
+    head = head.replace(B._FRESH_SUMMARY_MARK,
+                        B.fresh_summary_html(asof, head.count('<span class="na">')), 1)
 
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(head)

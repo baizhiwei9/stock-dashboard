@@ -3,6 +3,7 @@
   "title": "pmi 出口 月度展望报告推送",
   "desc": "PMI 出口展望",
   "section": "macro",
+  "chart": "profit_mix.png",
   "metrics": [
     {
       "key": "macro.pmi.manu",
@@ -65,7 +66,8 @@
       "sec": "MACRO.PMI",
       "name": "最大拉动分项贡献",
       "unit": "%",
-      "dec": 2
+      "dec": 2,
+      "note": "官方权重口径 wᵢΔᵢ÷ΔPMI；>100% 表示当月 ΔPMI 过小、被单一分项放大，只表主拉动方向、不表量级"
     },
     {
       "key": "macro.pmi.max_mom",
@@ -75,49 +77,49 @@
       "dec": 2
     },
     {
-      "key": "macro.pmi.manu",
-      "sec": "",
-      "name": "macro.pmi.manu"
+      "key": "pmi_export.profit_outlook.cum_yoy",
+      "sec": "CN.MACRO",
+      "name": "规上工业利润累计同比",
+      "unit": "%",
+      "dec": 1
     },
     {
-      "key": "macro.pmi.production",
-      "sec": "",
-      "name": "macro.pmi.production"
+      "key": "pmi_export.profit_outlook.opm",
+      "sec": "CN.MACRO",
+      "name": "营业收入利润率",
+      "unit": "%",
+      "dec": 2
     },
     {
-      "key": "macro.pmi.new_orders",
-      "sec": "",
-      "name": "macro.pmi.new_orders"
+      "key": "pmi_export.profit_outlook.share.up.cur",
+      "sec": "CN.MACRO",
+      "name": "上游利润占比",
+      "unit": "%",
+      "dec": 2,
+      "note": "采矿+原料"
     },
     {
-      "key": "macro.pmi.new_export",
-      "sec": "",
-      "name": "macro.pmi.new_export"
+      "key": "pmi_export.profit_outlook.share.mid.cur",
+      "sec": "CN.MACRO",
+      "name": "中游利润占比",
+      "unit": "%",
+      "dec": 2,
+      "note": "装备制造"
     },
     {
-      "key": "macro.pmi.input_price",
-      "sec": "",
-      "name": "macro.pmi.input_price"
+      "key": "pmi_export.profit_outlook.share.down.cur",
+      "sec": "CN.MACRO",
+      "name": "下游利润占比",
+      "unit": "%",
+      "dec": 2,
+      "note": "消费制造"
     },
     {
-      "key": "macro.pmi.output_price",
-      "sec": "",
-      "name": "macro.pmi.output_price"
-    },
-    {
-      "key": "macro.pmi.svc_new_orders",
-      "sec": "",
-      "name": "macro.pmi.svc_new_orders"
-    },
-    {
-      "key": "macro.pmi.cons_new_orders",
-      "sec": "",
-      "name": "macro.pmi.cons_new_orders"
-    },
-    {
-      "key": "macro.pmi.max_mom",
-      "sec": "",
-      "name": "macro.pmi.max_mom"
+      "key": "pmi_export.profit_outlook.new_order",
+      "sec": "CN.MACRO",
+      "name": "制造业新订单",
+      "unit": "",
+      "dec": 1
     }
   ],
   "sched": {

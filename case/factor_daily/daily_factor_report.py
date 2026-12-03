@@ -6,6 +6,7 @@ import sys, os, json, argparse, requests, smtplib, ssl, subprocess
 from datetime import datetime, timedelta
 from email.header import Header
 from email.mime.multipart import MIMEMultipart
+from email.mime.image import MIMEImage
 from email.mime.text import MIMEText
 from email.utils import formataddr, formatdate
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -316,6 +317,44 @@ def _indicator_tag(value: float, indicator: str) -> str:
     return ''
 
 
+def index_stance(result: dict) -> str:
+    """三态判断：三项全过=看多；综合评分<0.5=看空；其余=中性。
+
+    未通过「三项全过」只说明当前不适合追多，不等于看空——尤其当综合评分
+    仍在 0.5 以上（质量至少「一般」）时，短期反弹中不应给出看空结论。
+    """
+    if result.get('passed'):
+        return '看多'
+    if result.get('composite', 0) < 0.5:
+        return '看空'
+    return '中性'
+
+
+def _stance_style(stance: str):
+    """三态 → (标签, 颜色)。"""
+    if stance == '看多':
+        return '📈 看多', '#52c41a'
+    if stance == '看空':
+        return '📉 看空', '#f5222d'
+    return '➖ 中性', '#8c8c8c'
+
+
+def _split_by_stance(results: list):
+    """按三态拆分结果，跳过取数失败的指数。"""
+    bullish, neutral, bearish = [], [], []
+    for r in results:
+        if 'error' in r:
+            continue
+        stance = index_stance(r)
+        if stance == '看多':
+            bullish.append(r)
+        elif stance == '看空':
+            bearish.append(r)
+        else:
+            neutral.append(r)
+    return bullish, neutral, bearish
+
+
 def generate_report(results: list, report_date: str) -> str:
     """生成精简文本报告"""
     lines = []
@@ -323,8 +362,7 @@ def generate_report(results: list, report_date: str) -> str:
     lines.append("")
 
     # === 总结（放在最前面）===
-    bullish = [r for r in results if r.get('passed') and 'error' not in r]
-    bearish = [r for r in results if not r.get('passed') and 'error' not in r]
+    bullish, neutral, bearish = _split_by_stance(results)
 
     lines.append("## 📋 总结")
     lines.append("")
@@ -332,6 +370,10 @@ def generate_report(results: list, report_date: str) -> str:
         lines.append(f"- **📈 看多** ({len(bullish)}个): {', '.join(r['name'] for r in bullish)}")
     else:
         lines.append("- **📈 看多**: 无")
+    if neutral:
+        lines.append(f"- **➖ 中性** ({len(neutral)}个): {', '.join(r['name'] for r in neutral)}")
+    else:
+        lines.append("- **➖ 中性**: 无")
     if bearish:
         lines.append(f"- **📉 看空** ({len(bearish)}个): {', '.join(r['name'] for r in bearish)}")
     else:
@@ -348,8 +390,8 @@ def generate_report(results: list, report_date: str) -> str:
             lines.append("")
             continue
 
-        status = '📈 看多' if r['passed'] else '📉 看空'
-        lines.append(f"## {r['name']} ({r['code']})  收盘 {r['close']}  {r['trend']}")
+        status, _ = _stance_style(index_stance(r))
+        lines.append(f"## {r['name']} ({r['code']})  收盘 {r['close']}  5日趋势 {r['trend']}")
         lines.append(f"- 综合评分: **{r['composite']:.3f}** | 质量: {r['quality']} | {status}")
 
         oc_tag = _indicator_tag(r['outside_capital'], 'outside_capital')
@@ -360,14 +402,23 @@ def generate_report(results: list, report_date: str) -> str:
         lines.append("")
 
     # 总体判断
-    passed_count = sum(1 for r in results if r.get('passed'))
+    bull_n, neu_n, bear_n = len(bullish), len(neutral), len(bearish)
+    total_n = bull_n + neu_n + bear_n
     lines.append("---")
-    if passed_count == len(results):
-        lines.append(f"**总体判断**: 全部 {len(results)} 个指数看多，市场环境良好。")
-    elif passed_count >= 1:
-        lines.append(f"**总体判断**: {passed_count}看多 / {len(results)-passed_count}看空，市场分化，注意仓位控制。")
+    if total_n and bear_n == total_n:
+        lines.append(f"**总体判断**: 全部 {total_n} 个指数看空，市场环境偏弱，建议观望或轻仓。")
+    elif total_n and bull_n == total_n:
+        lines.append(f"**总体判断**: 全部 {total_n} 个指数看多，市场环境良好。")
+    elif bull_n >= 1:
+        lines.append(f"**总体判断**: {bull_n}看多 / {neu_n}中性 / {bear_n}看空，市场分化，注意仓位控制。")
     else:
-        lines.append(f"**总体判断**: 全部 {len(results)} 个指数看空，市场环境偏弱，建议观望或轻仓。")
+        if bear_n == 0:
+            lines.append(f"**总体判断**: 全部 {neu_n} 个指数中性：资金面暂不支持追多，但也不是看空，建议等回调缩量、套牢盘消化后再加仓。")
+        else:
+            lines.append(f"**总体判断**: {neu_n}中性 / {bear_n}看空，资金面偏弱但未形成全面看空，建议控制仓位、等回调确认。")
+        if neu_n and all(r.get('trend') == '↑' for r in neutral):
+            lines.append("")
+            lines.append("> 中性指数短期趋势全部向上，但上方套牢盘仍重：属于反弹修复，不是趋势反转，追高需谨慎。")
 
     # 指标说明卡片
     lines.append("")
@@ -391,20 +442,23 @@ def generate_report(results: list, report_date: str) -> str:
     lines.append("> **怎么用**: 数值越高，筹码分布越均匀，行情运行更健康。低于0.4说明筹码扎堆在某个价位，一旦跌破容易引发恐慌踩踏。")
     lines.append("")
     lines.append("**综合评分** = 0.35×场外资金 + 0.35×套牢盘稀少 + 0.30×筹码分散")
-    lines.append("> 三项都 ≥0.4 为看多，否则看空。综合评分越高，大盘资金面越健康。")
+    lines.append("> 三项都 ≥0.4 为看多；未全过但综合评分 ≥0.5 为中性（只是不适合追多，不等于看空）；综合评分 <0.5 为看空。")
 
     return '\n'.join(lines)
 
 def send_consolidated_email(results: list, report_date: str):
     """
-    当 2 个以上指数看多或看空时，发送邮件提醒。
-    """
-    bullish = [r for r in results if r.get('passed') and 'error' not in r]
-    bearish = [r for r in results if not r.get('passed') and 'error' not in r]
+    当 2 个以上指数同向看多或看空时，发送邮件提醒。
 
-    # 至少 2 个指数同方向才发
+    中性（未通过「三项全过」但综合评分仍 ≥0.5）不参与触发：它表示当前
+    不适合追多，不是看空。只有真实的看空共识（综合评分 <0.5）或看多共识才发信。
+    """
+    bullish, neutral, bearish = _split_by_stance(results)
+
+    # 至少 2 个指数同方向（看多 / 看空）才发；中性一律不触发
     if len(bullish) < 2 and len(bearish) < 2:
-        print("未触发邮件提醒（不足2个指数同方向）")
+        print(f"未触发邮件提醒（看多 {len(bullish)} / 看空 {len(bearish)}，"
+              f"不足2个同向；中性 {len(neutral)} 个）")
         return
 
     # 判断主要方向
@@ -419,18 +473,27 @@ def send_consolidated_email(results: list, report_date: str):
 
     subject = f"{direction}提醒 | {len(indices)}个指数资金面一致 | {report_date} | 来自于 coze.claude"
 
+    # 机器名（DataHub 通知库口径：扣子 / NAS / DuMate）：正文标注，标题由发信库兜底加
+    machine = ''
+    try:
+        from data_hub.notify import source as _notify_source
+        machine = _notify_source.machine_name()
+    except Exception as e:  # noqa: BLE001
+        print(f"[机器名] 获取失败: {e}")
+
     # 构建 HTML
     rows = []
     for r in results:
         if 'error' in r:
             continue
-        tag = '📈 看多' if r.get('passed') else '📉 看空'
+        tag, tag_color = _stance_style(index_stance(r))
         rows.append(f"""
         <tr>
           <td style='padding:8px 14px;border-bottom:1px solid #f0f0f0;font-weight:bold;'>{r['name']}</td>
-          <td style='padding:8px 14px;border-bottom:1px solid #f0f0f0;color:{"#52c41a" if r.get("passed") else "#f5222d"};font-weight:bold;'>{tag}</td>
+          <td style='padding:8px 14px;border-bottom:1px solid #f0f0f0;color:{tag_color};font-weight:bold;'>{tag}</td>
           <td style='padding:8px 14px;border-bottom:1px solid #f0f0f0;'>{r['composite']:.3f}</td>
           <td style='padding:8px 14px;border-bottom:1px solid #f0f0f0;'>{r['close']}</td>
+          <td style='padding:8px 14px;border-bottom:1px solid #f0f0f0;'>{r.get('trend', '→')}</td>
           <td style='padding:8px 14px;border-bottom:1px solid #f0f0f0;'>场外{r['outside_capital']:.2f} / 套牢{r['trapped_chips']:.2f} / 分散{r['chip_dispersion']:.2f}</td>
         </tr>""")
 
@@ -438,11 +501,13 @@ def send_consolidated_email(results: list, report_date: str):
     <div style='max-width:600px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;margin:0 auto;'>
       <div style='background:{color};color:#fff;padding:18px 22px;border-radius:10px 10px 0 0;'>
         <h2 style='margin:0;font-size:20px;'>A股大盘资金面 — {direction}提醒</h2>
-        <p style='margin:6px 0 0;opacity:0.85;font-size:13px;'>{report_date} | 来自于 coze.claude</p>
+        <p style='margin:6px 0 0;opacity:0.85;font-size:13px;'>{report_date} | 来自于 coze.claude{f' · {machine}' if machine else ''}</p>
       </div>
       <div style='background:#fff;border:1px solid #e8e8e8;border-radius:0 0 10px 10px;padding:0;'>
         <div style='padding:14px 18px;background:#fafafa;border-bottom:1px solid #f0f0f0;'>
           <strong>📈 看多 ({len(bullish)}个):</strong> {', '.join(r['name'] for r in bullish) if bullish else '无'}
+          <br>
+          <strong>➖ 中性 ({len(neutral)}个):</strong> {', '.join(r['name'] for r in neutral) if neutral else '无'}
           <br>
           <strong>📉 看空 ({len(bearish)}个):</strong> {', '.join(r['name'] for r in bearish) if bearish else '无'}
         </div>
@@ -452,34 +517,41 @@ def send_consolidated_email(results: list, report_date: str):
             <th style='padding:8px 14px;text-align:left;font-size:13px;color:#888;border-bottom:1px solid #e8e8e8;'>判断</th>
             <th style='padding:8px 14px;text-align:left;font-size:13px;color:#888;border-bottom:1px solid #e8e8e8;'>评分</th>
             <th style='padding:8px 14px;text-align:left;font-size:13px;color:#888;border-bottom:1px solid #e8e8e8;'>收盘</th>
+            <th style='padding:8px 14px;text-align:left;font-size:13px;color:#888;border-bottom:1px solid #e8e8e8;'>5日趋势</th>
             <th style='padding:8px 14px;text-align:left;font-size:13px;color:#888;border-bottom:1px solid #e8e8e8;'>三项因子</th>
           </tr>
           {''.join(rows)}
         </table>
         <div style='padding:14px 18px;background:#fafafa;border-radius:0 0 10px 10px;font-size:12px;color:#888;'>
-          综合评分 = 0.35×场外资金 + 0.35×套牢盘稀少 + 0.30×筹码分散，三项均≥0.4 为看多
+          综合评分 = 0.35×场外资金 + 0.35×套牢盘稀少 + 0.30×筹码分散；三项均≥0.4 为看多，未全过但评分≥0.5 为中性，评分&lt;0.5 为看空
           <br><em style='color:#999;'>来自于 coze.claude</em>
         </div>
       </div>
     </div>
     """
 
-    msg = MIMEMultipart("alternative")
-    msg["From"] = formataddr((str(Header("资金面日报", "utf-8")), SMTP_USER))
-    msg["To"] = EMAIL_TO
-    msg["Subject"] = Header(subject, "utf-8")
-    msg["Date"] = formatdate()
-    msg.attach(MIMEText(html, "html", "utf-8"))
-
+    # 统一邮件出口：机器名 + 图片由通知库保证（有飞书图就用它，没有就摘要卡）
+    plain = [f"{direction}提醒 {report_date}",
+             f"看多 {len(bullish)} 个 / 中性 {len(neutral)} 个 / 看空 {len(bearish)} 个"]
+    for r in results:
+        if 'error' in r:
+            continue
+        plain.append("%s %s 评分%.3f 收盘%s" % (
+            r['name'], index_stance(r), r['composite'], r['close']))
+    lib = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "_lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
     try:
-        ctx = ssl.create_default_context()
-        server = smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=ctx, timeout=30)
-        server.login(SMTP_USER, SMTP_PASS)
-        server.sendmail(SMTP_USER, [EMAIL_TO], msg.as_string())
-        server.quit()
-        print(f"✓ 邮件提醒已发送: {direction} ({len(indices)}个指数)")
-    except Exception as e:
+        import mail_exit
+        ok, msg = mail_exit.send(subject, body="\n".join(plain), body_html=html,
+                                 task="factor_daily")
+    except Exception as e:                                   # noqa: BLE001
         print(f"✗ 邮件发送失败: {e}")
+        return
+    if ok:
+        print(f"✓ 邮件提醒已发送: {direction} ({len(indices)}个指数)")
+    else:
+        print(f"✗ 邮件发送失败: {msg}")
 
 
 def send_to_feishu(report_content):
@@ -582,7 +654,7 @@ def main():
 
     send_to_feishu(report)
 
-    # 2个以上指数看多或看空时发邮件提醒
+    # 2个以上指数同向看多/看空时发邮件提醒（中性不触发）
     send_consolidated_email(results, report_date)
 
 

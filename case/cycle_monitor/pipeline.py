@@ -120,7 +120,29 @@ def emit(ctx):
     try:
         n = _ingest(ctx, conn)
         pts = casedb.read_latest(conn, KEYS)
+        # 2026-12-01：页面按 task.json 声明的 (key, sec) 读库，而库里 cycle.* 的
+        # security_id 一直是空串 → 23 格恒空。这里把声明里的分组 sec 挂回点位，
+        # publish.normalize 会据此写成 security_id，页面才读得到。
+        _sec = _sec_map(ctx)
+        for p in pts:
+            if not p.get("sec"):
+                p["sec"] = _sec.get(p.get("key"), "")
         ctx.log("入库 %d 行，读库输出 %d 条指标" % (n, len(pts)))
         return pts
     finally:
         conn.close()
+
+
+def _sec_map(ctx) -> dict:
+    """task.json 里 metrics 的 key → 声明分组 sec（CYCLE.PHASE / CREDIT / STOCK）。"""
+    import json
+    try:
+        with open(os.path.join(ctx.dir, "task.json"), encoding="utf-8") as f:
+            ms = (json.load(f) or {}).get("metrics") or []
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for m in ms:
+        if isinstance(m, dict) and m.get("key"):
+            out[m["key"]] = (m.get("sec") or "").strip()
+    return out

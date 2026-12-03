@@ -54,34 +54,17 @@ def send_mail(subject, markdown_body, img_path=None, inline_img=True):
     Returns:
         bool
     """
+    lib = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "_lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
     try:
-        cmd = [DWS_CLI, "mail", "message", "send",
-               "--from", EMAIL_FROM,
-               "--to", EMAIL_TO,
-               "--subject", subject]
-        body = markdown_body
-        if img_path and inline_img:
-            fname = os.path.basename(img_path)
-            # 先图后文：图片占位符放在正文最前面，紧跟换行
-            body = f"图表如下（先图后文）：\n\n[inline:{fname}]\n\n{markdown_body}"
-            cmd += ["--inline-attachment", img_path]
-        # 注意：正文必须以 LF 换行传递，禁止 \r\n
-        cmd += ["--content", body, "--format", "json"]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-        out = (proc.stdout or "").strip()
-        # dws 成功返回形如 {"success": true, "result": {...messageId...}}，success 为布尔值
-        try:
-            resp = json.loads(out)
-            if isinstance(resp, dict) and resp.get("success") is True:
-                return True
-        except (json.JSONDecodeError, ValueError):
-            if '"success": "true"' in out or '"success":"true"' in out:
-                return True
-        print(f"[邮件] dws 返回异常: {(proc.stderr or '').strip()[:300] or out[:300]}")
+        import mail_exit
+        # 飞书用的那张汇总图原样给邮件；没有图时通知库自动画摘要卡
+        ok, msg = mail_exit.send(subject, body=markdown_body,
+                                 images=[img_path] if (img_path and inline_img) else None,
+                                 task="tech_consensus_daily")
+    except Exception as e:                                   # noqa: BLE001
+        print(f"[邮件] 统一出口不可用: {e}")
         return False
-    except FileNotFoundError:
-        print(f"[邮件] dws CLI 不存在: {DWS_CLI}")
-        return False
-    except Exception as e:  # noqa: BLE001
-        print(f"[邮件] dws 调用失败: {e}")
-        return False
+    print(f"[邮件] {'已发' if ok else '失败'}: {msg}")
+    return ok

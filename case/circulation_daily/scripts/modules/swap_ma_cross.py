@@ -292,6 +292,21 @@ def _meaning(kind: str) -> str:
 
 
 def send_email(subject: str, body: str) -> bool:
+    # 2026-12-03 统一邮件出口：机器名 + 图片（飞书图优先，无图用摘要卡）
+    try:
+        import os as _os, sys as _sys
+        _lib = _os.path.abspath(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../../..', "_lib"))
+        if _lib not in _sys.path:
+            _sys.path.insert(0, _lib)
+        import mail_exit as _mail_exit
+        _r = _mail_exit.send(subject, body=body, body_html="", images=None, task='swap_ma_cross')
+        _ok = _r[0] if isinstance(_r, tuple) else bool(_r)
+        if _ok:
+            return _ok
+        print("[邮件] 统一出口未成功，回落原通道：", _r[1] if isinstance(_r, tuple) else _r)
+    except Exception as _e:
+        print("[邮件] 统一出口不可用，回落原通道：", str(_e)[:120])
+
     import smtplib
     from email.header import Header
     from email.mime.text import MIMEText
