@@ -65,13 +65,26 @@ def _hub_conf() -> dict:
     return {}
 
 
+def _secrets_center() -> dict:
+    """仓外 secrets.json 的 center 段（与飞书凭据同一份，值不进仓库）。"""
+    try:
+        import app_secrets
+        sec = app_secrets.section("center")
+        return sec if isinstance(sec, dict) else {}
+    except Exception:                                          # noqa: BLE001
+        return {}
+
+
 def _cfg(key: str, default: str = "") -> str:
-    """取值优先级：环境变量 > case/_lib/ingest.conf > Dashboard config/ingest.json > 内置默认。"""
+    """取值优先级：环境变量 > ingest.conf > secrets.center > config/ingest.json > 默认。"""
     v = os.environ.get(key)
     if v:
         return v.strip()
     short = key.replace("DASH_INGEST_", "").lower()
     v = _conf().get(short)
+    if v not in (None, ""):
+        return str(v).strip()
+    v = _secrets_center().get(short)
     if v not in (None, ""):
         return str(v).strip()
     v = _hub_conf().get(short)

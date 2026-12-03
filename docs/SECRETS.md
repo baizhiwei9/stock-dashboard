@@ -34,6 +34,12 @@
 | `fred.api_key` | 否 | FRED API key（美债信用利差；缺省走无 key CSV）。 |
 | `treasury.client_id` | 否 | 美财政部回购结果 API 的 client_id（缺省跳过回购明细）。 |
 | `treasury.client_secret` | 否 | 同上，client_secret。 |
+| `center.url` | 否 | 看板中心（Async Dashboard Server）地址。客户端写数据、`ingest_forward` 转发、传 HTML 报告都用它；环境变量 `ASYNC_DASHBOARD_URL` / `ASYNC_DASHBOARD_CENTER` / `DASH_INGEST_URL` 可覆盖。 |
+| `center.token` | 否 | 中心 admin token（`POST /api` 与 `/api/v1/*` 共用）。中心与客户端填**同一份**；不进代码、不进仓库。 |
+| `center.password` | 否 | 看板页面口令（只挡读）。本机预览可弱一点，公网必须换强口令。 |
+| `center.dashboard_url` | 否 | 看板页面地址（给报告里的链接用，可选）。 |
+| `center.client_id` | 否 | 客户端 ID（走密钥制时用，每个 client 自己的，不共用 token）。 |
+| `center.client_secret` | 否 | 客户端密钥（签发时只显示一次）。 |
 | `alert.webhook` | 否 | 任务失败/告警 webhook。 |
 
 ## 飞书群目标（chat_id）
