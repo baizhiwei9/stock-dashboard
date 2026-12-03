@@ -58,6 +58,27 @@ def test_sections_and_tasks_scanned():
     assert "stock" in keys
     assert isinstance(A.tasks(), list)
 
+def test_dash_token_env_then_local_config(tmp_path, monkeypatch):
+    """写接口 token：环境变量优先，其次本地 config 的 dashboard_token。"""
+    monkeypatch.delenv("ASYNC_DASHBOARD_TOKEN", raising=False)
+    conf = tmp_path / "dash.json"
+    conf.write_text(json.dumps({"dashboard_token": "654321"}), encoding="utf-8")
+    monkeypatch.setenv("ASYNC_DASHBOARD_CONF", str(conf))
+    assert A._dash_token() == "654321"
+    monkeypatch.setenv("ASYNC_DASHBOARD_TOKEN", "env-token")
+    assert A._dash_token() == "env-token"
+
+
+def test_build_dashboard_uses_local_token(tmp_path, monkeypatch):
+    pytest.importorskip("async_dashboard")
+    monkeypatch.delenv("ASYNC_DASHBOARD_TOKEN", raising=False)
+    conf = tmp_path / "dash.json"
+    conf.write_text(json.dumps({"dashboard_token": "654321"}), encoding="utf-8")
+    monkeypatch.setenv("ASYNC_DASHBOARD_CONF", str(conf))
+    d = A.build_dashboard(storage="memory", role="distributed", server_id="nas")
+    assert d.token == "654321"
+
+
 def test_center_html_renders_limit():
     """中心 tab：日更显示 N/2，分钟级显示不限次。"""
     h = A.center_html({"clients": [
