@@ -25,7 +25,7 @@ CASE_DIR = os.path.dirname(HERE)
 ROOT = os.path.dirname(CASE_DIR)
 
 SECTIONS = ("stock", "watch", "pick", "futures", "realestate", "macro",
-            "liquidity", "bond", "option", "risk", "modules")
+            "liquidity", "bond", "option", "risk", "modules", "macro_bond")
 # watch=自选股、pick=选股：只在私有页出图的两个板块（公开页只取 visibility=public，
 # 这里加白名单不会让它们跑到公开页去）。
 # 没写 section / section_domain 的私有任务不丢，归到「未分板块」（私有页专用）。
@@ -40,7 +40,11 @@ VISIBILITIES = ("public", "private")
 VISIBILITY_ALIASES = {"internal": "private"}
 # 私有任务的 section_domain 可能超出面板 Tab（如 credit 落在债券信用下），统一映射。
 # 与 build_private.py 的板块顺序保持一个源：新增别名只改这里，不要在两处平行维护。
-SECTION_ALIAS = {"credit": "bond", "credit_spread": "bond", "macro_watch": "macro"}
+# macro_bond：2026-12 起看板侧统一口径（precious-task #238 / async_dashboard_adapter
+# 的 5 大板块归并）会把 task.json 的 section 写成 macro_bond；本页仍按旧 10 板块渲染，
+# 所以把它映射回 bond，既不丢任务、也不改现有分栏。
+SECTION_ALIAS = {"credit": "bond", "credit_spread": "bond", "macro_watch": "macro",
+                 "macro_bond": "bond"}
 RUNNER = os.path.join(HERE, "runner.py")
 
 
