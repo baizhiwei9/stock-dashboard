@@ -110,7 +110,8 @@ def _task_freq(key: str) -> str:
     判据：case/<key>/task.json 的 sched.at。一天多个时间点（>2 次）视为分钟级，
     其余（单点、月更、周更）一律日更。读不到配置按日更处理（保守）。
     """
-    root = os.environ.get("DASHBOARD_ROOT") or "/root/work/stock-dashboard"
+    root = (os.environ.get("DASHBOARD_ROOT")
+            or os.path.dirname(os.path.dirname(HERE)))
     try:
         with open(os.path.join(root, "case", key, "task.json"), encoding="utf-8") as f:
             sc = (json.load(f) or {}).get("sched") or {}
