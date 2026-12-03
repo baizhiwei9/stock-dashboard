@@ -94,8 +94,10 @@ JOBS = [
     dict(name='中美信用压力周报', log='.cache/credit_monitor_cron.log',
          sched='周日 10:00', max_age_h=200, slots=[('sun', '10:00')],
          note='检查 bin/credit_monitor.py 与 market.db 取数'),
+    # 实际排程以 case/wealth_monitor/task.json + crontab.txt 为准：20:15 开跑（原写 20:05
+    # 是迁移前的旧时间，会让 20:15 那次跑完后仍被判「错过 20:05」——2026-12-04 对齐）。
     dict(name='银行理财/中债MA20监测', log='.cache/wealth_monitor_daily.log',
-         sched='工作日 20:00', max_age_h=96, slots=[('weekday', '20:05')],
+         sched='工作日 20:15', max_age_h=96, slots=[('weekday', '20:15')],
          note='含中债新综合 MA20 方向转斜预警，挂了等于债券预警全瞎'),
     dict(name='market.db 流动性采集', log='.cache/marketdb_cron.log',
          sched='工作日 12:16 / 08:25 / 每月1·15号10:20', max_age_h=96,
@@ -118,6 +120,11 @@ JOBS = [
          sched='工作日 20:25（跑完约 21:15）', max_age_h=96,
          slots=[('weekday', '20:25')], tol_h=3, err_scan=True,
          note='超预算/取数卡住会导致不推送；查 .cache/market_tech_cron.log 尾部 Traceback'),
+    # 2026-12-04 新增：wealth_monitor 的「利率还有没有下降空间」要读 term_premium
+    # 的 out/payload.json；这个任务曾建了却**从没挂过 crontab**，页面那格永远是「暂缺」。
+    dict(name='国债期限溢价日报', log='.cache/term_premium_cron.log',
+         sched='工作日 08:35', max_age_h=96, slots=[('weekday', '08:35')], tol_h=2,
+         note='挂了 → wealth_monitor 的期限溢价一节会退化成「暂缺」（不拿旧值顶）'),
 
     # ---- 告警链路本身（2026-11-27 新增）----
     # ⚠️ 日志 mtime 只能证明「跑了」，不能证明「数据是新的」。
