@@ -1,49 +1,44 @@
 # -*- coding: utf-8 -*-
-"""feishu_push —— case 任务侧统一的飞书投递入口（2026-11-30）
+"""feishu_push —— case 任务侧统一的飞书投递入口。
 
-背景
-────
-各任务目录历史上各带一份 ``feishu_push.py``，接口互不相同（有的只有
-``send_report``，有的只有 webhook 文本）。迁仓/换机后 ``case/_lib`` 里没有同名
-文件，``from feishu_push import push_card_to_feishu`` 在 import 阶段就失败——
-dashboard 侧第一批 11 个任务是这么挂的。
+口径（2026-12 起）：**发送只有一份实现**——``data_hub.notify.feishu``
+（lark-cli → 自定义机器人 webhook → 自建应用 tenant_access_token 三路回退），
+本模块不再自带 token / URL / requests 调用，只做三件本地的事：
 
-这里在 ``case/_lib`` 放一份统一实现，接口覆盖各任务实际用到的调用：
-    push_card_to_feishu(card_dict=..., chat_id=None)
-    push_to_feishu(text=..., chat_id=None)
-    markdown_to_card(md, title=None)
-    _extract_title_from_content(content)
-    send_report(img_path, header, markdown)     # 图文：先图后文
+1. 把任务侧的调用习惯（``push_card_to_feishu`` / ``push_to_feishu`` /
+   ``send_report`` 等）翻译成 datahub 的调用；
+2. 拼装本任务的**配置差异**（目标群 chat_id 覆盖、旧 secrets 字段回退）；
+3. 渲染卡片（Markdown → 飞书 interactive 卡片）。
 
-凭据统一走 ``feishu_creds``（secrets.json，仓外）。**没有凭据时不抛异常、不发
-消息，打印一行说明并返回 False** —— 取数与落库不该因为「没配推送」整体失败。
+凭据来源：``data_hub.notify`` 配置（NOTIFY_CONFIG / ``~/.config/dumate/notify.json``
+/ 仓库 notify.json / 环境变量）优先，缺字段回退 ``feishu_creds``（secrets.json）。
+
+**投递失败不抛异常**：打印一行说明并返回 False —— 取数与落库不该因为「没配推送」
+或「群 ID 不对」整体失败。
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
-
-import requests
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-try:
+try:                                              # 统一通知库（发送实现所在）
+    from data_hub import notify as _notify
+    from data_hub.notify import feishu as _fs
+except Exception:                                 # noqa: BLE001
+    _notify = None
+    _fs = None
+
+try:                                              # 旧 secrets.json（回退用）
     import feishu_creds as _fc
-except Exception:                                            # noqa: BLE001
+except Exception:                                 # noqa: BLE001
     _fc = None
 
-_TOKEN_URL = "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal"
-_MSG_URL = "https://open.feishu.cn/open-apis/im/v1/messages"
-_IMAGE_URL = "https://open.feishu.cn/open-apis/im/v1/images"
-
-
-def _creds():
-    if _fc is None:
-        return "", "", "", ""
-    return (_fc.APP_ID or "", _fc.APP_SECRET or "",
-            _fc.WEBHOOK_URL or "", _fc.CHAT_ID or "")
+_KEYS = ("app_id", "app_secret", "webhook_url", "chat_id")
 
 
 def _noop(reason: str) -> bool:
@@ -51,50 +46,53 @@ def _noop(reason: str) -> bool:
     return False
 
 
-def _tenant_token(app_id: str, app_secret: str) -> str:
-    r = requests.post(_TOKEN_URL, json={"app_id": app_id, "app_secret": app_secret},
-                      timeout=30)
-    d = r.json()
-    if d.get("code") != 0:
-        raise RuntimeError("飞书 token 获取失败: %s" % d.get("msg"))
-    return d["tenant_access_token"]
+def _legacy_creds() -> dict:
+    if _fc is None:
+        return {}
+    return {"app_id": _fc.APP_ID or "", "app_secret": _fc.APP_SECRET or "",
+            "webhook_url": _fc.WEBHOOK_URL or "", "chat_id": _fc.CHAT_ID or ""}
 
 
-def _send_app(token: str, chat_id: str, msg_type: str, content: dict) -> bool:
-    import json as _json
-    r = requests.post(
-        _MSG_URL + "?receive_id_type=chat_id",
-        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
-        json={"receive_id": chat_id, "msg_type": msg_type,
-              "content": _json.dumps(content, ensure_ascii=False)},
-        timeout=30,
-    )
-    d = r.json()
-    if d.get("code") not in (0, None):
-        raise RuntimeError("飞书消息发送失败: %s" % d.get("msg"))
-    return True
+def _cfg(chat_id=None) -> dict:
+    """datahub 配置 + 本任务差异（chat_id 覆盖、旧 secrets 补空字段）。"""
+    try:
+        base = dict(_notify.load()) if _notify is not None else {}
+    except Exception:                             # noqa: BLE001
+        base = {}
+    feishu = dict(base.get("feishu") or {})
+    if chat_id:
+        feishu["chat_id"] = str(chat_id).strip()
+    if not (feishu.get("app_id") or feishu.get("webhook_url") or feishu.get("lark_cli")):
+        for k, v in _legacy_creds().items():
+            if v and not feishu.get(k):
+                feishu[k] = v
+    base["feishu"] = feishu
+    return base
 
 
-def _send_webhook(webhook: str, payload: dict) -> bool:
-    r = requests.post(webhook, json=payload,
-                      headers={"Content-Type": "application/json"}, timeout=30)
-    d = r.json()
-    if d.get("code") not in (0, None) and d.get("StatusCode") not in (0, None):
-        raise RuntimeError("飞书 webhook 推送失败: %s" % (d.get("msg") or d.get("StatusMessage")))
-    return True
+def _channel_ok(cfg: dict) -> bool:
+    """有没有可用通道（与 datahub 发送口径一致）。"""
+    if _fs is not None:
+        f = cfg.get("feishu") or {}
+        cli = _fs.resolve_lark_cli(cfg)
+        has_target = bool(f.get("chat_id") or f.get("open_id"))
+        return bool(f.get("webhook_url")
+                    or (f.get("app_id") and f.get("app_secret") and has_target)
+                    or (cli and has_target))
+    return False
 
 
-def _resolve_target(chat_id=None):
-    """返回 (模式, 目标, 凭据)。模式 = 'app' / 'webhook' / ''。"""
-    app_id, app_secret, webhook, default_chat = _creds()
-    chat = (chat_id or default_chat or "").strip()
-    if app_id and app_secret and chat:
-        return "app", chat, (app_id, app_secret)
-    if webhook:
-        return "webhook", webhook, None
-    return "", "", None
+def ready() -> tuple:
+    """推送通道是否就绪：``(ok, 说明)``，供 runner 启动预检。"""
+    if _notify is None:
+        return (False, "data_hub.notify 不可用：发送实现缺失")
+    try:
+        return _notify.routing.ready()
+    except Exception as exc:                      # noqa: BLE001
+        return (False, "读取通知配置失败：%s" % exc)
 
 
+# ── 渲染（本地职责）────────────────────────────────────────────────
 def markdown_to_card(md: str, title=None) -> dict:
     """Markdown → 飞书 interactive 卡片 dict。"""
     head = title or _extract_title_from_content(md) or "报告"
@@ -114,58 +112,56 @@ def _extract_title_from_content(content: str) -> str:
     return ""
 
 
+# ── 发送（统一实现）────────────────────────────────────────────────
 def push_card_to_feishu(card_dict: dict, chat_id=None) -> bool:
-    """发交互式卡片。card_dict 既可以是整卡，也可以是 {"card": {...}} 包装。
-
-    2026-11-30：**投递失败不抛异常**，只打印并返回 False。取数与落库不该因为
-    「飞书凭据失效/群 ID 不对/接口报 invalid param」整体失败 —— 之前
-    circulation_daily 就是被这一行 RuntimeError 中断在 fetch 阶段。
-    """
+    """发交互式卡片。card_dict 既可以是整卡，也可以是 ``{"card": {...}}`` 包装。"""
     if not isinstance(card_dict, dict):
         return _noop("card_dict 不是 dict")
     card = card_dict.get("card") if "card" in card_dict else card_dict
+    cfg = _cfg(chat_id)
+    if not _channel_ok(cfg):
+        return _noop("未配置飞书通道（app_id/app_secret/chat_id、webhook_url 或 lark-cli）")
     try:
-        mode, target, cred = _resolve_target(chat_id)
-        if mode == "app":
-            tk = _tenant_token(*cred)
-            return _send_app(tk, target, "interactive", card)
-        if mode == "webhook":
-            return _send_webhook(target, {"msg_type": "interactive", "card": card})
-        return _noop("未配置飞书凭据（app_id/app_secret/chat_id 或 webhook）")
+        ok, msg = _fs.send_feishu_card(card, cfg, prefer_app=True)
+        if not ok:
+            print("[feishu_push] 卡片未发出去：%s" % str(msg)[:160], flush=True)
+        return bool(ok)
     except Exception as e:                                   # noqa: BLE001
         print("[feishu_push] 卡片推送失败，已忽略：%s" % str(e)[:160], flush=True)
         return False
 
 
 def push_to_feishu(text: str, chat_id=None) -> bool:
-    """发纯文本消息（失败不抛异常，只返回 False）。"""
+    """发纯文本消息（失败不抛异常，只返回 False）。
+
+    datahub 的文本接口是「标题 + 正文」，这里按第一个空行拆一次：首段当标题，
+    其余当正文，视觉上与直接发整段文本一致。
+    """
     if not (text or "").strip():
         return _noop("文本为空")
+    cfg = _cfg(chat_id)
+    if not _channel_ok(cfg):
+        return _noop("未配置飞书通道（app_id/app_secret/chat_id、webhook_url 或 lark-cli）")
+    head, _, body = text.partition("\n\n")
     try:
-        mode, target, cred = _resolve_target(chat_id)
-        if mode == "app":
-            tk = _tenant_token(*cred)
-            return _send_app(tk, target, "text", {"text": text})
-        if mode == "webhook":
-            return _send_webhook(target, {"msg_type": "text", "content": {"text": text}})
-        return _noop("未配置飞书凭据（app_id/app_secret/chat_id 或 webhook）")
+        ok, msg = _fs.send_feishu(head.strip(), body or "", cfg)
+        if not ok:
+            print("[feishu_push] 文本未发出去：%s" % str(msg)[:160], flush=True)
+        return bool(ok)
     except Exception as e:                                   # noqa: BLE001
         print("[feishu_push] 文本推送失败，已忽略：%s" % str(e)[:160], flush=True)
         return False
 
 
-def upload_image(token: str, img_path: str) -> str:
-    with open(img_path, "rb") as f:
-        r = requests.post(
-            _IMAGE_URL,
-            headers={"Authorization": "Bearer " + token},
-            files={"image": (os.path.basename(img_path), f, "image/png")},
-            data={"image_type": "message"}, timeout=60,
-        )
-    d = r.json()
-    if d.get("code") != 0:
-        raise RuntimeError("图片上传失败: %s" % d.get("msg"))
-    return d["data"]["image_key"]
+def upload_image(token: str = "", img_path: str = "") -> str:
+    """兼容旧签名（token 已不再需要，内部用应用身份上传）。返回 image_key 或空串。"""
+    if _fs is None or not img_path:
+        return ""
+    try:
+        return _fs.upload_image(str(img_path), (_cfg().get("feishu") or {})) or ""
+    except Exception as e:                                   # noqa: BLE001
+        print("[feishu_push] 图片上传失败：%s" % str(e)[:160], flush=True)
+        return ""
 
 
 def _chunk_markdown(markdown: str, limit: int = 3500):
@@ -183,37 +179,27 @@ def _chunk_markdown(markdown: str, limit: int = 3500):
 
 
 def send_report(img_path: str, header: str, markdown: str) -> bool:
-    """图文投递：先发图片卡，再发文字卡（长文按段拆，每条都带消息头）。"""
-    mode, target, cred = _resolve_target()
-    if mode == "":
-        return _noop("未配置飞书凭据（app_id/app_secret/chat_id 或 webhook）")
-    if mode == "webhook":
-        # webhook 模式发不了图片，退化成纯文本卡
-        for seg in _chunk_markdown(markdown):
-            push_to_feishu(header + "\n\n" + seg)
-        return True
-    tk = _tenant_token(*cred)
-    key = upload_image(tk, img_path)
-    _send_app(tk, target, "interactive", {
-        "config": {"wide_screen_mode": True},
-        "header": {"template": "blue",
-                   "title": {"tag": "plain_text", "content": str(header)[:100]}},
-        "elements": [{"tag": "img", "img_key": key,
-                      "alt": {"tag": "plain_text", "content": str(header)[:50]}}],
-    })
+    """图文投递：先把图嵌进首张卡片，再按段发文字卡（每条都带消息头）。"""
+    cfg = _cfg()
+    if not _channel_ok(cfg):
+        return _noop("未配置飞书通道（app_id/app_secret/chat_id、webhook_url 或 lark-cli）")
+    feishu = cfg.get("feishu") or {}
+    ok_all = True
+    if img_path and os.path.exists(str(img_path)) and feishu.get("app_id") and feishu.get("app_secret"):
+        try:
+            card, _note = _fs.attach_images_to_card(markdown_to_card("", header),
+                                                   feishu, [str(img_path)])
+            ok0, msg0 = _fs.send_feishu_card(card, cfg, prefer_app=True)
+            if not ok0:
+                print("[feishu_push] 图卡未发出去：%s" % str(msg0)[:160], flush=True)
+            ok_all = bool(ok0)
+        except Exception as e:                               # noqa: BLE001
+            print("[feishu_push] 图片发送失败，改发文字：%s" % str(e)[:160], flush=True)
     for seg in _chunk_markdown(markdown):
-        _send_app(tk, target, "interactive", markdown_to_card(seg, header))
-    return True
+        ok_all = push_card_to_feishu(markdown_to_card(seg, header)) and ok_all
+    return ok_all
 
-# ──────────────────────────────────────────────────────────────────────
-# 2026-12-01：补齐两个被多个任务调用、但共享模块里没有的入口
-#   push_image_to_feishu        —— 单图投递（cycle_monitor / oil_monitor /
-#                                  circulation_daily 都在用）
-#   push_report_full_to_feishu  —— 整份 md 报告全文投递，表格先转成文本行
-#                                  （避免 lark_md 把 |管道符| 表格渲染成乱码）
-# 两个入口都遵守本模块既有约定：**投递失败不抛异常**，只打印并返回 False，
-# 取数/落库不因推送失败整体失败。
-# ──────────────────────────────────────────────────────────────────────
+
 def _md_tables_to_text(md: str) -> str:
     """把 markdown 表格块转成「a ｜ b ｜ c」文本行，其余原样保留。"""
     out, buf = [], []
@@ -238,23 +224,18 @@ def _md_tables_to_text(md: str) -> str:
 
 
 def push_image_to_feishu(img_path: str, chat_id=None) -> bool:
-    """发单张图片卡片。失败不抛异常，返回 False。"""
+    """发单张图片消息。失败不抛异常，返回 False。"""
     if not img_path or not os.path.exists(str(img_path)):
         return _noop("图片不存在：%s" % img_path)
+    cfg = _cfg(chat_id)
+    feishu = cfg.get("feishu") or {}
+    if not (feishu.get("app_id") and feishu.get("app_secret")):
+        return _noop("发图需要自建应用身份（app_id/app_secret）")
     try:
-        mode, target, cred = _resolve_target(chat_id)
-        if mode == "":
-            return _noop("未配置飞书凭据（app_id/app_secret/chat_id 或 webhook）")
-        if mode == "webhook":
-            return _noop("webhook 模式不支持发图")
-        tk = _tenant_token(*cred)
-        key = upload_image(tk, str(img_path))
-        return _send_app(tk, target, "interactive", {
-            "config": {"wide_screen_mode": True},
-            "elements": [{"tag": "img", "img_key": key,
-                          "alt": {"tag": "plain_text",
-                                  "content": os.path.basename(str(img_path))[:50]}}],
-        })
+        ok, msg = _fs.send_feishu_image([str(img_path)], feishu)
+        if not ok:
+            print("[feishu_push] 图片未发出去：%s" % str(msg)[:160], flush=True)
+        return bool(ok)
     except Exception as e:                                   # noqa: BLE001
         print("[feishu_push] 图片推送失败，已忽略：%s" % str(e)[:160], flush=True)
         return False
@@ -271,20 +252,16 @@ def push_report_full_to_feishu(report_path: str, chat_id=None) -> bool:
             return _noop("报告为空：%s" % report_path)
         txt = _md_tables_to_text(md)
         header = _extract_title_from_content(md) or os.path.basename(str(report_path))
-        mode, target, cred = _resolve_target(chat_id)
-        if mode == "":
-            return _noop("未配置飞书凭据（app_id/app_secret/chat_id 或 webhook）")
-        if mode == "webhook":
-            for seg in _chunk_markdown(txt):
-                if not push_to_feishu(header + "\n\n" + seg):
-                    return False
-            return True
-        tk = _tenant_token(*cred)
         ok = True
         for i, seg in enumerate(_chunk_markdown(txt)):
             title = header if i == 0 else "%s（续 %d）" % (header, i)
-            ok = _send_app(tk, target, "interactive", markdown_to_card(seg, title)) and ok
+            ok = push_card_to_feishu(markdown_to_card(seg, title), chat_id) and ok
         return ok
     except Exception as e:                                   # noqa: BLE001
         print("[feishu_push] 全文报告推送失败，已忽略：%s" % str(e)[:160], flush=True)
         return False
+
+
+__all__ = ["ready", "markdown_to_card", "push_card_to_feishu", "push_to_feishu",
+           "send_report", "push_image_to_feishu", "push_report_full_to_feishu",
+           "upload_image"]
