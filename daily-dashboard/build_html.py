@@ -352,6 +352,22 @@ def build_index():
         tb.append(block("潜在机会信号（%s）" % rd_,
                         table("", ["#", "信号"], opp_rows, numcols=(0,))))
 
+    # 风险/机会信号数量走势（2026-12-03）：只有表没有图，看不出信号密度在变多还是变少
+    _sc = {}
+    for _d, _e in C.execute("SELECT date, entity FROM facts WHERE domain='signal'"):
+        _k = "风险" if _e.startswith("风险") else "机会"
+        _sc.setdefault(_d, {"机会": 0, "风险": 0})[_k] += 1
+    _days = sorted(_sc)[-60:]
+    if _days:
+        lb, ss = merge([("机会信号（条）", "#3fb950", [(_d, _sc[_d]["机会"]) for _d in _days]),
+                        ("风险信号（条）", "#f85149", [(_d, _sc[_d]["风险"]) for _d in _days])])
+        chart("c-sig-cnt", "风险机会信号数量走势", lb, ss, 190, "f0", legend="l-c-sig-cnt")
+        ch.append(block("风险 / 机会信号数量（近 %d 个交易日）" % len(_days),
+                        '<div class="chart" id="c-sig-cnt"></div>'
+                        '<div class="legend" id="l-c-sig-cnt"></div>',
+                        "每天从「风险预测日报」解析出的风险/机会条目数。"
+                        "风险条数突然堆高=多个维度同时报警；机会条数堆高=多维度同时转好。"))
+
     return "".join(kp), "".join(ch), "".join(tb)
 
 
@@ -621,6 +637,19 @@ def build_cn():
                         table("利差极低位=宽松预期已被充分定价", ["指标", "最新", "日变动", "位置", "阶段"],
                               rows, numcols=(1, 2, 3))))
 
+    # HIBOR 期限结构走势（2026-12-03 加）：原来只有一张静态表，看不出利率在往上还是往下
+    items = [("HIBOR 1M", "#58a6ff", ser("hibor", "HIBOR1M", "利率_pct")),
+             ("HIBOR 3M", "#39d2c0", ser("hibor", "HIBOR3M", "利率_pct")),
+             ("HIBOR 12M", "#f85149", ser("hibor", "HIBOR12M", "利率_pct"))]
+    lb, ss = merge(items, last_n=120)
+    if lb:
+        chart("c-cn-hibor", "HIBOR 期限结构走势", lb, ss, 210, "f2", legend="l-c-cn-hibor")
+        ch.append(block("HIBOR 各期限走势（%）",
+                        '<div class="chart" id="c-cn-hibor"></div>'
+                        '<div class="legend" id="l-c-cn-hibor"></div>',
+                        "HIBOR 是香港银行间拆借利率，港股流动性的直接温度计。"
+                        "警戒线 3.0%，急升=港元流动性收紧/资金外流压力。"))
+
     rows = []
     for k in ("ON", "1M", "3M", "6M", "12M"):
         v = last_num("hibor", "HIBOR" + k, "利率_pct")
@@ -748,6 +777,18 @@ def build_score():
     ch.append(block("兴登堡指标（新高 / 新低家数）", '<div class="chart" id="c-sc-hb"></div><div class="legend" id="l-c-sc-hb"></div>',
                     "新高与新低同时放大且指数在 50 日均线下方=市场内部撕裂，是崩盘前兆信号。"))
 
+    # 三维择时多空家数走势（2026-12-03 加）：六维度投票分布，比只看当天评级有信息量
+    items = [("看多", "#3fb950", ser("timing", "综合", "看多数")),
+             ("中性", "#d29922", ser("timing", "综合", "中性数")),
+             ("看空", "#f85149", ser("timing", "综合", "看空数"))]
+    lb, ss = merge(items, last_n=60)
+    if lb:
+        chart("c-tm-cnt", "三维择时多空家数走势", lb, ss, 200, "f0", legend="l-c-tm-cnt")
+        ch.append(block("三维择时 · 看多 / 中性 / 看空家数",
+                        '<div class="chart" id="c-tm-cnt"></div>'
+                        '<div class="legend" id="l-c-tm-cnt"></div>',
+                        "六个维度每天投票的分布。看空家数连续占优=整体仓位该往下压。"))
+
     rows = []
     six = [("① ETF资金流",), ("② 市场拥挤度",), ("③ 期权情绪(PCR)",),
            ("④ 热门板块持仓",), ("⑤ 杠杆水平(两融)",), ("⑥ 量价关系",)]
@@ -843,6 +884,26 @@ def build_bond():
         tb.append(block("库存 / 信贷周期（%s）" % cd,
                         table("月频报告，最新一份 %s" % cd, ["周期", "当前状态", "本轮起始", "阶段起始", "研判"],
                               rows, numcols=(2, 3))))
+
+    # 热点概念热度趋势（2026-12-03 加）：只有一期 TOP20 表，看不出热度是升还是降
+    _agg = {}
+    for _d, _v in C.execute("SELECT date, value_num FROM facts WHERE domain='concept' "
+                            "AND metric='两周涨幅_pct' AND value_num IS NOT NULL "
+                            "ORDER BY date, value_num DESC"):
+        _agg.setdefault(_d, []).append(_v)
+    if len(_agg) >= 2:
+        _ds = sorted(_agg)
+        _t1 = [(_d, _agg[_d][0]) for _d in _ds]
+        _t10 = [(_d, sum(_agg[_d][:10]) / len(_agg[_d][:10])) for _d in _ds]
+        lb, ss = merge([("榜首概念两周涨幅", "#f85149", _t1),
+                        ("TOP10 平均涨幅", "#58a6ff", _t10)])
+        chart("c-cc-trend", "热点概念热度走势", lb, ss, 200, "f1",
+              legend="l-c-cc-trend", zero=True)
+        ch.append(block("热点概念热度趋势（%d 期）" % len(_ds),
+                        '<div class="chart" id="c-cc-trend"></div>'
+                        '<div class="legend" id="l-c-cc-trend"></div>',
+                        "每期「热点概念 TOP20」报告里榜首与 TOP10 的平均两周涨幅。"
+                        "榜首越飙=主线越集中；两条线一起塌=热点熄火、赚钱效应转弱。"))
 
     # 热点概念 TOP20（去个股）
     gd = last_date("concept")
@@ -1027,6 +1088,16 @@ def main():
                 ("liq_risk", "流动性风险偏好"), ("bond", "国债四因子"),
                 ("cycle", "库存信贷周期"), ("concept", "热点概念"),
                 ("struct_factor", "结构因子"), ("signal", "风险/机会信号")]
+    # 域 → 所在栏目（2026-12-03）：数据源状态表只给条数，内容藏在各 tab 里不好找，
+    # 给每行加个跳转，点一下直接切到对应栏目。
+    DOM_TAB = {"index": ("idx", "宽基指数风险"), "option": ("opt", "期权·偏度/VIX"),
+               "usd": ("usd", "美元环流"), "cn_liq": ("cn", "中国流动性"),
+               "swap": ("cn", "中国流动性"), "hibor": ("cn", "中国流动性"),
+               "jgb": ("cn", "中国流动性"), "margin": ("margin", "两融与杠杆"),
+               "timing": ("score", "择时与评分"), "liq_risk": ("score", "择时与评分"),
+               "bond": ("bond", "债市与周期"), "cycle": ("bond", "债市与周期"),
+               "concept": ("bond", "债市与周期"), "struct_factor": ("idx", "宽基指数风险"),
+               "signal": ("idx", "宽基指数风险")}
     # 正常更新节奏（交易日）：超过标黄，超过 2 倍标红
     DOM_SLA = {"index": 1, "option": 1, "usd": 1, "cn_liq": 1, "swap": 1,
                "hibor": 1, "jgb": 1, "margin": 2, "timing": 1, "liq_risk": 1,
@@ -1068,9 +1139,13 @@ def main():
         fresh_cls, fresh_txt = "bad", "数据截至 %s（落后 %d 日）" % (_imx, worst_lag)
 
     srctab = ('<table class="srctab"><thead><tr><th>数据源</th><th>最新日期</th>'
-              '<th>落后(交易日)</th><th>状态</th></tr></thead><tbody>'
-              + "".join('<tr><td>%s</td><td class="mono">%s</td><td class="mono">%s</td><td>%s</td></tr>'
-                        % (cn, mx, lag, st) for cn, mx, lag, st in st_rows)
+              '<th>落后(交易日)</th><th>状态</th><th>所在栏目</th></tr></thead><tbody>'
+              + "".join(
+                  '<tr><td>%s</td><td class="mono">%s</td><td class="mono">%s</td><td>%s</td>'
+                  '<td><a href="#panel-%s" class="domlink" data-goto="%s">%s →</a></td></tr>'
+                  % (cn, mx, lag, st, DOM_TAB.get(dm, ("idx", ""))[0],
+                     DOM_TAB.get(dm, ("idx", ""))[0], DOM_TAB.get(dm, ("idx", ""))[1])
+                  for (dm, cn), (_, mx, lag, st) in zip(ALL_DOMS, st_rows))
               + "</tbody></table>")
     alerts_html = ""
     if hard_alerts:
@@ -1134,6 +1209,12 @@ var tabs=[].slice.call(document.querySelectorAll('nav.tabs button'));
       else if(k==='Home') j=0;
       else if(k==='End') j=tabs.length-1;
       if(j>=0){ e.preventDefault(); activate(tabs[j],true); }
+    });
+  });
+  [].forEach.call(document.querySelectorAll('a.domlink'),function(a){
+    a.addEventListener('click',function(e){
+      var t=document.getElementById('tab-'+a.getAttribute('data-goto'));
+      if(t){ e.preventDefault(); activate(t,false); t.scrollIntoView({block:'center'}); }
     });
   });
 })();
