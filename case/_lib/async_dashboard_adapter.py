@@ -31,7 +31,8 @@
     ASYNC_DASHBOARD_DIR      框架仓库目录（默认找同级 ../async-dashboard）
     ASYNC_DASHBOARD_STATE    文件后端快照（默认 <root>/dashboard/state.json）
     ASYNC_DASHBOARD_URL      主 Server 写接口（设置后优先走网络）
-    ASYNC_DASHBOARD_TOKEN    写接口 token
+    ASYNC_DASHBOARD_TOKEN    写接口 token（也可写本地 config 的 dashboard_token）
+    ASYNC_DASHBOARD_CONF     本地配置 JSON 路径（默认读 config/async_dashboard.local.json、config/ingest.json）
     ASYNC_DASHBOARD_SERVER   本机节点名（默认主机名；主 Server 用 main）
     ASYNC_DASHBOARD_ROLE     main | distributed（默认 distributed）
 """
@@ -113,6 +114,25 @@ def _read_json(path: str, default=None):
             return json.load(f)
     except (OSError, ValueError):
         return default
+
+
+def _dash_conf() -> Dict[str, Any]:
+    """本地配置：先 ASYNC_DASHBOARD_CONF，再 config/ 下两份本地 JSON（都不入库）。"""
+    cands = [os.environ.get("ASYNC_DASHBOARD_CONF", ""),
+             os.path.join(ROOT, "config", "async_dashboard.local.json"),
+             os.path.join(ROOT, "config", "ingest.json")]
+    merged: Dict[str, Any] = {}
+    for path in cands:
+        got = _read_json(path, {}) if path else {}
+        if isinstance(got, dict):
+            for k, v in got.items():
+                merged.setdefault(k, v)
+    return merged
+
+
+def _dash_token() -> str:
+    """写接口 token：环境变量优先，其次本地配置的 dashboard_token。"""
+    return _cfg("ASYNC_DASHBOARD_TOKEN") or str(_dash_conf().get("dashboard_token") or "")
 
 
 def sections(root: str = "") -> List[Dict[str, Any]]:
@@ -372,7 +392,7 @@ def forward_after_publish(key: str, rows: List[Dict[str, Any]], timeout: float =
         if url:
             _load_framework()
             from async_dashboard.client import DashboardClient
-            client = DashboardClient(url, _cfg("ASYNC_DASHBOARD_TOKEN"),
+            client = DashboardClient(url, _dash_token(),
                                      timeout=timeout,
                                      server_id=_cfg("ASYNC_DASHBOARD_SERVER",
                                                     socket.gethostname()),
@@ -414,7 +434,7 @@ def build_dashboard(*, storage: str = "", role: str = "", server_id: str = "",
         role=role or _cfg("ASYNC_DASHBOARD_ROLE", "distributed"),
         server_id=server_id or _cfg("ASYNC_DASHBOARD_SERVER", socket.gethostname()),
         upstream=upstream or _cfg("ASYNC_DASHBOARD_URL"),
-        token=token or _cfg("ASYNC_DASHBOARD_TOKEN"),
+        token=token or _dash_token(),
         machine=_cfg("ASYNC_DASHBOARD_MACHINE", socket.gethostname()),
         client_id=_cfg("ASYNC_DASHBOARD_CLIENT_ID"),
         client_secret=_cfg("ASYNC_DASHBOARD_CLIENT_SECRET"),
