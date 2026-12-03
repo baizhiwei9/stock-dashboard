@@ -7,7 +7,8 @@
 
     板块        → 标签（tab）
     任务报告    → iframe 窗口（/files/<key>/out/report.html）
-    任务产图    → 图片窗口（/files/<key>/out/*.png）
+    任务产图    → 图片窗口：新框架存进 bundle（/files/bundles/<tab>/<key>/<图>），
+                  sync 时自动推到主 Server；旧框架退回 /files/<key>/out/<图>
     没有产出    → 空标签 → 框架自动展示范本样
 
 用法
@@ -229,14 +230,43 @@ class StockDashboardMixin:
                     server_id=self.server_id,
                     meta={"task": key, "artifact": "report"}))
             images = _latest_images(t.get("_dir") or "", 4)
-            for n, img in enumerate(images, 1):
-                rel = os.path.relpath(img, CASE_DIR).replace(os.sep, "/")
+            sources, pushed = [], False
+            if images and hasattr(self, "put_images"):
+                # 先把图存进 bundle 根并登记，sync 时才会自动推到主 Server；
+                # 旧框架没有 put_images 就退回 /files 本地路径，不改变原有行为。
+                files = []
+                for img in images:
+                    out_dir = os.path.join(t.get("_dir") or "", "out")
+                    name = os.path.join(key, os.path.relpath(img, out_dir))
+                    try:
+                        with open(img, "rb") as fh:
+                            files.append((name.replace(os.sep, "/"), fh.read()))
+                    except OSError:
+                        continue
+                if files:
+                    try:
+                        self.put_images(tab, files, title=title, register=False)
+                        keep = {name for name, _ in files}
+                        # 同一个任务旧图（时间戳文件名）不再引用，顺手清掉 bundle 副本
+                        for doc in self.images(tab):
+                            name = str(doc.get("name") or "")
+                            if name.startswith(key + "/") and name not in keep:
+                                self.delete_image(tab, name)
+                        sources = ["/files/bundles/%s/%s" % (tab, name)
+                                   for name, _ in files]
+                        pushed = True
+                    except Exception:                             # noqa: BLE001
+                        sources = []
+            if not pushed:
+                sources = ["/files/%s" % os.path.relpath(img, CASE_DIR).replace(os.sep, "/")
+                           for img in images]
+            for n, src in enumerate(sources, 1):
                 self.register_panel(Panel(
                     id="%s__img%d" % (key, n), label_id=tab,
                     title="%s · 图 %d" % (title, n), kind="image",
-                    source="/files/%s" % rel, order=10 + i,
+                    source=src, order=10 + i,
                     server_id=self.server_id,
-                    meta={"task": key, "artifact": "image"}))
+                    meta={"task": key, "artifact": "image", "pushed": pushed}))
             if not report and not images:
                 # 留一个模板窗口，让页面显示「该任务还没产出」，而不是整块消失
                 self.register_panel(Panel(
