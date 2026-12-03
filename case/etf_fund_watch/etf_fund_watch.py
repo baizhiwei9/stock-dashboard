@@ -146,7 +146,10 @@ def fetch_shares(codes: list[str]) -> dict:
     """{ts_code: {share_yi, d_share_yi, flow_yi, share_date}}；失败返回空 dict。"""
     try:
         from data_hub.collectors.misc.etf_net_flow import get_etf_net_flow
-        df = get_etf_net_flow(codes=[ts_code_of(c) for c in codes], lookback_days=8)
+        # lookback_days 只需「最新交易日 + 前一日」两天做差分；给 3 是留一天余量
+        # （遇到停牌/缺数）。原来是 8，配合 _days_since 的 1.7 倍窗口放大成
+        # 22 次全市场请求、33 秒，纯浪费——下面只取 groupby 后的最后一行。
+        df = get_etf_net_flow(codes=[ts_code_of(c) for c in codes], lookback_days=3)
         if df is None or len(df) == 0:
             return {}
         out = {}
@@ -297,18 +300,38 @@ def save(rows: list[dict], j: dict, progress: float, ts: str, source: str) -> No
 
 # ── 邮件 ────────────────────────────────────────────────────────────
 def send_email(subject: str, body: str) -> bool:
-    """统一邮件出口：机器名与配图由 data_hub.notify 保证（没有飞书图就用摘要卡）。"""
+    """走钉钉企业邮箱 dws（与其它任务同一通道）；缺配置就如实失败。"""
     lib = os.path.normpath(os.path.join(HERE, "..", "_lib"))
     if lib not in sys.path:
         sys.path.insert(0, lib)
     try:
-        import mail_exit
-        ok, msg = mail_exit.send(subject, body=body, task="etf_fund_watch")
+        import app_secrets
+        sender = app_secrets.get("email.sender")
+        to = app_secrets.get("email.recipients")
     except Exception as e:                                   # noqa: BLE001
-        print("[邮件] 统一出口不可用：%s" % e)
+        print("[邮件] 读取邮箱配置失败：%s" % e)
         return False
-    print("[邮件] %s：%s" % ("已发" if ok else "失败", msg))
-    return ok
+    cli = os.path.expanduser("~/.local/bin/dws")
+    if not (sender and to):
+        print("[邮件] 未配置 email.sender/email.recipients，跳过")
+        return False
+    if not os.path.exists(cli):
+        print("[邮件] 未找到 dws：%s" % cli)
+        return False
+    import subprocess
+    cmd = [cli, "mail", "message", "send", "--from", sender, "--to", to,
+           "--subject", subject, "--content", body, "--format", "json"]
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        out = (p.stdout or "").strip()
+        try:
+            return bool(json.loads(out).get("success"))
+        except Exception:                                    # noqa: BLE001
+            print("[邮件] 返回不可解析：%s %s" % (out[:200], (p.stderr or "")[:200]))
+            return False
+    except Exception as e:                                   # noqa: BLE001
+        print("[邮件] 发送异常：%s" % e)
+        return False
 
 
 def email_body(rows: list[dict], j: dict, progress: float, ts: str, source: str) -> str:
