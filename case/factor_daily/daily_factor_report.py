@@ -6,6 +6,7 @@ import sys, os, json, argparse, requests, smtplib, ssl, subprocess
 from datetime import datetime, timedelta
 from email.header import Header
 from email.mime.multipart import MIMEMultipart
+from email.mime.image import MIMEImage
 from email.mime.text import MIMEText
 from email.utils import formataddr, formatdate
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -464,22 +465,28 @@ def send_consolidated_email(results: list, report_date: str):
     </div>
     """
 
-    msg = MIMEMultipart("alternative")
-    msg["From"] = formataddr((str(Header("资金面日报", "utf-8")), SMTP_USER))
-    msg["To"] = EMAIL_TO
-    msg["Subject"] = Header(subject, "utf-8")
-    msg["Date"] = formatdate()
-    msg.attach(MIMEText(html, "html", "utf-8"))
-
+    # 统一邮件出口：机器名 + 图片由通知库保证（有飞书图就用它，没有就摘要卡）
+    plain = [f"{direction}提醒 {report_date}",
+             f"看多 {len(bullish)} 个 / 看空 {len(bearish)} 个"]
+    for r in results:
+        if 'error' in r:
+            continue
+        plain.append("%s %s 评分%.3f 收盘%s" % (
+            r['name'], '看多' if r.get('passed') else '看空', r['composite'], r['close']))
+    lib = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "_lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
     try:
-        ctx = ssl.create_default_context()
-        server = smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=ctx, timeout=30)
-        server.login(SMTP_USER, SMTP_PASS)
-        server.sendmail(SMTP_USER, [EMAIL_TO], msg.as_string())
-        server.quit()
-        print(f"✓ 邮件提醒已发送: {direction} ({len(indices)}个指数)")
-    except Exception as e:
+        import mail_exit
+        ok, msg = mail_exit.send(subject, body="\n".join(plain), body_html=html,
+                                 task="factor_daily")
+    except Exception as e:                                   # noqa: BLE001
         print(f"✗ 邮件发送失败: {e}")
+        return
+    if ok:
+        print(f"✓ 邮件提醒已发送: {direction} ({len(indices)}个指数)")
+    else:
+        print(f"✗ 邮件发送失败: {msg}")
 
 
 def send_to_feishu(report_content):

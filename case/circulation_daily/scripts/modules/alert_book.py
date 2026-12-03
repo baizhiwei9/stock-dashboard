@@ -568,18 +568,26 @@ class AlertBook:
         return ''.join(html)
 
     def send_email(self) -> bool:
-        """发送报警邮件，返回是否成功。幂等由调用方控制。"""
+        """发送报警邮件，返回是否成功。幂等由调用方控制。
+
+        2026-12-03：改走 Dashboard 统一邮件出口（data_hub.notify），机器名与
+        图片由通知库保证（没有飞书图就用摘要卡），不再导入云盘旧 email_sender。
+        """
         if self._mailed:
             return True
+        lib = _o.path.abspath(_o.path.join(_o.path.dirname(_o.path.abspath(__file__)),
+                                          "..", "..", "..", "_lib"))
+        if lib not in sys.path:
+            sys.path.insert(0, lib)
         try:
-            sys.path.insert(0, _cp('/Coze/Drive/蓁宝/所有对话/主对话'))
-            from email_sender import send_email as _send
+            import mail_exit
         except Exception as e:
-            print(f"  [WARN] 告警邮件模块导入失败: {e}")
+            print(f"  [WARN] 统一邮件出口导入失败: {e}")
             return False
         subject = f"🚨 环流日报告警 | {self.date} | 报警 {len(self.alerts)} 项"
         try:
-            ok = _send(subject=subject, html=self._build_html(), source=EMAIL_SOURCE)
+            ok, msg = mail_exit.send(subject, body_html=self._build_html(),
+                                     task="circulation_daily")
         except Exception as e:
             print(f"  [WARN] 告警邮件发送异常: {e}")
             return False
@@ -587,5 +595,5 @@ class AlertBook:
             self._mailed = True
             print(f"  ✅ 告警邮件已发送（报警 {len(self.alerts)} 项）")
         else:
-            print("  [WARN] 告警邮件发送失败")
+            print(f"  [WARN] 告警邮件发送失败：{msg}")
         return bool(ok)
