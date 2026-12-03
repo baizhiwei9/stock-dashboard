@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""ingest_forward 的回归测试（不联网、不落库）
+
+覆盖三件最容易出事的：
+1. build_payload 只放 quality=ok 的行，非法 metric/日期被丢掉；
+2. domain 被规范化成总服务器可接受的形态（字母开头、小写、≤32）；
+3. 任何配置缺失或网络异常都返回 dict，绝不抛异常打断本地落库。
+
+    python3 case/_lib/test_ingest_forward.py
+"""
+from __future__ import annotations
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import ingest_forward as F  # noqa: E402
+
+_OK = {"metric_key": "clearance.days", "security_id": "000300.SH",
+       "obs_date": "2026-12-02", "value_num": 84.0, "quality": "ok"}
+_MISS = {"metric_key": "clearance.flat_days", "security_id": "000300.SH",
+         "obs_date": "2026-12-02", "value_num": None, "quality": "missing"}
+
+
+def test_only_ok_rows():
+    p = F.build_payload("clearance_cycle", [_OK, _MISS])
+    assert len(p["rows"]) == 1, p
+    assert p["rows"][0]["metric"] == "clearance.days"
+    assert p["rows"][0]["value_num"] == 84.0
+
+
+def test_bad_rows_dropped():
+    bad = [{"metric_key": "含 空格", "obs_date": "2026-12-02", "value_num": 1},
+           {"metric_key": "ok.metric", "obs_date": "20261202", "value_num": 1},
+           {"metric_key": "ok.metric", "obs_date": "2026-12-02"}]
+    assert F.build_payload("x", bad) == {}
+
+
+def test_domain_normalized():
+    assert F.build_payload("clearance_cycle", [_OK])["domain"] == "clearance_cycle"
+    assert F.build_payload("XQ-Watch", [_OK])["domain"] == "xq_watch"
+    d = F.build_payload("3rd", [_OK])["domain"]
+    assert F._DOMAIN_OK.match(d), d
+    assert len(F.build_payload("a" * 60, [_OK])["domain"]) <= 32
+
+
+def test_source_tagged():
+    assert F.build_payload("clearance_cycle", [_OK])["source"] == "case/clearance_cycle"
+
+
+def test_never_raises():
+    # 关掉 + 空行 + 垃圾输入都必须安静返回
+    os.environ["DASH_INGEST_OFF"] = "1"
+    try:
+        assert F.forward("x", [_OK]).get("skipped") == "off"
+    finally:
+        os.environ.pop("DASH_INGEST_OFF", None)
+    # 假装不是总服务器，确保后面的分支（含 payload 为空）也都安静返回
+    orig = F.hub_is_self
+    F.hub_is_self = lambda: False
+    try:
+        assert F.forward("x", []).get("skipped") == "no rows"
+        assert F.forward("x", [None, "garbage", {}]).get("skipped") == "no rows"
+    finally:
+        F.hub_is_self = orig
+
+
+def test_no_token_skips():
+    """没配 token 就别硬发（public 仓库里绝不能有 token），安静跳过。"""
+    os.environ["DASH_INGEST_FORCE"] = "1"
+    os.environ["DASHBOARD_ROOT"] = "/nonexistent-dashboard"
+    os.environ["SD_INGEST_CONF"] = "/nonexistent-ingest.json"
+    orig = F.hub_is_self
+    F.hub_is_self = lambda: False
+    try:
+        r = F.forward("x", [_OK])
+        assert r.get("skipped") == "no token", r
+    finally:
+        F.hub_is_self = orig
+        for k in ("DASH_INGEST_FORCE", "DASHBOARD_ROOT", "SD_INGEST_CONF"):
+            os.environ.pop(k, None)
+
+
+def main() -> int:
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            fn()
+            print("  ✅", name)
+    print("全部通过")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

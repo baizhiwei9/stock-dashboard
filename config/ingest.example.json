@@ -1,0 +1,6 @@
+{
+  "_note": "复制成 config/ingest.json 再填真实 token。config/ingest.json 已 gitignore，不会入库；本文件只是模板。也可用环境变量 DASH_INGEST_URL / DASH_INGEST_TOKEN 覆盖。",
+  "enabled": true,
+  "url": "https://stock-dashboard.coze.site/api",
+  "token": "填总服务器发放的 token"
+}

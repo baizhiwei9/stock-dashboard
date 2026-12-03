@@ -90,6 +90,56 @@ case/<task-key>/
 
 ```
 case 任务跑完 → out/latest.json → case/_lib/publish.py → data_hub.tech 指标仓 → build.py
+                                          └─→ 总服务器 /api（多机汇总，见下）
+```
+
+### 多机汇总：落库后自动推总服务器
+
+任务分散在多台机器上跑，每台只跑自己 `task.json` 里启用的那部分，所以**单机看板必然缺数据**。
+`publish.publish_one` 在真落库成功之后，会把同一批行推一份到总服务器
+`https://stock-dashboard.coze.site/api`，由总服务器统一入库、统一渲染。
+
+```
+任务跑完 → out/latest.json → publish.py → 写本地库
+                                       └→ ingest_forward.forward() → POST /api → 总服务器入库 → 看板「外部推送」栏目
+```
+
+配置全部集中在 **`config/`** 两个文件里，改完下次任务触发即生效，不用重启：
+
+| 文件 | 管什么 | 入库吗 |
+|---|---|---|
+| `config/ingest.json` | 总服务器 URL / token / 总开关 | **不入库**（已 gitignore，模板见 `config/ingest.example.json`） |
+| `config/push.json` | 各模块飞书推送开关（`chan_sim` / `wavelet` / `default`） | 入库 |
+
+```bash
+cp config/ingest.example.json config/ingest.json   # 首次部署做一次
+vi config/ingest.json                              # 填 token
+```
+
+| 点 | 行为 |
+|---|---|
+| 云主机（总服务器自己） | `hub_is_self()` 自动跳过，不推给自己 |
+| 没配 token | 安静跳过并记一行日志，绝不硬发 |
+| 总开关 | `config/ingest.json` 的 `enabled: false`，或 `DASH_INGEST_OFF=1` |
+| 临时覆盖 | `DASH_INGEST_URL` / `DASH_INGEST_TOKEN` / `DASH_INGEST_DOMAIN` 环境变量 |
+| 失败影响 | **零**。异常全吞只记日志，超时 5 秒，转发失败不等于任务失败 |
+| 推哪些行 | 只推 `quality=ok`；`missing` 是合法 NA，不往总服务器灌 |
+| 幂等 | 靠对端主键 `(date, domain, entity, metric)`，重发只是覆盖 |
+
+### 推送开关 `config/push.json`
+
+```json
+{"chan_sim": false, "wavelet": false, "default": true}
+```
+
+`false` = 任务照常跑、照常落库，只是不发飞书。`default` 是没列出的模块的兜底值。
+`chan_sim`（多尺度模拟盘：盘中信号 + 日终汇总）和 `wavelet`（小波信号）默认关，
+避免天天推看不懂的交易信息。
+
+手动验证某一台机器通不通：
+
+```bash
+python3 case/_lib/publish.py --task clearance_cycle    # msg 末尾出现「已推送总服务器 N 行」即通
 ```
 
 任务编排的**唯一执行入口**是本仓的 `case/_lib/runner.py`（fetch → check → render → emit →

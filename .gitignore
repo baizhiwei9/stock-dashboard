@@ -66,6 +66,8 @@ modules.json.bak_*
 # 详见 docs/SECRETS.md / DEPLOY.md「敏感配置」一节。
 secrets.json
 feishu_secret.json
+# 总服务器 API 地址与 token（真实值不入库，模板见 config/ingest.example.json）
+config/ingest.json
 *.secret.json
 .env
 .env.*
