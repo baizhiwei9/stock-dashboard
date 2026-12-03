@@ -82,6 +82,8 @@ _CENTER_KEYS = {"ASYNC_DASHBOARD_URL": "url", "ASYNC_DASHBOARD_CENTER": "url",
 
 def _center() -> Dict[str, str]:
     """仓外 secrets.json 的 center 段（与飞书凭据同一份；值不进仓库）。"""
+    if HERE not in sys.path:                 # 单跑适配层时也能 import 同目录的 app_secrets
+        sys.path.insert(0, HERE)
     try:
         import app_secrets
         sec = app_secrets.section("center")

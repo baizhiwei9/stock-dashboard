@@ -72,6 +72,7 @@ def test_center_from_shared_secrets(tmp_path, monkeypatch):
                                           "token": "t-1", "password": "p-1"}}),
                    encoding="utf-8")
     monkeypatch.setenv("APP_SECRETS_FILE", str(cfg))
+    monkeypatch.delenv("COZE_SECRETS", raising=False)   # 别的用例可能留下它，优先级更高
     for var in ("ASYNC_DASHBOARD_URL", "ASYNC_DASHBOARD_TOKEN",
                 "ASYNC_DASHBOARD_PASSWORD", "ASYNC_DASHBOARD_CENTER"):
         monkeypatch.delenv(var, raising=False)
