@@ -101,6 +101,28 @@ def _clean_metric(mk: str) -> str:
     return m
 
 
+def _task_freq(key: str) -> str:
+    """这个任务是日更还是分钟级。
+
+    daily   = 日更，总服务器每天最多收 2 次成功（超了回「超出次数限制，每天最多两次」）
+    intraday= 分钟级，不限次，但**不进看板「外部推送」栏目**，只在服务端 stats 里看得到
+
+    判据：case/<key>/task.json 的 sched.at。一天多个时间点（>2 次）视为分钟级，
+    其余（单点、月更、周更）一律日更。读不到配置按日更处理（保守）。
+    """
+    root = (os.environ.get("DASHBOARD_ROOT")
+            or os.path.dirname(os.path.dirname(HERE)))
+    try:
+        with open(os.path.join(root, "case", key, "task.json"), encoding="utf-8") as f:
+            sc = (json.load(f) or {}).get("sched") or {}
+    except (OSError, ValueError):
+        return "daily"
+    at = sc.get("at")
+    if isinstance(at, list) and len(at) > 2:
+        return "intraday"
+    return "daily"
+
+
 def build_payload(key: str, rows: list) -> dict:
     """把 case publish 的 rows 转成 /api 的 IngestReq。"""
     domain = _cfg("DASH_INGEST_DOMAIN") or key
@@ -135,7 +157,8 @@ def build_payload(key: str, rows: list) -> dict:
         out.append(item)
     if not out:
         return {}
-    return {"domain": domain, "source": "case/%s" % key, "rows": out}
+    return {"domain": domain, "source": "case/%s" % key,
+            "freq": _task_freq(key), "rows": out}
 
 
 def hub_is_self() -> bool:
