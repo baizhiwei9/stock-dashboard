@@ -183,6 +183,42 @@ def _latest_images(task_dir: str, limit: int = 4) -> List[str]:
 CENTER_DEFAULT = "https://stock-dashboard.coze.site"
 FREQ_LABEL = {"daily": "日更", "intraday": "分钟级"}
 
+# ── 看板板块统一归并（与 precious-task #238 同一套口径）──
+# 为什么归并：sections.json 里有 10 个板块（stock/futures/realestate/macro/
+# liquidity/bond/option/risk/health/modules），主站上就是十来个标签，手机上横着
+# 划根本找不着。统一收敛成 5 个：地产 / 股票 / 期货 / 宏观债券 / 其他，
+# 历史写法和认不出来的值一律并入「其他」，不丢窗口。
+SECTION_TITLES = {
+    "realestate": ("地产", 10),
+    "stock": ("股票", 20),
+    "futures": ("期货", 30),
+    "macro_bond": ("宏观债券", 40),
+    "misc": ("其他", 50),
+}
+_SECTION_ALIASES = {
+    # 地产
+    "realestate": "realestate", "house": "realestate", "housing": "realestate",
+    "property": "realestate",
+    # 股票
+    "stock": "stock", "equity": "stock", "index": "stock", "factor": "stock",
+    "sector": "stock",
+    # 期货
+    "futures": "futures", "future": "futures", "commodity": "futures",
+    "basis": "futures",
+    # 宏观债券
+    "macro": "macro_bond", "macro_bond": "macro_bond", "bond": "macro_bond",
+    "liquidity": "macro_bond", "credit": "macro_bond", "fiscal": "macro_bond",
+    "rate": "macro_bond",
+    # 其他
+    "risk": "misc", "option": "misc", "health": "misc", "modules": "misc",
+    "misc": "misc", "": "misc",
+}
+
+
+def canonical_section(key) -> str:
+    """把一个 section 名收成 5 个规范板块之一；认不出来的归 ``misc``。"""
+    return _SECTION_ALIASES.get(str(key or "").strip().lower(), "misc")
+
 
 def _fetch_json(url: str, token: str = "", timeout: float = 3.0):
     """GET 一个 JSON；失败返回 (None, 原因)，绝不抛异常。"""
@@ -247,27 +283,24 @@ class StockDashboardMixin:
     def bootstrap_collect(self) -> None:
         _load_framework()
         from async_dashboard import Label, Panel
-        secs = sections(getattr(self, "root", ROOT))
-        order = {s.get("key"): i for i, s in enumerate(secs)}
-        enabled = {s.get("key"): s for s in secs if s.get("enabled", True) is not False}
-        for key, sec in enabled.items():
+        # 标签固定成 5 个规范板块：标题与顺序都写死，跟 sections.json 有几栏无关
+        for ckey, (title, order) in SECTION_TITLES.items():
             self.register_label(Label(
-                id="sec_%s" % key, title=sec.get("title") or key,
-                order=(order.get(key, 99) + 1) * 10,
+                id="sec_%s" % ckey, title=title, order=order,
                 server_id="",           # 板块是全局定义；窗口才按机器过滤
-                meta={"num": sec.get("num"), "sub": sec.get("sub") or ""}))
-        # 任务没写 section 的归到 unsorted，避免丢
-        self.register_label(Label(id="sec_unsorted", title="未分板块",
-                                  order=9990, server_id=""))
+                meta={"canonical": ckey}))
         for i, t in enumerate(tasks(getattr(self, "root", ROOT))):
             if t.get("enabled", True) is False:
                 continue
-            sec_key = str(t.get("section") or "").strip()
-            tab = "sec_%s" % sec_key if sec_key in enabled else "sec_unsorted"
+            tab = "sec_%s" % canonical_section(t.get("section"))
             key = str(t.get("key"))
-            base = os.path.join(t.get("_dir") or "", "out")
             title = t.get("title") or key
             report = _latest_html(t.get("_dir") or "", key)
+            images = _latest_images(t.get("_dir") or "", 4)
+            # 没有真正产出的任务（只有 status.json/auth.json 这类框架文件）不上标签：
+            # 否则页面里全是点开空白的窗口，跟「同名日报只留最近的」是同一件事。
+            if not report and not images:
+                continue
             rel_dir = os.path.relpath(t.get("_dir") or CASE_DIR, CASE_DIR)
             if report:
                 rel = os.path.relpath(report, CASE_DIR).replace(os.sep, "/")
@@ -277,7 +310,6 @@ class StockDashboardMixin:
                     order=10 + i, height="520px",
                     server_id=self.server_id,
                     meta={"task": key, "artifact": "report"}))
-            images = _latest_images(t.get("_dir") or "", 4)
             sources, pushed = [], False
             if images and hasattr(self, "put_images"):
                 # 先把图存进 bundle 根并登记，sync 时才会自动推到主 Server；
