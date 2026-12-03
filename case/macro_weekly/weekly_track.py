@@ -404,10 +404,19 @@ def _send_dws(subject, body, image=None):
 
 
 def send_email(subject, body, image=None):
-    """163 SMTP 为主、dws 兜底（用户 2026-11-28 选定 163）。"""
-    if _send_smtp163(subject, body, image):
-        return True
-    return _send_dws(subject, body, image)
+    """统一邮件出口（data_hub.notify）：机器名与图片由通知库保证，飞书图原样复用。"""
+    lib = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "_lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    try:
+        import mail_exit
+        ok, msg = mail_exit.send(subject, body=body,
+                                 images=[image] if image else None, task="macro_weekly")
+    except Exception as e:                                   # noqa: BLE001
+        print("[邮件] 统一出口不可用:", str(e)[:160])
+        return False
+    print("[邮件]", "已发" if ok else "失败", msg)
+    return ok
 
 
 # ---------------- 切换检测 ----------------

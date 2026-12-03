@@ -126,8 +126,27 @@ DEFAULT_CONFIG = {
     'use_ssl': True,
 }
 
-# 来源后缀标记：所有邮件标题/发件人统一带这个前缀，一眼看出是扣子发的
-SOURCE_TAG = '扣子'
+# 来源后缀标记：所有邮件标题/发件人统一带这个标记，一眼看出是哪台机器发的。
+# 2026-12-03：由写死的「扣子」改为按本机识别（NOTIFY_MACHINE → dataHub machine → 主机名）。
+def _detect_source_tag() -> str:
+    v = (os.environ.get('NOTIFY_MACHINE') or os.environ.get('NOTIFY_SOURCE_TAG') or '').strip()
+    if v:
+        return v
+    try:
+        import importlib
+        m = importlib.import_module('data_hub.notify.config').machine()
+        if m:
+            return str(m)
+    except Exception:
+        pass
+    try:
+        import socket
+        return (socket.gethostname() or '').split('.')[0] or 'unknown'
+    except Exception:
+        return 'unknown'
+
+
+SOURCE_TAG = _detect_source_tag()
 
 LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'logs')
 LOG_PATH = os.path.join(LOG_DIR, 'email_sent.log')
@@ -243,6 +262,21 @@ def send_email(
         body_html = _inject_footer(body_html, source, final_subject)
     if not body_html and not text:
         text = final_subject
+
+    # 邮件必带图片：没传内嵌图时自动画一张摘要卡
+    if not inline_images:
+        try:
+            from data_hub.notify import card_image
+            import re as _re
+            plain = text or _re.sub(r'<[^>]+>', ' ', body_html or '')
+            p = card_image.summary_image(subject, plain, machine=SOURCE_TAG)
+            if p:
+                inline_images = [('summary', p)]
+                pic = ("<div style=\"margin:16px 0\"><img src=\"cid:summary\" "
+                       "alt=\"通知摘要\" style=\"max-width:100%;border:1px solid #e5e5e5\"></div>")
+                body_html = (body_html or '') + pic
+        except Exception as e:                                # noqa: BLE001
+            print(f'  [WARN] 自动配图失败：{e}')
 
     # 组装
     has_inline = bool(inline_images)

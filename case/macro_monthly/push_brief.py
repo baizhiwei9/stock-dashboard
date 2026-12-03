@@ -159,9 +159,19 @@ def send_email(payload):
     with open(path, "w", encoding="utf-8") as f:
         f.write(html)
     subject = f"[宏观三条线] {payload['title']}"
-    if send_email_dws(subject, html, imgs):
-        return True
-    return send_email_smtp(subject, html, imgs)
+    lib = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "_lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    try:
+        import mail_exit
+        # 飞书用的那几张图原样给邮件；没图时通知库自动画摘要卡
+        ok, msg = mail_exit.send(subject, body=payload.get("title", ""),
+                                 body_html=html, images=imgs, task="macro_monthly")
+    except Exception as e:                                   # noqa: BLE001
+        print("[邮件] 统一出口不可用：", str(e)[:160])
+        return False
+    print("[邮件] %s：%s" % ("已发" if ok else "失败", msg))
+    return ok
 
 
 def main():
