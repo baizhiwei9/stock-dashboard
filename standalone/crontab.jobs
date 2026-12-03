@@ -1,0 +1,12 @@
+# 由 install.sh 渲染进 crontab（__VENV__ / __ROOT__ / __WS__ 会被替换）
+# 全部任务都是「纯脚本 0 token」，不调大模型。
+
+# 大盘技术拆解日报 · 工作日 20:25（结果写 .cache/market_tech_cron.log，看门狗监控此文件）
+25 20 * * 1-5 cd __ROOT__ && OPENCLAW_WORKSPACE=__WS__ timeout 4200 __VENV__/bin/python standalone/market_tech/run.py >> __WS__/.cache/market_tech_cron.log 2>&1
+
+# 定时任务停摆看门狗 · 每 30 分钟（08:00–23:00）
+*/30 8-23 * * * cd __ROOT__ && OPENCLAW_WORKSPACE=__WS__ timeout 300 __VENV__/bin/python standalone/cron_guard/guard.py >> __WS__/.cache/cron_guard_cron.log 2>&1
+
+# 货币流动性监控 · 工作日 11:10 / 17:10（高频采样，资金面转紧才推送）
+10 11 * * 1-5 cd __ROOT__ && OPENCLAW_WORKSPACE=__WS__ timeout 900 __VENV__/bin/python standalone/liquidity_monitor/run.py >> __WS__/.cache/liquidity_monitor.log 2>&1
+10 17 * * 1-5 cd __ROOT__ && OPENCLAW_WORKSPACE=__WS__ timeout 900 __VENV__/bin/python standalone/liquidity_monitor/run.py >> __WS__/.cache/liquidity_monitor.log 2>&1

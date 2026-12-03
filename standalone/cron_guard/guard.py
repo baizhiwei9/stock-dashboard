@@ -1,0 +1,481 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""cron 任务「停摆 / 跑了但没推送」看门狗（纯脚本 0 token）
+
+📁 归属：**本文件就是真源**（stock-dashboard `standalone/cron_guard/guard.py`，2026-12-02 大佬定）
+   大佬原话：「如果是产生监控和报告，那你就放到 Standalone 里边」
+   部署副本：`~/.openclaw/workspace/scripts/ops/cron_freshness_guard.py`（薄壳转发）
+
+为什么需要
+==========
+2026-11-14 查出：crontab 里 `liq_credit_weekly.py` 的条目一直在，
+但日志 27 天没有新写入，没人发现。
+
+cron 报错不会通知任何人，日志不写也没人看。这个脚本就是那道闸：
+**该跑的时段没写日志 / 写了日志但报错退出 → 推飞书告警。**
+
+判定口径（2026-12-01 升级）
+--------------------------
+1. **按排程时段判定**（主判据）：每个任务声明 `slots=[('weekday','20:25'), ...]`，
+   找出最近一个应跑时段，日志在它之后没写过且已过容忍时长 → 告警。
+   跨周末/节假日按交易日历跳过（`trade_days=True`），不会误报。
+2. **跑了但没推送**（`err_scan=True`）：日志尾部「最后一次成功标记之后」还有
+   Traceback / RuntimeError → 告警。2026-11-30/12-01 大盘技术拆解就是
+   跑完 69 分钟、最后异常退出、一条没发，靠这条抓出来的。
+3. 兜底：固定 `max_age_h` 阈值，抓「连日志都不写」的极端情况。
+4. 同一任务同一自然日只告警一次（state 去重），避免刷屏。
+5. 01:00–07:00 静默不推送（`CRON_GUARD_QUIET_START/END` 可调）。
+
+用法
+----
+    python3 standalone/cron_guard/guard.py            # 检查 + 告警
+    python3 standalone/cron_guard/guard.py --dry      # 只看状态，不推送
+    python3 standalone/cron_guard/guard.py --list     # 列出受监控任务与阈值
+    python3 standalone/cron_guard/guard.py --force    # 忽略去重/静默，强制推
+    python3 standalone/cron_guard/guard.py --json     # 机器可读
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import socket
+import sys
+
+# ⚠️ 硬规矩：容器 IPv6 不通，解析出 IPv6 会静默卡死，必须强制 IPv4
+_orig_gai = socket.getaddrinfo
+socket.getaddrinfo = lambda *a, **k: [r for r in _orig_gai(*a, **k) if r[0] == socket.AF_INET]
+
+# 2026-12-01 修正：本文件在 scripts/ops/ 下，旧公式只退 2 层 → WS 变成 workspace/scripts，
+# 导致所有日志路径全部「不存在」，一跑就报 10 个假警。改为按 workspace 根锚点探测。
+_here = os.path.dirname(os.path.abspath(__file__))
+WS = os.environ.get('OPENCLAW_WORKSPACE') or os.environ.get('OPENCLAW_WS') or ''
+if not WS or not os.path.isdir(WS):
+    # 退化：从当前位置往上找「同时有 .cache 和 scripts」的目录
+    _d = _here
+    while _d != os.path.dirname(_d):
+        if os.path.isdir(os.path.join(_d, '.cache')) and os.path.isdir(os.path.join(_d, 'scripts')):
+            break
+        _d = os.path.dirname(_d)
+    WS = _d if os.path.isdir(os.path.join(_d, '.cache')) else None
+if not WS:
+    sys.path.insert(0, os.path.dirname(_here))
+    import _shared as _S
+    WS = _S.workspace()
+CACHE = os.path.join(WS, '.cache')
+STATE = os.path.join(CACHE, 'cron_guard_state.json')
+HEARTBEAT = os.path.join(CACHE, 'cron_guard_heartbeat.txt')
+# 「已知且已修」的静默名单：{任务名: 'YYYY-MM-DD'}，到该日期（含）前不再报
+ACK = os.path.join(CACHE, 'cron_guard_ack.json')
+
+# 2026-12-02：不再依赖本机 ocsecrets —— 统一走 standalone/_shared.py
+# （env → config.env → 常见配置文件 → 可选 ocsecrets），任何机器都能跑
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import _shared as S  # noqa: E402
+
+HOOK = S.feishu_hook()
+SIGN = '📎 来自钉钉OpenClaw'
+
+# ============================================================
+# 受监控任务表
+#   name        : 展示名
+#   log         : 日志绝对/相对路径（相对 workspace）
+#   sched       : 人类可读排程，仅用于告警文案
+#   max_age_h   : 容忍小时数（超过就报）
+#   note        : 出问题时的处理提示
+# ============================================================
+JOBS = [
+    # ---- 债券 / 流动性（这次的重点）----
+    dict(name='流动性·信用风险周报', log='.cache/liq_credit_weekly.log',
+         sched='周日 08:00/08:30/11:00', max_age_h=200, slots=[('sun', '11:00')], tol_h=3,
+         note='⚠️ 08:00/08:30 落在周日 04:00–09:00 停摆窗口内，靠 11:00 那次兵底'),
+    dict(name='中美信用压力周报', log='.cache/credit_monitor_cron.log',
+         sched='周日 10:00', max_age_h=200, slots=[('sun', '10:00')],
+         note='检查 bin/credit_monitor.py 与 market.db 取数'),
+    dict(name='银行理财/中债MA20监测', log='.cache/wealth_monitor_daily.log',
+         sched='工作日 20:00', max_age_h=96, slots=[('weekday', '20:05')],
+         note='含中债新综合 MA20 方向转斜预警，挂了等于债券预警全瞎'),
+    dict(name='market.db 流动性采集', log='.cache/marketdb_cron.log',
+         sched='工作日 12:16 / 08:25 / 每月1·15号10:20', max_age_h=96,
+         note='OMO/SHIBOR/回购/LPR/中债曲线全靠它'),
+
+    # ---- 期权 / 行情 ----
+    dict(name='期权日报', log='.cache/option_daily_cron.log',
+         sched='工作日 22:00', max_age_h=96, slots=[('weekday', '22:00')], note=''),
+    # ⚠️ 雪球真正的干活日志是 xq_daily.log（xq_daily.sh 里的 $LOG），
+    #    xq_daily_cron.log 只收 cron 层的 stderr（曾出过一次 segfault），
+    #    监控前者才反映「任务是否真的跑完」。
+    dict(name='雪球日报', log='.cache/xq_daily.log',
+         sched='工作日 07:50 / 19:50', max_age_h=96,
+         slots=[('weekday', '07:50'), ('weekday', '19:50')], note=''),
+    dict(name='TDA 60因子日报', log='.cache/tda_60_daily_cron.log',
+         sched='工作日 20:05', max_age_h=96, slots=[('weekday', '20:05')], note=''),
+    # ⚠️ 2026-12-01 事故：20:25 跑完但「[saved] 之后 Traceback 退出」→ 一条没推出去，
+    #    连续 2 个交易日没人发现。所以这条除了「写没写日志」，还要看「最后有没有报错退出」。
+    dict(name='市场技术面日报', log='.cache/market_tech_cron.log',
+         sched='工作日 20:25（跑完约 21:15）', max_age_h=96,
+         slots=[('weekday', '20:25')], tol_h=3, err_scan=True,
+         note='超预算/取数卡住会导致不推送；查 .cache/market_tech_cron.log 尾部 Traceback'),
+    # 2026-12-04 新增：wealth_monitor 的「利率还有没有下降空间」要读 term_premium
+    # 的 out/payload.json；这个任务曾建了却**从没挂过 crontab**，页面那格永远是「暂缺」。
+    dict(name='国债期限溢价日报', log='.cache/term_premium_cron.log',
+         sched='工作日 08:35', max_age_h=96, slots=[('weekday', '08:35')], tol_h=2,
+         note='挂了 → wealth_monitor 的期限溢价一节会退化成「暂缺」（不拿旧值顶）'),
+
+    # ---- 告警链路本身（2026-11-27 新增）----
+    # ⚠️ 日志 mtime 只能证明「跑了」，不能证明「数据是新的」。
+    #    ETF 净申赎曾一直输出 11-18 的旧数据但每天照写日志；
+    #    RMT 斜率告警曾每天 ImportError 退出（日志也在写）。
+    #    所以「数据新鲜度 + 连续失败」另由 bin/job_health.py 管
+    #    （`python3 bin/job_health.py --status` 可查），这里只兜
+    #    「连日志都不写了」的极端情况。ETF 与大盘日报共用一个日志，不重复挂。
+    dict(name='RMT λ1/λ2 告警', log='.cache/rmt_alert_cron.log',
+         sched='工作日 20:45', max_age_h=96,
+         note='曾连挂两天 ImportError 没人知道；现由 job_health 连续失败报警'),
+
+    # ---- 周频 ----
+    dict(name='CFTC 持仓周报', log='.cache/cftc_cot_weekly.log',
+         sched='周六 09:00', max_age_h=220, note=''),
+
+    # ---- 自身 ----
+    dict(name='本看门狗', log='.cache/cron_guard_heartbeat.txt',
+         sched='每 30 分钟（08:00–23:30）', max_age_h=50, slots=[('daily', '08:30')],
+         note='看门狗自己没跑 → 其它告警也不可信'),
+]
+
+# 静默窗口可调：默认只静默凌晨 01:00–07:00（2026-12-01 改，原 23–08 会把晚间告警全擑到第二天）
+QUIET_START = int(os.environ.get('CRON_GUARD_QUIET_START', '1'))
+QUIET_END = int(os.environ.get('CRON_GUARD_QUIET_END', '7'))
+LEVEL_WARN = 1.0                         # 超出阈值的 1.0 倍即 warn
+LEVEL_CRIT = 2.0                         # 超出 2 倍算严重
+
+
+def now() -> dt.datetime:
+    return dt.datetime.now()
+
+
+def human_age(hours: float) -> str:
+    if hours < 1:
+        return f'{hours * 60:.0f} 分钟'
+    if hours < 48:
+        return f'{hours:.1f} 小时'
+    return f'{hours / 24:.1f} 天'
+
+
+# ──────────────────────────────────────────────
+# 2026-12-01 新增：按「排程时段」判定，而不是固定小时数
+#
+# 老口径（age_h > max_age_h=96h）对日报太宽：周二该发没发，要等到周六才报，
+# 而且跨周末的任务（周五→周一 75h）没法用一个小阈值。
+# 新口径：每个任务声明 slots=[('weekday'|'daily'|'sat'|'sun', 'HH:MM')]，
+# 找出「最近一个应跑时段」，若日志在它之后没写过，且已超过 tol_h → 告警。
+# trade_days=True 的任务会跳过非交易日（节假日不误报）。
+# ──────────────────────────────────────────────
+def _is_trade_day(d: dt.date) -> bool:
+    # 走 standalone/_shared.is_trade_day：DataHub 日历 → akshare 缓存 → 工作日
+    try:
+        return bool(S.is_trade_day(d))
+    except Exception:
+        return d.weekday() < 5
+
+
+def _slot_date_ok(dayspec: str, d: dt.date, trade_only: bool) -> bool:
+    wd = d.weekday()
+    ok = {'daily': True, 'weekday': wd < 5, 'sat': wd == 5, 'sun': wd == 6}.get(dayspec, True)
+    if not ok:
+        return False
+    return _is_trade_day(d) if trade_only else True
+
+
+def latest_slot(job: dict, t0: dt.datetime):
+    """返回 <= t0 的最近一个应跑时段（datetime）；无 slots 返回 None。"""
+    slots = job.get('slots') or []
+    best = None
+    for dayspec, hhmm in slots:
+        try:
+            h, m = (int(x) for x in hhmm.split(':'))
+        except Exception:
+            continue
+        for back in range(0, 15):
+            d = (t0 - dt.timedelta(days=back)).date()
+            if not _slot_date_ok(dayspec, d, job.get('trade_days', False)):
+                continue
+            t = dt.datetime.combine(d, dt.time(h, m))
+            if t <= t0:
+                if best is None or t > best:
+                    best = t
+                break
+    return best
+
+
+SUCCESS_MARKS = ('[saved]', 'feishu push: 0 success', 'card send: 0 success',
+                 '[qq-md-card] True', 'sent（notify）')
+ERR_MARKS = ('Traceback (most recent call last)', 'RuntimeError', 'MemoryError')
+
+
+def tail_error(path: str, limit: int = 400_000) -> str:
+    """日志尾部「最后一次成功标记之后是否还有报错」→ 有则返回错误那一行。"""
+    try:
+        size = os.path.getsize(path)
+        with open(path, 'rb') as f:
+            if size > limit:
+                f.seek(-limit, os.SEEK_END)
+            txt = f.read().decode('utf-8', 'replace')
+    except Exception:
+        return ''
+    last_ok = max((txt.rfind(m) for m in SUCCESS_MARKS), default=-1)
+    best = -1
+    for m in ERR_MARKS:
+        i = txt.rfind(m)
+        if i > best:
+            best = i
+    if best > last_ok:
+        line = txt[best:best + 300].splitlines()
+        return (line[-1] if line and line[-1].strip() else (line[0] if line else '')).strip()[:160]
+    return ''
+
+
+def check_one(job: dict, t0: dt.datetime) -> dict:
+    p = job['log']
+    if not os.path.isabs(p):
+        p = os.path.join(WS, p)
+    rec = dict(name=job['name'], sched=job['sched'], log=os.path.relpath(p, WS),
+               max_age_h=job['max_age_h'], note=job.get('note', ''),
+               exists=os.path.exists(p), age_h=None, stale=False, level='ok',
+               last_write=None, error='')
+    if not rec['exists']:
+        rec.update(stale=True, level='crit', error='日志文件不存在（任务可能从未跑过）')
+        return rec
+    try:
+        mt = dt.datetime.fromtimestamp(os.path.getmtime(p))
+    except OSError as e:
+        rec.update(stale=True, level='warn', error=f'读 mtime 失败: {e}')
+        return rec
+    age_h = max(0.0, (t0 - mt).total_seconds() / 3600.0)
+    ratio = age_h / job['max_age_h'] if job['max_age_h'] else 0
+    rec.update(age_h=round(age_h, 1), last_write=mt.strftime('%Y-%m-%d %H:%M'))
+
+    # ── ① 排程时段判定（优先）──────────────────
+    slot = latest_slot(job, t0)
+    if slot is not None:
+        tol = dt.timedelta(hours=job.get('tol_h', 2))
+        missed = mt < slot - dt.timedelta(minutes=1)
+        rec['slot'] = f'{slot:%m-%d %H:%M}'
+        if missed and t0 >= slot + tol:
+            rec.update(stale=True, level='crit',
+                       error=f'错过 {slot:%m-%d %H:%M} 那次运行'
+                             f'（已超容忍 {job.get("tol_h", 2)}h，最后写入 {rec["last_write"]}）')
+            return rec
+        if missed:
+            rec['pending'] = f'还没到 {slot:%m-%d %H:%M} 的容忍期'
+
+    # ── ② 日志尾部报错（“跑了但推不出去”）────────
+    if job.get('err_scan'):
+        err = tail_error(p)
+        if err:
+            rec.update(stale=True, level='crit',
+                       error=f'上次运行报错退出（可能没推送）：{err}')
+            return rec
+
+    # ── ③ 兵底：固定小时数阈值 ──────────────
+    if ratio >= LEVEL_CRIT:
+        rec.update(stale=True, level='crit')
+    elif ratio >= LEVEL_WARN:
+        rec.update(stale=True, level='warn')
+    return rec
+
+
+def load_ack() -> dict:
+    try:
+        return json.load(open(ACK, encoding='utf-8'))
+    except Exception:
+        return {}
+
+
+def save_ack(d: dict) -> None:
+    os.makedirs(CACHE, exist_ok=True)
+    json.dump(d, open(ACK, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+
+
+def load_state() -> dict:
+    try:
+        return json.load(open(STATE, encoding='utf-8'))
+    except Exception:
+        return {}
+
+
+def save_state(st: dict) -> None:
+    os.makedirs(CACHE, exist_ok=True)
+    # 只留最近 30 天
+    cutoff = (now() - dt.timedelta(days=30)).strftime('%Y-%m-%d')
+    st = {k: v for k, v in st.items() if str(v.get('at', ''))[:10] >= cutoff}
+    json.dump(st, open(STATE, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+
+
+def in_quiet(t0: dt.datetime) -> bool:
+    # 支持两种窗口：跨零点（如 23–8）与非跨零点（如 1–7）
+    if QUIET_START <= QUIET_END:
+        return QUIET_START <= t0.hour < QUIET_END
+    return t0.hour >= QUIET_START or t0.hour < QUIET_END
+
+
+def build_card(stale: list, t0: dt.datetime) -> tuple:
+    n_crit = sum(1 for r in stale if r['level'] == 'crit')
+    title = f"{'🔴' if n_crit else '🟠'} 定时任务停摆告警 · {t0:%m-%d %H:%M}"
+    lines = [f"**{len(stale)} 个任务日志超期未更新**（其中 {n_crit} 个严重）", '']
+    for r in sorted(stale, key=lambda x: -(x['age_h'] or 1e9)):
+        icon = '🔴' if r['level'] == 'crit' else '🟠'
+        age = r['age_h'] if r['age_h'] is not None else -1
+        age_txt = human_age(age) if age >= 0 else '从未跑过'
+        lines.append(f"{icon} **{r['name']}**")
+        lines.append(f"　排程：{r['sched']}　容忍：{r['max_age_h']}h")
+        lines.append(f"　最后写入：{r['last_write'] or '—'}（已 **{age_txt}**）")
+        if r['error']:
+            lines.append(f"　⚠️ {r['error']}")
+        if r['note']:
+            lines.append(f"　💡 {r['note']}")
+        lines.append('')
+    lines.append('<font color="grey">阈值与任务表见 stock-dashboard/standalone/cron_guard/；'
+                 '同一任务每天只报一次。</font>')
+    return title, '\n'.join(lines)
+
+
+def push_feishu(title: str, text: str) -> tuple:
+    import urllib.request
+    body = {'msg_type': 'interactive', 'card': {
+        'config': {'wide_screen_mode': True},
+        'header': {'title': {'tag': 'plain_text', 'content': title}, 'template': 'red'},
+        'elements': [
+            {'tag': 'markdown', 'content': SIGN},
+            {'tag': 'div', 'text': {'tag': 'lark_md', 'content': text[:12000]}},
+        ]}}
+    req = urllib.request.Request(
+        HOOK, data=json.dumps(body).encode('utf-8'),
+        headers={'Content-Type': 'application/json'})
+    try:
+        r = urllib.request.urlopen(req, timeout=20).read().decode('utf-8', 'replace')
+        return True, r
+    except Exception as e:
+        return False, f'{type(e).__name__}: {e}'
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--dry', action='store_true', help='只看状态，不推送也不写 state')
+    ap.add_argument('--list', action='store_true', help='列出受监控任务与阈值')
+    ap.add_argument('--force', action='store_true', help='忽略去重与静默，强制推送')
+    ap.add_argument('--json', action='store_true', help='输出 JSON')
+    ap.add_argument('--ack', metavar='NAME', help='把某任务静默到 --until 指定日期')
+    ap.add_argument('--until', metavar='YYYY-MM-DD', help='静默截止日（含当天）')
+    ap.add_argument('--no-ack', action='store_true', help='忽略静默名单，全量检查')
+    a = ap.parse_args()
+
+    if a.ack:
+        if not a.until:
+            print('--ack 需要同时给 --until YYYY-MM-DD')
+            return 2
+        d = load_ack()
+        d[a.ack] = a.until
+        save_ack(d)
+        print('已静默「%s」到 %s' % (a.ack, a.until))
+        return 0
+
+    if a.list:
+        print(f'{"任务":<24}{"排程":<28}{"容忍h":>7}  日志')
+        for j in JOBS:
+            print(f'{j["name"]:<24}{j["sched"]:<28}{j["max_age_h"]:>7}  {j["log"]}')
+        return 0
+
+    t0 = now()
+    # 先写自己的心跳（放最前面：哪怕后面检查崩了，也证明脚本活着）
+    if not a.dry:
+        os.makedirs(CACHE, exist_ok=True)
+        with open(HEARTBEAT, 'w', encoding='utf-8') as f:
+            f.write(f'{t0:%Y-%m-%d %H:%M:%S} cron_freshness_guard ran\n')
+
+    results = [check_one(j, t0) for j in JOBS]
+    # --dry 不写心跳，所以「本看门狗」那条必然文件不存在，属预期，不算异常
+    if a.dry:
+        for r in results:
+            if r['name'] == '本看门狗' and r['error']:
+                r.update(stale=False, level='ok', error='')
+    # 已通报/已修的静默名单（到期自动失效，避免永久闭嘴）
+    _ack = {} if a.no_ack else load_ack()
+    _today = t0.strftime('%Y-%m-%d')
+    acked = {}
+    for r in results:
+        until = str(_ack.get(r['name']) or '')
+        if r['stale'] and until and _today <= until:
+            acked[r['name']] = until
+    stale = [r for r in results if r['stale'] and r['name'] not in acked]
+    if acked and not a.json:
+        print('（已静默：%s）' % '、'.join('%s→%s' % kv for kv in acked.items()))
+
+    if a.json:
+        print(json.dumps({'checked_at': t0.isoformat(timespec='seconds'),
+                          'total': len(results), 'stale': len(stale),
+                          'results': results}, ensure_ascii=False, indent=1))
+    else:
+        print(f'cron 任务健康检查 · {t0:%Y-%m-%d %H:%M}')
+        print('─' * 66)
+        for r in results:
+            if r['name'] in acked:
+                icon, detail = '✅', '（已静默到 %s）%s' % (acked[r['name']],
+                                                        (r.get('error') or '')[:60])
+            elif r['error']:
+                icon, detail = ('🔴' if r['level'] == 'crit' else '🟠'), r['error']
+            elif r['stale']:
+                icon = '🔴' if r['level'] == 'crit' else '🟠'
+                detail = (f'{human_age(r["age_h"])}未更新'
+                          f'（容忍 {r["max_age_h"]}h，最后 {r["last_write"]}）')
+            elif r['age_h'] is None:
+                icon, detail = '✅', f'—（容忍 {r["max_age_h"]}h）'
+            else:
+                icon, detail = '✅', f'{human_age(r["age_h"])}前（容忍 {r["max_age_h"]}h）'
+            print(f'{icon} {r["name"]:<22} {detail}')
+        print('─' * 66)
+        print(f'共 {len(results)} 项，异常 {len(stale)} 项')
+
+    if not stale:
+        if a.dry:
+            print('\n[dry] 无异常，不推送')
+        return 0
+
+    # ---- 去重：同一任务同一自然日只报一次 ----
+    st = load_state()
+    today = t0.strftime('%Y-%m-%d')
+    todo = []
+    for r in stale:
+        key = f'{r["name"]}:{today}'
+        if a.force or key not in st:
+            todo.append(r)
+    if not todo:
+        if not a.json:
+            print('\n今日已报过，跳过推送（--force 可强推）')
+        return 0
+
+    if a.dry:
+        print(f'\n[dry] 将推送 {len(todo)} 项（未实际发送）')
+        return 0
+
+    if in_quiet(t0) and not a.force:
+        print(f'\n静默时段（{QUIET_START}:00–{QUIET_END}:00），不推送，明日 08:00 后补报')
+        return 0
+
+    title, text = build_card(todo, t0)
+    ok, resp = push_feishu(title, text)
+    print(f'\n[feishu] ok={ok} resp={resp[:200]}')
+    if ok:
+        for r in todo:
+            st[f'{r["name"]}:{today}'] = {
+                'at': t0.isoformat(timespec='seconds'),
+                'last_write': r['last_write'], 'age_h': r['age_h']}
+        save_state(st)
+        return 0
+    return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
