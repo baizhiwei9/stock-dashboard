@@ -11,7 +11,7 @@
 #   PRECIOUS_ROOT         precious-task 目录，默认 ../precious-task
 #   STOCK_PORT / PRECIOUS_PORT   默认 8790 / 8791
 #   DASHBOARD_HOST        默认 0.0.0.0（局域网可访问）
-#   ASYNC_DASHBOARD_PASSWORD  precious 页面口令，默认 654321
+#   ASYNC_DASHBOARD_PASSWORD  precious 页面口令；不设则读仓外 secrets.json 的 center.password
 #   SYNC_INTERVAL         worker 轮询秒数，默认 60
 set -e
 
@@ -81,7 +81,7 @@ status)
   code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$STOCK_PORT/api/v1/health" || echo 000)
   echo "stock    :$STOCK_PORT  health=$code"
   code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PRECIOUS_PORT/api/v1/health" || echo 000)
-  echo "precious :$PRECIOUS_PORT  health=$code（口令：${ASYNC_DASHBOARD_PASSWORD:-654321}）"
+  echo "precious :$PRECIOUS_PORT  health=$code（口令见 secrets 的 center.password）"
   ;;
 logs)
   tail -n 20 "$STATE_DIR"/*.log 2>/dev/null || echo "还没有日志"

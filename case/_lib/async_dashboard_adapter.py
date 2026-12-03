@@ -75,8 +75,36 @@ def _load_framework():
     return async_dashboard
 
 
+_CENTER_KEYS = {"ASYNC_DASHBOARD_URL": "url", "ASYNC_DASHBOARD_CENTER": "url",
+                "ASYNC_DASHBOARD_TOKEN": "token",
+                "ASYNC_DASHBOARD_CENTER_TOKEN": "token",
+                "ASYNC_DASHBOARD_PASSWORD": "password"}
+
+
+def _center() -> Dict[str, str]:
+    """仓外 secrets.json 的 center 段（与飞书凭据同一份；值不进仓库）。"""
+    if HERE not in sys.path:                 # 单跑适配层时也能 import 同目录的 app_secrets
+        sys.path.insert(0, HERE)
+    try:
+        import app_secrets
+        sec = app_secrets.section("center")
+        return {str(k): str(v).strip() for k, v in sec.items()
+                if isinstance(v, (str, int, float)) and str(v).strip()}
+    except Exception:                                          # noqa: BLE001
+        return {}
+
+
 def _cfg(name: str, default: str = "") -> str:
-    return os.environ.get(name) or default
+    """环境变量 > secrets.center 段 > 默认值。"""
+    v = os.environ.get(name)
+    if v:
+        return v
+    key = _CENTER_KEYS.get(name)
+    if key:
+        v = _center().get(key, "")
+        if v:
+            return v
+    return default
 
 
 def _read_json(path: str, default=None):
