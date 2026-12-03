@@ -272,30 +272,67 @@ def build_index():
                           rows, numcols=(1, 2, 3, 4)),
                     "中证500 的结构风险在多数日报中标注 N/A（该指数 CFC/结构数据未覆盖）。"))
 
-    # 结构因子
+    # 结构因子（2026-12-03 起脚本直写 facts.db，不再落 md，栏目改从库里读）
     sd = last_date("struct_factor")
+    _ab = last_num("struct_factor", "中证全A", "AbsFactor")
+    _rl = last_num("struct_factor", "中证全A", "RelFactor")
+    if _ab is not None or _rl is not None:
+        kp.append(kpi("结构因子 AbsFactor", fnum(_ab, 2, True) + "σ",
+                      "上穿零轴 = 场外资金回流拐点",
+                      "c-red" if (_ab or 0) > 0 else "c-green"))
+        kp.append(kpi("结构因子 RelFactor", fnum(_rl, 2, True) + "σ",
+                      "< 0 资金流入 / > 0 挤出",
+                      "c-green" if (_rl or 0) < 0 else "c-red"))
+        kp.append(kpi("当前区间", last_txt("struct_factor", "中证全A", "区间") or "—",
+                      "赔率 %s · 胜率 %s" % (last_txt("struct_factor", "中证全A", "赔率信号") or "—",
+                                          last_txt("struct_factor", "中证全A", "胜率信号") or "—"), ""))
+
+    # 趋势图：每天一条，直接读库
+    lb, ss = merge([("AbsFactor（绝对值）", "#58a6ff", ser("struct_factor", "中证全A", "AbsFactor")),
+                    ("RelFactor（相对值）", "#f85149", ser("struct_factor", "中证全A", "RelFactor"))],
+                   last_n=120)
+    if lb:
+        chart("c-struct-trend", "结构因子趋势（中证全A）", lb, ss, 250, "sign2",
+              legend="l-c-struct-trend", zero=True)
+        ch.append(block("结构因子趋势 · 中证全A（%s）" % sd,
+                        '<div class="chart" id="c-struct-trend"></div>'
+                        '<div class="legend" id="l-c-struct-trend"></div>',
+                        "AbsFactor 上穿零轴 = 场外资金回归拐点；RelFactor < 0 资金流入，> 0 资金挤出。"
+                        "每日一条，由结构因子脚本直写数据库累积。"))
+    lb2, ss2 = merge([("中证全A 收盘", "#8b949e", ser("struct_factor", "中证全A", "收盘价"))], last_n=120)
+    if lb2:
+        chart("c-struct-px", "中证全A 收盘价（对照）", lb2, ss2, 200, "f0", legend="l-c-struct-px")
+        ch.append(block("中证全A 收盘价（结构因子对照）",
+                        '<div class="chart" id="c-struct-px"></div>'
+                        '<div class="legend" id="l-c-struct-px"></div>',
+                        "同一取数窗口，方便把因子拐点对上价格位置。"))
+
     rows = []
-    # 结构因子日报的数据源是「中证全A(000985)」，不在 IDX_ORDER（宽基清单）里；
-    # 只循环 IDX_ORDER 会让整栏恒空。这里把结构因子自身实体并进候选。
-    _struct_ents = list(IDX_ORDER) + [n for n in ("中证全A", "中证全指") if n not in IDX_ORDER]
-    for n in _struct_ents:
+    # 只展示「最新日期」有数据的实体：旧版 md 留下的 5 个宽基停在 2026-11-13，
+    # 一并显示会把 20 天前的数当最新。
+    for n in ["中证全A", "中证全指"] + list(IDX_ORDER):
+        dn = C.execute("SELECT MAX(date) FROM facts WHERE domain='struct_factor' AND entity=? "
+                       "AND metric IN ('AbsFactor','RelFactor')", (n,)).fetchone()[0]
+        if not dn or dn != sd:
+            continue
         ab = last_num("struct_factor", n, "AbsFactor")
         rl = last_num("struct_factor", n, "RelFactor")
         if ab is None and rl is None:
             continue
         rows.append([n,
                      colored(fnum(ab, 2, True) + "σ", cls_of(ab)),
-                     esc(last_txt("struct_factor", n, "Abs状态") or "—"),
                      colored(fnum(rl, 2, True) + "σ", cls_of(rl)),
-                     esc(last_txt("struct_factor", n, "Rel状态") or "—"),
                      fnum(last_num("struct_factor", n, "价格分位_pct"), 1) + "%",
-                     esc(last_txt("struct_factor", n, "综合信号") or "—")])
+                     esc(last_txt("struct_factor", n, "区间") or "—"),
+                     esc(last_txt("struct_factor", n, "赔率信号") or "—"),
+                     esc(last_txt("struct_factor", n, "胜率信号") or "—")])
     if rows:
         key = last_txt("struct_factor", "综合", "关键信号") or ""
         tb.append(block("结构因子（AbsFactor / RelFactor）· %s" % sd,
-                        table("RelFactor < 0 = 资金流入，> 0 = 资金流出/挤出", ["指数", "AbsFactor", "状态", "RelFactor", "状态", "价格分位", "综合信号"],
-                              rows, numcols=(1, 3, 5)) + ('<p class="note">关键信号：%s</p>' % esc(key) if key else ""),
-                        "数据来自结构因子日报，最新一份为 %s，比风险日报滞后。" % sd))
+                        table("RelFactor < 0 = 资金流入，> 0 = 资金流出/挤出",
+                              ["指数", "AbsFactor", "RelFactor", "价格分位", "区间", "赔率", "胜率"],
+                              rows, numcols=(1, 2, 3)) + ('<p class="note">关键信号：%s</p>' % esc(key) if key else ""),
+                        "数据由结构因子脚本每日直写 facts.db（domain=struct_factor），不再经 md 中转。"))
 
     # 风险 / 机会信号
     rd_ = last_date("signal")
