@@ -44,6 +44,17 @@ import os
 import sys
 from typing import Dict, List, Optional, Tuple
 
+# 落库成功后把同一批行推一份到「总服务器」/api（多机汇总）。
+# 默认开启、零配置；云主机自己识别为总服务器后跳过。任何异常都不影响本地落库。
+try:
+    from ingest_forward import forward as _forward_to_hub
+except ImportError:                                           # 被当包导入时
+    try:
+        from .ingest_forward import forward as _forward_to_hub
+    except ImportError:
+        def _forward_to_hub(key: str, rows: List[Dict]) -> Dict:   # 模块缺失不影响主流程
+            return {"skipped": "no module"}
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 CASE_DIR = os.path.dirname(HERE)
 ROOT = os.path.dirname(CASE_DIR)
@@ -304,9 +315,18 @@ def publish_one(key: str, dry: bool, writer_spec: Optional[str],
         return {"key": key, "ok": False,
                 "msg": "写入 0 行（准备 %d 行，ok %s / missing %s）via %s，回填 metrics +%d"
                        % (len(rows), got_ok, got_missing, label, added)}
-    return {"key": key, "ok": True,
-            "msg": "写入 %d 行（ok %s）via %s，回填 metrics +%d"
-                   % (len(rows), written, label, added)}
+    # 本地已落定 → 推一份到总服务器（多机汇总用；失败只记日志，绝不影响本地结果）
+    fwd: Optional[Dict] = None
+    try:
+        fwd = _forward_to_hub(key, rows)
+    except Exception:                                          # noqa: BLE001
+        fwd = None
+    msg = ("写入 %d 行（ok %s）via %s，回填 metrics +%d"
+           % (len(rows), written, label, added))
+    if fwd and fwd.get("ok"):
+        msg += "，已推送总服务器 %s 行" % fwd.get("rows")
+    return {"key": key, "ok": True, "msg": msg,
+            "forwarded": (fwd or {}).get("rows")}
 
 
 def _sync_out_template(key: str) -> None:
