@@ -492,10 +492,12 @@ def _task_uses_feishu(task: Dict) -> bool:
 
 
 def _preflight_feishu(task: Dict) -> Optional[str]:
-    """推送类任务的凭据前置校验。返回错误描述，就绪返回 None。
+    """推送类任务的凭据预检。返回问题描述，就绪返回 None。
 
-    为什么前移到启动阶段：pmi_export 全链路要跑 8 分钟，凭据缺失时旧行为是
-    跑完全部取数与渲染，最后在 pusher 阶段才炸——最贵的一种失败。
+    口径（2026-12 起）：**只做提示，不阻断**。所有飞书发送统一走
+    ``data_hub.notify.feishu``，判定也用它（``feishu_push.ready()`` →
+    ``notify.routing.ready()``）。推送凭据缺失只该让 dispatch 阶段失败，
+    不该把 fetch / render / emit 一起跳过——指标落库比推送更要紧。
     """
     if not _task_uses_feishu(task):
         return None
@@ -503,11 +505,18 @@ def _preflight_feishu(task: Dict) -> Optional[str]:
     if lib not in sys.path:
         sys.path.insert(0, lib)
     try:
-        import feishu_creds
-        feishu_creds.require("webhook_url")
-    except Exception as e:                                 # noqa: BLE001
-        return "飞书凭据未就绪：%s" % str(e)[:180]
-    return None
+        import feishu_push
+        ok, why = feishu_push.ready()
+        if ok:
+            return None
+        return "飞书通道未就绪（只影响 dispatch）：%s" % str(why)[:180]
+    except Exception:                                      # noqa: BLE001
+        try:                                               # 旧安装兜底
+            import feishu_creds
+            feishu_creds.require("webhook_url")
+            return None
+        except Exception as e2:                            # noqa: BLE001
+            return "飞书凭据未就绪（只影响 dispatch）：%s" % str(e2)[:160]
 
 
 def _check_depends(ctx: Ctx, task: Dict) -> List[str]:
@@ -650,11 +659,14 @@ def main(argv: List[str]) -> int:
     # 依赖检查：上游产物不满足就不进入 fetch，也不发报告
     results: List[Dict] = []
     dep_problems = [] if a.dry_run else (_check_depends(ctx, task) + req_problems)
-    # 凭据前置校验：推送类任务先确认飞书凭据就绪，别跑完全流程才在推送阶段失败
+    # 推送凭据预检：**只提示不阻断**。发送统一走 data_hub.notify，缺凭据时
+    # dispatch 阶段会失败并报警；取数 / 渲染 / 落库照跑，指标不因推送配置缺失而丢。
     if not a.dry_run:
         _cred_problem = _preflight_feishu(task)
         if _cred_problem:
-            dep_problems.append(_cred_problem)
+            ctx.warn("飞书推送通道未就绪（不阻断本次运行）",
+                     [_cred_problem,
+                      "补齐 notify.json 的 feishu 段后 dispatch 才会成功"], "warn")
         else:
             ctx.log("飞书凭据预检通过" if _task_uses_feishu(task) else "无需飞书凭据")
     if dep_problems:
