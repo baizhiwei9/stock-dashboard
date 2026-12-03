@@ -49,7 +49,7 @@ QVIX 与基差 250 日分位，两把尺子同时看：
 case/clearance_cycle/
   task.json       调度与五阶段声明
   fetch.py        取数：ETF规模 / 期货基差 / 情绪 / 被动化率回溯
-  render.py       计算 + 出两份 HTML + out/report.md（4 步，含 calc_alert）
+  render.py       计算周期与情绪 + 双分位判定（3 步，不落 HTML/Markdown）
   emit.py         写 out/latest.json（13 条指标；框架下由 pipeline.py 的 emit hook 交回，见下）
   pipeline.py     五阶段钩子：只实现 emit（框架 emit 分支不执行 stages[].cmd）
   dispatch.py     两条推送规则：双分位邮件告警 + 报告摘要（出清完成时静默）
@@ -61,8 +61,7 @@ case/clearance_cycle/
     mailer.py        邮件出口（data_hub.notify 三级降级 + 草稿兜底）
   data/           取数产物（框架 artifacts 默认位置，运行时同步）
   output/data/    脚本原生产物目录
-  output/report/  脚本原生报告目录
-  out/            框架产物：report.md / latest.json / *.html / mail_draft-*.md / mail_log.json
+  out/            框架产物：latest.json / mail_draft-*.md / mail_log.json（页面从数据库渲染）
 ```
 
 ## 指标
