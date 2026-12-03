@@ -94,8 +94,10 @@ JOBS = [
     dict(name='中美信用压力周报', log='.cache/credit_monitor_cron.log',
          sched='周日 10:00', max_age_h=200, slots=[('sun', '10:00')],
          note='检查 bin/credit_monitor.py 与 market.db 取数'),
+    # 实际排程以 case/wealth_monitor/task.json + crontab.txt 为准：20:15 开跑（原写 20:05
+    # 是迁移前的旧时间，会让 20:15 那次跑完后仍被判「错过 20:05」——2026-12-04 对齐）。
     dict(name='银行理财/中债MA20监测', log='.cache/wealth_monitor_daily.log',
-         sched='工作日 20:00', max_age_h=96, slots=[('weekday', '20:05')],
+         sched='工作日 20:15', max_age_h=96, slots=[('weekday', '20:15')],
          note='含中债新综合 MA20 方向转斜预警，挂了等于债券预警全瞎'),
     dict(name='market.db 流动性采集', log='.cache/marketdb_cron.log',
          sched='工作日 12:16 / 08:25 / 每月1·15号10:20', max_age_h=96,
