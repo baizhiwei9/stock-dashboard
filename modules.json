@@ -249,8 +249,8 @@
     },
     {
       "key": "task_tags_notify",
-      "title": "任务标签汇总推送",
-      "desc": "读库里的 risk_level 标签，按 alert→risk→opportunity 排序发飞书汇总；严重预警邮件优先由各任务/适配器跑完当场发出（一个任务一封，notify_log 幂等），本模块末尾的兜底脚本只在「库里还有没发过 email 的 alert 行」时补发一封汇总，避免逐任务发送器缺席时静默丢邮件",
+      "title": "任务标签告警兜底",
+      "desc": "只保留 alert 级邮件兜底：先查 notify_log，只有「库里还有没发过 email 的 alert 行」时才补发一封汇总，避免逐任务发送器缺席时静默丢邮件。原先 22:35 的飞书群汇总（7 天窗口、几十条纯文本）已于 2026-12-04 停发 —— 它和各域总结日报重复，严重项各任务跑完已当场发自己的预警邮件；库里 risk_level 标签照常由 task_tags 转录，网页/日报直接读库。",
       "domains": [
         "risk",
         "option",
@@ -272,7 +272,7 @@
         ]
       },
       "cwd": "{{DATAHUB_ROOT}}",
-      "cmd": "PYTHONPATH={{DATAHUB_ROOT}} python3 -m data_hub.tech.health_run --name \"任务标签汇总推送\" --timeout 300 -- bash -c 'LARKSUITE_CLI_CONFIG_DIR={{FEISHU_CLI_DIR}} python3 -u -m data_hub.tech.notify --channel feishu --chat $(python3 {{REPO_ROOT}}/case/_lib/notify_init.py chat tags) --days 7 --title 任务结论标签汇总 --subject-prefix 【任务标签】 ; PYTHONPATH={{DATAHUB_ROOT}} python3 {{REPO_ROOT}}/scripts/task_tags_alert_fallback.py --to $(PYTHONPATH={{DATAHUB_ROOT}} python3 -c \"from data_hub import get_secret;print(get_secret('MAIL_DEFAULT_TO',''))\") --days 7'",
+      "cmd": "PYTHONPATH={{DATAHUB_ROOT}} python3 -m data_hub.tech.health_run --name \"任务标签告警兜底\" --timeout 300 -- bash -c 'PYTHONPATH={{DATAHUB_ROOT}} python3 {{REPO_ROOT}}/scripts/task_tags_alert_fallback.py --to $(PYTHONPATH={{DATAHUB_ROOT}} python3 -c \"from data_hub import get_secret;print(get_secret('MAIL_DEFAULT_TO',''))\") --days 7'",
       "timeout": 300,
       "enabled": true,
       "depends": [
