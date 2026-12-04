@@ -231,8 +231,33 @@ elif [ ! -f "$JOBS_FILE" ]; then
 else
   say "  → 安装 crontab 标记块"
   CUR="$(crontab -l 2>/dev/null || true)"
+  # ── 7a. 已被别处托管的任务不再重复写（issue #259）─────────────────
+  # 本机已把 market_tech / cron_guard / liquidity_monitor 收进了 precious-task 的 wrapper
+  # （standalone/jobs/DH4300PLUS/*.sh），或者 crontab 里已经有同命令的裸行；
+  # 再写一遍就是同点跑两遍：出两张图 / 重复告警 / 重复推送。
+  PT_ROOT="${PRECIOUS_ROOT:-/root/ghwork/precious-task}"
+  JOBS_DIR="$PT_ROOT/standalone/jobs/DH4300PLUS"
+  JOBS_FILTERED=""; SKIPPED_JOBS=""
+  while IFS= read -r _line; do
+    _wrapper=""; _key=""
+    case "$_line" in
+      *standalone/market_tech/run.py*)       _wrapper="market-tech-daily.sh"; _key="standalone/market_tech/run.py" ;;
+      *standalone/cron_guard/guard.py*)      _wrapper="";                       _key="cron_guard/guard.py" ;;
+      *standalone/liquidity_monitor/run.py*) _wrapper="liquidity-monitor.sh";   _key="standalone/liquidity_monitor/run.py" ;;
+    esac
+    if [ -n "$_key" ]; then
+      if { [ -n "$_wrapper" ] && [ -x "$JOBS_DIR/$_wrapper" ]; } \
+         || printf '%s\n' "$CUR" | grep -qF "$_key"; then
+        SKIPPED_JOBS="$SKIPPED_JOBS ${_wrapper:-$_key}"
+        continue
+      fi
+    fi
+    JOBS_FILTERED="$JOBS_FILTERED$_line
+"
+  done < "$JOBS_FILE"
+  [ -n "$SKIPPED_JOBS" ] && say "    跳过已托管任务（不再重复写）：$SKIPPED_JOBS"
   BLOCK="$MARK_BEGIN
-$(sed -e "s|__VENV__|$VENV|g" -e "s|__ROOT__|$STOCK_ROOT|g" -e "s|__WS__|$WS|g" "$JOBS_FILE")
+$(printf '%s' "$JOBS_FILTERED" | sed -e "s|__VENV__|$VENV|g" -e "s|__ROOT__|$STOCK_ROOT|g" -e "s|__WS__|$WS|g")
 $MARK_END"
   if printf '%s\n' "$CUR" | grep -qF "$MARK_BEGIN"; then
     say "    已存在标记块 → 只替换块内内容（块外原样）"
