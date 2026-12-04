@@ -97,6 +97,21 @@ def _center() -> Dict[str, str]:
         return {}
 
 
+def _say(msg: str) -> None:
+    """收集端日志：写 stderr（node 的日志里能看到），不打断收集。"""
+    try:
+        sys.stderr.write("%s [stock] %s\n" % (
+            __import__("datetime").datetime.now().strftime("%Y-%m-%d %H:%M:%S"), msg))
+    except Exception:                                             # noqa: BLE001
+        pass
+
+
+def _center_show_err() -> bool:
+    """要不要把「中心不可达」当卡片推上去。默认不推（隐藏），排查时开。"""
+    v = (_cfg("STOCK_SHOW_CENTER_ERR") or "").strip().lower()
+    return v in ("1", "true", "yes", "on")
+
+
 def _cfg(name: str, default: str = "") -> str:
     """环境变量 > secrets.center 段 > 默认值。"""
     v = os.environ.get(name)
@@ -240,14 +255,24 @@ def _fetch_json(url: str, token: str = "", timeout: float = 3.0):
 
 
 def center_stats(center: str = "", token: str = "", timeout: float = 3.0):
-    """读中心的 /v1/stats：哪个 client 今天成功写了几次、上限几次。"""
+    """读中心的机器清单：新版框架 /api/v1/machines，旧中心退回 /v1/stats。
+
+    Precious 侧（#254/#255 之后）已经按 ``/api/v1/machines`` 展示「哪台机器推了
+    多少 tab/窗口」。stock 的新版主站上也取同一份；老部署只有 ``/v1/stats``
+    （按 client 的配额计数），取不到 machines 就退回它，展示口径跟着数据结构走，
+    不会因为换了接口整栏空白。
+    """
     base = (center or _cfg("ASYNC_DASHBOARD_CENTER", CENTER_DEFAULT)).rstrip("/")
     if not base:
         return None, "未配置中心地址"
-    tok = token or _cfg("ASYNC_DASHBOARD_CENTER_TOKEN") or _cfg("DASH_INGEST_TOKEN")
-    got, err = _fetch_json(base + "/v1/stats", tok, timeout)
+    tok = (token or _dash_token() or _cfg("ASYNC_DASHBOARD_CENTER_TOKEN")
+           or _cfg("DASH_INGEST_TOKEN"))
+    got, err = _fetch_json(base + "/api/v1/machines", tok, timeout)
+    if isinstance(got, dict) and got.get("machines") is not None:
+        return got, ""
+    got, err2 = _fetch_json(base + "/v1/stats", tok, timeout)
     if not isinstance(got, dict):
-        return None, err or "响应不是 JSON"
+        return None, err2 or err or "响应不是 JSON"
     return got, ""
 
 
@@ -257,6 +282,21 @@ def _esc(v) -> str:
 
 
 def center_html(stats: Dict[str, Any], center: str = "") -> str:
+    """中心栏：新版主站给 machines 清单，旧中心给 client 配额计数。"""
+    machines = stats.get("machines")
+    if machines is not None:
+        tr = []
+        for m in machines or []:
+            tr.append("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+                _esc(m.get("machine")), _esc(m.get("tabs")), _esc(m.get("panels")),
+                _esc(m.get("last_seen") or "—")))
+        if not tr:
+            tr.append('<tr><td colspan="4">中心还没有收到任何机器的数据</td></tr>')
+        return ('<div class="center"><p>中心 <code>%s</code> 已接入的机器：'
+                '各机器把自己的任务页推上来后，这里就能看到。</p>'
+                '<table><thead><tr><th>机器</th><th>标签</th><th>窗口</th>'
+                '<th>最后写入</th></tr></thead><tbody>%s</tbody></table></div>'
+                ) % (_esc(center), "".join(tr))
     clients = stats.get("clients") or []
     tr = []
     for c in clients:
@@ -411,12 +451,21 @@ class StockDashboardMixin:
         self.collect_center()
 
     def collect_center(self) -> None:
-        """把中心的 /v1/stats 搬成一页，本机页面也能看到谁同步了几次。"""
+        """把中心的机器清单搬成一页，本机页面也能看到同步情况。
+
+        中心读不到时**不推「中心不可达」卡片**：网络抖一下就会在页面上留一张
+        红字卡片，既没信息量又占版面（与 precious #254 同一口径）。默认把中心
+        整栏撤掉——旧错误窗口与标签一起撤，框架有删除墓碑时连主站那份一起删；
+        排查需要看错误时设 ``STOCK_SHOW_CENTER_ERR=1`` 恢复旧行为。
+        """
         from async_dashboard import Label, Panel
         center = _cfg("ASYNC_DASHBOARD_CENTER", CENTER_DEFAULT).rstrip("/")
-        self.register_label(Label(id="center", title="中心 · 接收情况", order=9991,
-                                  server_id=""))
         stats, err = center_stats(center)
+        if stats is None and not _center_show_err():
+            self._hide_center(center, err)
+            return
+        self.register_label(Label(id="center", title="中心 · 接入机器", order=9991,
+                                  server_id=""))
         if stats is None:
             self.register_panel(Panel(
                 id="center__err", label_id="center", title="中心不可达",
@@ -426,10 +475,42 @@ class StockDashboardMixin:
                 data={"center": center, "err": err},
                 meta={"artifact": "center"}))
             return
+        # 中心恢复了：把上一轮可能残留的错误卡片撤掉（走墓碑，主站那份也消失），
+        # 再挂机器清单。只删本地文档会让主站一直挂着旧卡片。
+        self._clear_center_err()
         self.register_panel(Panel(
-            id="center__stats", label_id="center", title="今日接收",
+            id="center__stats", label_id="center", title="机器清单",
             kind="html", content=center_html(stats, center), order=1,
             server_id=self.server_id, meta={"artifact": "center"}))
+
+    def _clear_center_err(self) -> None:
+        """撤掉「中心不可达」窗口；框架支持墓碑删除时连主站那份一起删。
+
+        能力判断只看 ``_delete_with_tombstone``，不看 ``delete_embed``：
+        过渡版本的老框架已有本地版 ``delete_embed``，但它只删本地文档、
+        不写墓碑，用它反而会让主站旧卡片一直留着。
+        """
+        try:
+            if hasattr(self, "_delete_with_tombstone"):
+                self.delete_embed("center", "center__err")
+            else:
+                self._drop_panel("center", "center__err")
+        except Exception as e:                                    # noqa: BLE001
+            _say("[center] 撤错误窗口失败（忽略）：%s: %s" % (type(e).__name__, e))
+
+    def _hide_center(self, center: str, err: str) -> None:
+        """中心读不到：撤掉中心栏（旧错误窗口 + 标签），任何异常都不外抛。"""
+        self._clear_center_err()
+        try:
+            doc = self.storage.get(self.NS_LABEL, "center")
+            if doc:
+                if hasattr(self, "_delete_with_tombstone"):
+                    self._delete_with_tombstone(self.NS_LABEL, doc, "label", "center")
+                else:
+                    self.storage.delete(self.NS_LABEL, "center")
+        except Exception as e:                                    # noqa: BLE001
+            _say("[center] 撤中心标签失败（忽略）：%s: %s" % (type(e).__name__, e))
+        _say("[center] %s 读不到（%s），已隐藏中心栏" % (center, err or "无详情"))
 
 
 def _native_rows_to_pr237(rows: List[Dict[str, Any]], key: str) -> Dict[str, Any]:
