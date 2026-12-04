@@ -137,3 +137,53 @@ def test_task_images_go_into_bundle(tmp_path, monkeypatch):
     assert panels and panels[0]["source"] == \
         "/files/bundles/sec_stock/zz_img_demo/chart.png"
     assert panels[0]["meta"].get("pushed") is True
+
+
+def test_collect_is_single_flight():
+    """两个线程同时 collect：只能有一个真正进去（issue #41 / #39）。"""
+    import threading
+    import time
+
+    cls = A.StockDashboardMixin
+    dash = object.__new__(cls)
+    dash._collect_lock = threading.Lock()
+    calls = []
+    entered = threading.Event()
+
+    def slow_bootstrap():
+        calls.append(1)
+        entered.set()
+        time.sleep(0.2)
+
+    dash.bootstrap_collect = slow_bootstrap
+    t1 = threading.Thread(target=lambda: cls.collect(dash))
+    t2 = threading.Thread(target=lambda: cls.collect(dash))
+    t1.start()
+    assert entered.wait(1.0)
+    t2.start()
+    t1.join()
+    t2.join()
+    assert len(calls) == 1, "并发 collect 没有被单飞锁挡住"
+    cls.collect(dash)
+    assert len(calls) == 2
+
+
+def test_tab_id_qualified_only_when_owned_by_other_machine():
+    """标签 id 归属化：别人占着的加 @machine，自己占的/没人占的用原名（#22）。"""
+
+    class _Storage:
+        def __init__(self, docs):
+            self.docs = docs
+
+        def get(self, ns, key):
+            return self.docs.get(key) or {}
+
+    cls = A.StockDashboardMixin
+    dash = object.__new__(cls)
+    dash.NS_LABEL = "labels"
+    dash.machine = "domate"
+    dash.storage = _Storage({"sec_stock": {"machine": "coze"}})
+    assert cls._tab_id(dash, "sec_stock") == "sec_stock@domate"
+    assert cls._tab_id(dash, "sec_futures") == "sec_futures"
+    dash.machine = "coze"
+    assert cls._tab_id(dash, "sec_stock") == "sec_stock"
