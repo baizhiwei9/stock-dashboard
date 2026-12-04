@@ -87,3 +87,6 @@ case/*/sim_trade/output/
 **/.tmp/
 **/trunc/
 case/_lib/ingest.conf
+
+# 本机运行产物（页面快照 / 同步状态）
+dashboard/
