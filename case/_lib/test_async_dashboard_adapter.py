@@ -341,3 +341,95 @@ def test_center_stats_prefers_machines_then_stats(monkeypatch):
     assert got == {"clients": []} and err == ""
     assert calls[0].endswith("/api/v1/machines")
     assert calls[1].endswith("/v1/stats")
+
+
+# ── 存储：默认落 SQLite，不再用 JSON 快照 ──
+def test_state_spec_defaults_to_sqlite(monkeypatch):
+    monkeypatch.delenv("ASYNC_DASHBOARD_STATE", raising=False)
+    spec = A._state_spec()
+    assert spec.startswith("sqlite:")
+    assert spec.endswith(os.path.join("dashboard", "state.db"))
+
+
+def test_state_spec_env_wins(monkeypatch):
+    monkeypatch.setenv("ASYNC_DASHBOARD_STATE", "sqlite:/tmp/x.db")
+    assert A._state_spec() == "sqlite:/tmp/x.db"
+    monkeypatch.setenv("ASYNC_DASHBOARD_STATE", "file:/tmp/x.json")
+    assert A._state_spec() == "file:/tmp/x.json"
+
+
+def test_spec_db_path():
+    assert A._spec_db_path("sqlite:/tmp/a.db") == "/tmp/a.db"
+    assert A._spec_db_path("/tmp/b.db") == "/tmp/b.db"
+    assert A._spec_db_path("memory") == ""
+    assert A._spec_db_path("file:/tmp/c.json") == ""
+
+
+def test_migrate_json_to_sqlite_is_idempotent(tmp_path):
+    pytest.importorskip("async_dashboard.backends.sqlite")
+    src = tmp_path / "state.json"
+    src.write_text(json.dumps({"version": 1, "revision": 3, "data": {
+        "labels": {"sec_stock": {"id": "sec_stock", "title": "股票"}},
+        "panels": {"sec_stock/a": {"id": "a", "label_id": "sec_stock"}},
+    }}), encoding="utf-8")
+    dst = tmp_path / "state.db"
+    got = A.migrate_json_to_sqlite(str(src), str(dst))
+    assert got["ok"] and got["total"] == 2
+    assert got["written"] == {"labels": 1, "panels": 1}
+    assert (tmp_path / "state.json.migrated").is_file()
+    assert src.is_file()                      # 不删原文件，回滚用得上
+    again = A.migrate_json_to_sqlite(str(src), str(dst))
+    assert again.get("skipped") == "target not empty"
+
+
+def test_ensure_storage_migrates_legacy_snapshot(tmp_path, monkeypatch):
+    pytest.importorskip("async_dashboard.backends.sqlite")
+    monkeypatch.delenv("ASYNC_DASHBOARD_STATE", raising=False)
+    (tmp_path / "state.json").write_text(json.dumps({"data": {
+        "labels": {"sec_stock": {"id": "sec_stock"}}}}), encoding="utf-8")
+    db = str(tmp_path / "state.db")
+    assert A.ensure_storage("sqlite:%s" % db) == "sqlite:%s" % db
+    assert os.path.isfile(db)
+    # 已有库就不再迁（返回同一规格，不重复写）
+    assert A.ensure_storage("sqlite:%s" % db) == "sqlite:%s" % db
+
+
+def test_ensure_storage_passes_through_memory(monkeypatch):
+    monkeypatch.delenv("ASYNC_DASHBOARD_STATE", raising=False)
+    assert A.ensure_storage("memory") == "memory"
+
+
+def test_facts_panel_html_keeps_latest_day_only():
+    rows = [
+        {"date": "2026-12-03", "metric": "old", "entity": "_", "value_num": 1},
+        {"date": "2026-12-04", "metric": "scale.total", "entity": "510300.SH",
+         "value_num": 12.5, "quality": "ok"},
+        {"date": "2026-12-04", "metric": "note", "entity": "_",
+         "value_text": "hello"},
+    ]
+    body = A.facts_panel_html(rows)
+    assert "2026-12-04" in body and "scale.total" in body and "hello" in body
+    assert ">old<" not in body
+    assert A.facts_panel_html([]) == ""
+
+
+def test_embed_bundles_inlines_bundle(tmp_path):
+    pytest.importorskip("async_dashboard.webpage")
+    root = tmp_path / "bundles" / "sec_stock" / "demo__report"
+    root.mkdir(parents=True)
+    (root / "index.html").write_text(
+        '<html><body><h1>报告</h1><img src="chart.png"></body></html>',
+        encoding="utf-8")
+    (root / "chart.png").write_bytes(PNG)
+
+    class FakeDash:
+        def bundle_file(self, tab, rel, key2="", origin=""):
+            full = root / rel
+            return (str(full), "") if full.is_file() else ("", "missing")
+
+    html = ('<iframe src="/files/bundles/sec_stock/demo__report/index.html" '
+            'style="height:520px"></iframe>')
+    out = A.embed_bundles(html, FakeDash())
+    assert "srcdoc=" in out and "报告" in out
+    assert "/files/bundles/" not in out
+    assert "data:image/png;base64," in out

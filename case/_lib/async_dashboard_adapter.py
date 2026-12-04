@@ -30,7 +30,8 @@
 配置（环境变量，均有默认值）
 ────────────────────────────
     ASYNC_DASHBOARD_DIR      框架仓库目录（默认找同级 ../async-dashboard）
-    ASYNC_DASHBOARD_STATE    文件后端快照（默认 <root>/dashboard/state.json）
+    ASYNC_DASHBOARD_STATE    存储规格：file:<path> | sqlite:<path> | memory
+                             （默认 sqlite:<root>/dashboard/state.db）
     ASYNC_DASHBOARD_URL      主 Server 写接口（设置后优先走网络）
     ASYNC_DASHBOARD_TOKEN    写接口 token（也可写本地 config 的 dashboard_token）
     ASYNC_DASHBOARD_CONF     本地配置 JSON 路径（默认读 config/async_dashboard.local.json、config/ingest.json）
@@ -41,8 +42,10 @@ from __future__ import annotations
 
 import argparse
 import glob
+import html as _htmlmod
 import json
 import os
+import re
 import socket
 import sys
 import threading
@@ -150,6 +153,125 @@ def _dash_conf() -> Dict[str, Any]:
 def _dash_token() -> str:
     """写接口 token：环境变量优先，其次本地配置的 dashboard_token。"""
     return _cfg("ASYNC_DASHBOARD_TOKEN") or str(_dash_conf().get("dashboard_token") or "")
+
+
+# ── 存储：默认落 SQLite 库，不再用 JSON 快照 ───────────────────────────────
+# 框架的 ``FileBackend`` 注释写得很直白：「数据量大（几万条事实）时不要用它」。
+# 它每次 put 都把**整份快照**重写一遍（precious 那边已经 5MB、revision 三万多次），
+# 再叠一把跨进程文件锁，窗口一多就变成「写一次等一次」。框架给的替代是
+# ``backends.sqlite.SqliteBackend``，docstring 里点名的用例就是 stock-dashboard
+# 的落库转发，所以这里把默认存储从 ``state.json`` 换成 ``state.db``。
+DB_NAME = "state.db"
+
+
+def _default_db_path() -> str:
+    return os.path.join(ROOT, "dashboard", DB_NAME)
+
+
+def _state_spec() -> str:
+    """存储规格：显式配置优先；默认 sqlite 库。"""
+    spec = (_cfg("ASYNC_DASHBOARD_STATE") or "").strip()
+    if spec:
+        return spec
+    return "sqlite:%s" % _default_db_path()
+
+
+def _spec_db_path(spec: str) -> str:
+    """从规格里取出 sqlite 库路径；不是 sqlite 规格就返回空串。"""
+    s = str(spec or "").strip()
+    low = s.lower()
+    if low.startswith("sqlite:"):
+        return os.path.expanduser(s.split(":", 1)[1].strip())
+    if low.endswith(".db") or low.endswith(".sqlite") or low.endswith(".sqlite3"):
+        return os.path.expanduser(s)
+    return ""
+
+
+def _legacy_json_of(db_path: str) -> str:
+    """同名老快照：state.db → state.json（没有就返回空串）。"""
+    base = os.path.splitext(db_path)[0]
+    for cand in ("%s.json" % base,):
+        if os.path.isfile(cand):
+            return cand
+    return ""
+
+
+def migrate_json_to_sqlite(json_path: str, db_path: str, *,
+                           force: bool = False) -> Dict[str, Any]:
+    """一次性把 ``FileBackend`` 的 JSON 快照搬进 ``SqliteBackend``。
+
+    幂等：目标库已有数据且没给 ``force`` 就直接跳过，不会把线上库冲掉。
+    **不删原文件**：迁移成功后在快照旁边留一个 ``<json>.migrated`` 标记，
+    回滚时把 ``ASYNC_DASHBOARD_STATE`` 指回 ``file:<json>`` 即可。
+    """
+    got = _read_json(json_path, None)
+    if not isinstance(got, dict):
+        return {"ok": False, "error": "读不出快照：%s" % json_path}
+    data = got.get("data")
+    if not isinstance(data, dict):
+        return {"ok": False, "error": "快照里没有 data：%s" % json_path}
+    _load_framework()
+    from async_dashboard.backends.sqlite import SqliteBackend
+    be = SqliteBackend(db_path)
+    existing = {}
+    for ns in ("labels", "panels", "facts", "bundles", "images",
+               "servers", "meta", "tombstones", "pull_pending"):
+        existing[ns] = len(be.list(ns))
+    if sum(existing.values()) and not force:
+        return {"ok": True, "skipped": "target not empty", "db": db_path,
+                "existing": {k: v for k, v in existing.items() if v}}
+    written: Dict[str, int] = {}
+    for ns, bucket in sorted(data.items()):
+        if not isinstance(bucket, dict):
+            continue
+        n = 0
+        for key, doc in bucket.items():
+            if not isinstance(doc, dict):
+                continue
+            be.put(str(ns), str(key), doc)
+            n += 1
+        if n:
+            written[str(ns)] = n
+    marker = json_path + ".migrated"
+    try:
+        with open(marker, "w", encoding="utf-8") as f:
+            json.dump({"from": json_path, "to": db_path, "at": int(time.time()),
+                       "written": written}, f, ensure_ascii=False)
+    except OSError:
+        marker = ""
+    return {"ok": True, "db": db_path, "from": json_path, "written": written,
+            "total": sum(written.values()), "revision": be.revision(),
+            "marker": marker}
+
+
+def ensure_storage(spec: str = "") -> str:
+    """确认存储可用，返回最终规格。
+
+    sqlite 规格 + 库还不存在 + 旁边躺着老快照 → 先把老数据迁进来再返回。
+    迁移失败不阻断：照常返回 sqlite 规格（库是空的，页面会显示「还没有产出」，
+    比整块报错好排查）。
+    """
+    spec = (spec or "").strip() or _state_spec()
+    db = _spec_db_path(spec)
+    if not db or os.path.isfile(db):
+        return spec
+    legacy = _legacy_json_of(db)
+    if not legacy:
+        return spec
+    res = migrate_json_to_sqlite(legacy, db)
+    _say("[storage] %s → %s：%s" % (
+        legacy, db,
+        res.get("written") if res.get("ok") else res.get("error") or res.get("skipped")))
+    return spec
+
+
+def _data_date_of(task: Dict[str, Any]) -> str:
+    """任务的数据日期：task.json 显式给了就用，否则留空（面板上不硬编）。"""
+    for k in ("data_date", "date", "obs_date"):
+        v = str(task.get(k) or "").strip()
+        if v:
+            return v
+    return ""
 
 
 def sections(root: str = "") -> List[Dict[str, Any]]:
@@ -377,30 +499,23 @@ class StockDashboardMixin:
             # 否则页面里全是点开空白的窗口，跟「同名日报只留最近的」是同一件事。
             if not report and not images:
                 continue
-            rel_dir = os.path.relpath(t.get("_dir") or CASE_DIR, CASE_DIR)
             if report:
-                rel = os.path.relpath(report, CASE_DIR).replace(os.sep, "/")
-                pushed_report = False
-                if hasattr(self, "put_bundle"):
-                    # 报告存成网页包（bundle），sync 时连内容一起推到主 Server：
-                    # 只注册 /files/<本机路径> 的话，别台机器打开就是 404
-                    # （issue #41 对 stock-dashboard 的直接结论）。
-                    try:
-                        with open(report, "rb") as fh:
-                            raw = fh.read()
-                        self.put_bundle(tab, raw, title=title,
-                                        panel="%s__report" % key)
-                        pushed_report = True
-                    except Exception:                         # noqa: BLE001
-                        pushed_report = False
-                if not pushed_report:
-                    # 旧框架没有 put_bundle：退回本机 /files 路径（只在本机可看）
-                    self.register_panel(Panel(
-                        id="%s__report" % key, label_id=tab, title=title,
-                        kind="iframe", source="/files/%s" % rel,
-                        order=10 + i, height="520px",
-                        server_id=self.server_id,
-                        meta={"task": key, "artifact": "report"}))
+                # 报告一律 put_bundle 落库：sync 时连内容一起推到主 Server。
+                # 不再退回 /files/<本机路径>——那条路只有本机能打开，别台机器和
+                # 静态发布都是 404，等于「落库」只做了一半（issue #41）。
+                try:
+                    # 用 pack_webpage 而不是裸读字节：单 HTML 会把**同目录**的
+                    # 图片/CSS 一起打进包，否则 report 里 <img src="chart.png">
+                    # 这种相对引用在库里只有孤零零一个 index.html，别处打开就是破图。
+                    from async_dashboard.webpage import pack_webpage
+                    data, meta = pack_webpage(report)
+                    self.put_bundle(tab, data, entry=meta.get("entry") or "index.html",
+                                    title=title, panel="%s__report" % key,
+                                    source="case/%s/out" % key,
+                                    data_date=_data_date_of(t))
+                except Exception as e:                        # noqa: BLE001
+                    _say("[%s] report 落库失败：%s: %s"
+                         % (key, type(e).__name__, str(e)[:160]))
             sources, pushed = [], False
             if images and hasattr(self, "put_images"):
                 # 先把图存进 bundle 根并登记，sync 时才会自动推到主 Server；
@@ -426,11 +541,14 @@ class StockDashboardMixin:
                         sources = ["/files/bundles/%s/%s" % (tab, name)
                                    for name, _ in files]
                         pushed = True
-                    except Exception:                             # noqa: BLE001
+                    except Exception as e:                        # noqa: BLE001
+                        _say("[%s] 图片落库失败：%s: %s"
+                             % (key, type(e).__name__, str(e)[:160]))
                         sources = []
             if not pushed:
-                sources = ["/files/%s" % os.path.relpath(img, CASE_DIR).replace(os.sep, "/")
-                           for img in images]
+                # 不退回 /files：本机绝对路径在别台机器和静态发布上都是 404。
+                # 与其挂一张打不开的图，不如这张图不出现（report 窗口还在）。
+                sources = []
             for n, src in enumerate(sources, 1):
                 self.register_panel(Panel(
                     id="%s__img%d" % (key, n), label_id=tab,
@@ -448,6 +566,19 @@ class StockDashboardMixin:
                            % key,
                     data={"task": key},
                     meta={"task": key, "artifact": "pending"}))
+            # 库里的指标行：落库转发（publish → forward_after_publish）写进来的
+            # 事实现成一张表，省得页面上只有 report 图、看不到数。没数据就不出窗口。
+            try:
+                facts = self.facts(domain=key, limit=400)
+            except Exception:                                 # noqa: BLE001
+                facts = []
+            body = facts_panel_html(facts)
+            if body:
+                self.register_panel(Panel(
+                    id="%s__facts" % key, label_id=tab,
+                    title="%s · 数据" % title, kind="html", content=body,
+                    order=10 + i + 50, server_id=self.server_id,
+                    meta={"task": key, "artifact": "facts", "rows": len(facts)}))
         self.collect_center()
 
     def collect_center(self) -> None:
@@ -513,6 +644,124 @@ class StockDashboardMixin:
         _say("[center] %s 读不到（%s），已隐藏中心栏" % (center, err or "无详情"))
 
 
+def facts_panel_html(rows: List[Dict[str, Any]], *, limit: int = 80) -> str:
+    """库里的事实行 → 一张表；只留最近一个数据日，避免几千行铺满页面。"""
+    rows = [r for r in rows or [] if isinstance(r, dict)]
+    if not rows:
+        return ""
+    rows.sort(key=lambda r: (str(r.get("date") or ""), str(r.get("metric") or "")))
+    last = str(rows[-1].get("date") or "")
+    day = [r for r in rows if str(r.get("date") or "") == last]
+    total = len(day)
+    day = day[-limit:]
+
+    def cell(r):
+        v = r.get("value_num")
+        if v is not None:
+            try:
+                return "%g" % float(v)
+            except (TypeError, ValueError):
+                return str(v)
+        return str(r.get("value_text") or "")
+
+    tr = "".join(
+        "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
+        % (_esc(r.get("entity") or "_"), _esc(r.get("metric")),
+           _esc(cell(r)), _esc(r.get("quality") or ""))
+        for r in day)
+    more = ("，另有 %d 行未显示" % (total - len(day))) if total > len(day) else ""
+    return ('<div class="facts"><p>库里最近一个数据日 <code>%s</code>，'
+            '共 %d 行%s。</p>'
+            '<table><thead><tr><th>标的</th><th>指标</th><th>值</th><th>质量</th>'
+            '</tr></thead><tbody>%s</tbody></table></div>'
+            ) % (_esc(last), total, more, tr)
+
+
+BUNDLE_IFRAME_RE = re.compile(
+    r'<iframe\s+src="/files/bundles/([^"]+)"([^>]*)></iframe>', re.S)
+BUNDLE_IMG_RE = re.compile(r'(<img\s+[^>]*?src=")/files/bundles/([^"]+)(")', re.S)
+# 窗口右上角「在新标签打开」那个链接：内容已内联，再留 href 就是死链
+BUNDLE_ZOOM_RE = re.compile(r'<a class="zoom" href="/files/bundles/[^"]*"[^>]*>')
+
+
+def embed_bundles(html: str, dash) -> str:
+    """把指向 bundle 的 iframe 换成自包含 ``srcdoc``。
+
+    ``render`` 出来的静态页里，htmlzip 窗口的 src 是 ``/files/bundles/...``，
+    只有 ``serve`` 起来才打得开；要发 Pages/当附件发出去，就得把页面内容内联
+    进 HTML 本身。这里读库里的 bundle 文件，把相对图片/CSS 先转 data URI，
+    再塞进 srcdoc——不依赖任何本地路径。
+    """
+    if not html or "files/bundles/" not in html:
+        return html
+    try:
+        from async_dashboard.webpage import _Files, flatten_html
+    except Exception:                                        # noqa: BLE001
+        return html
+
+    def load(parts: List[str]):
+        """(tab, key2, rel) 三种切法都试一遍：带/不带 origin 段。"""
+        if len(parts) < 2:
+            return None, ""
+        rel = parts[-1]
+        cands = []
+        if len(parts) >= 3:
+            cands.append((parts[0], parts[-2]))
+        cands.append((parts[0], ""))
+        if len(parts) >= 4:
+            cands.append((parts[1], parts[-2]))
+        for tab, key2 in cands:
+            full, err = dash.bundle_file(tab, rel, key2)
+            if not err and full and os.path.isfile(full):
+                return full, rel
+        return None, rel
+
+    def repl(m):
+        src, attrs = m.group(1), m.group(2)
+        parts = [p for p in src.split("/") if p]
+        full, rel = load(parts)
+        if not full:
+            return m.group(0)
+        try:
+            with open(full, "rb") as f:
+                raw = f.read()
+        except OSError:
+            return m.group(0)
+        text = raw.decode("utf-8", "replace")
+        try:
+            body, _ = flatten_html(text, entry=rel,
+                                   files=_Files(root=os.path.dirname(full)))
+            if isinstance(body, bytes):
+                text = body.decode("utf-8", "replace")
+        except Exception:                                    # noqa: BLE001
+            pass
+        return ('<iframe srcdoc="%s"%s></iframe>'
+                % (_htmlmod.escape(text, quote=True), attrs))
+
+    out = BUNDLE_IFRAME_RE.sub(repl, html)
+
+    def img_repl(m):
+        src = m.group(2)
+        parts = [p for p in src.split("/") if p]
+        full, rel = load(parts)
+        if not full:
+            return m.group(0)
+        try:
+            with open(full, "rb") as f:
+                raw = f.read()
+        except OSError:
+            return m.group(0)
+        mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                ".webp": "image/webp", ".svg": "image/svg+xml"}.get(
+                    os.path.splitext(rel)[1].lower(), "application/octet-stream")
+        uri = "data:%s;base64,%s" % (
+            mime, __import__("base64").b64encode(raw).decode("ascii"))
+        return '%s%s%s' % (m.group(1), uri, m.group(3))
+
+    out = BUNDLE_IMG_RE.sub(img_repl, out)
+    return BUNDLE_ZOOM_RE.sub('<a class="zoom" title="已内联在本页">', out)
+
+
 def _native_rows_to_pr237(rows: List[Dict[str, Any]], key: str) -> Dict[str, Any]:
     out_rows = []
     for r in rows or []:
@@ -565,9 +814,9 @@ def forward_after_publish(key: str, rows: List[Dict[str, Any]], timeout: float =
             resp = client.publish_sync(payload)
             return {"ok": True, "via": "url", "synced": bool(resp.get("ok")),
                     "written": len(payload["rows"]), "resp": resp}
-        state = _cfg("ASYNC_DASHBOARD_STATE")
+        state = (_cfg("ASYNC_DASHBOARD_STATE") or "").strip()
         if state:
-            dash = build_dashboard(storage="file:%s" % state)
+            dash = build_dashboard(storage=ensure_storage(state))
             got = dash.publish_payload(payload)
             sr = got.get("sync_result") or {}
             entries = got.get("sync") or []
@@ -590,8 +839,7 @@ def build_dashboard(*, storage: str = "", role: str = "", server_id: str = "",
     class StockDashboard(StockDashboardMixin, AsyncDashboard):
         pass
 
-    state = storage or _cfg("ASYNC_DASHBOARD_STATE",
-                            os.path.join(ROOT, "dashboard", "state.json"))
+    state = ensure_storage(storage)
     be = backend_from_spec(state)
     return StockDashboard(
         storage=be,
@@ -624,6 +872,13 @@ def main(argv=None) -> int:
     sp = sub.add_parser("render")
     sp.add_argument("-o", "--out", default="dash.html")
     sp.add_argument("--scope", default="all")
+    sp.add_argument("--embed", action="store_true",
+                    help="把 bundle 页内联成自包含 HTML（不依赖 serve 也能打开）")
+
+    sp = sub.add_parser("migrate", help="老 JSON 快照 → sqlite 库（一次性）")
+    sp.add_argument("--from", dest="src", default="", help="老快照路径（默认按 --to 同名推断）")
+    sp.add_argument("--to", dest="dst", default="", help="sqlite 库路径（默认 dashboard/state.db）")
+    sp.add_argument("--force", action="store_true", help="目标库非空也覆盖")
 
     sp = sub.add_parser("sync")
     sp = sub.add_parser("sync-worker")
@@ -643,6 +898,13 @@ def main(argv=None) -> int:
     if not args.cmd:
         ap.print_help()
         return 2
+    if args.cmd == "migrate":
+        dst = args.dst or _default_db_path()
+        src = (args.src or _legacy_json_of(dst)
+               or os.path.join(ROOT, "dashboard", "state.json"))
+        res = migrate_json_to_sqlite(src, dst, force=args.force)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
 
     dash = build_dashboard(storage=args.storage, role=args.role,
                            server_id=args.server_id, upstream=args.upstream,
@@ -655,6 +917,8 @@ def main(argv=None) -> int:
         return 0
     if args.cmd == "render":
         html = dash.render(args.scope)
+        if getattr(args, "embed", False):
+            html = embed_bundles(html, dash)
         out = os.path.abspath(args.out)
         os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
         with open(out, "w", encoding="utf-8") as f:
