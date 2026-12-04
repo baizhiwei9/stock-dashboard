@@ -262,13 +262,14 @@ def check_one(job: dict, t0: dt.datetime) -> dict:
     # ── ① 排程时段判定（优先）──────────────────
     slot = latest_slot(job, t0)
     if slot is not None:
-        tol = dt.timedelta(hours=job.get('tol_h', 2))
+        rec['tol_h'] = job.get('tol_h', 2)
+        tol = dt.timedelta(hours=rec['tol_h'])
         missed = mt < slot - dt.timedelta(minutes=1)
         rec['slot'] = f'{slot:%m-%d %H:%M}'
         if missed and t0 >= slot + tol:
             rec.update(stale=True, level='crit',
                        error=f'错过 {slot:%m-%d %H:%M} 那次运行'
-                             f'（已超容忍 {job.get("tol_h", 2)}h，最后写入 {rec["last_write"]}）')
+                             f'（已超容忍 {rec["tol_h"]}h，最后写入 {rec["last_write"]}）')
             return rec
         if missed:
             rec['pending'] = f'还没到 {slot:%m-%d %H:%M} 的容忍期'
@@ -332,7 +333,7 @@ def build_card(stale: list, t0: dt.datetime) -> tuple:
         age = r['age_h'] if r['age_h'] is not None else -1
         age_txt = human_age(age) if age >= 0 else '从未跑过'
         lines.append(f"{icon} **{r['name']}**")
-        lines.append(f"　排程：{r['sched']}　容忍：{r['max_age_h']}h")
+        lines.append(f"　排程：{r['sched']}　容忍：{_tol_text(r)}")
         lines.append(f"　最后写入：{r['last_write'] or '—'}（已 **{age_txt}**）")
         if r['error']:
             lines.append(f"　⚠️ {r['error']}")
@@ -342,6 +343,14 @@ def build_card(stale: list, t0: dt.datetime) -> tuple:
     lines.append('<font color="grey">阈值与任务表见 stock-dashboard/standalone/cron_guard/；'
                  '同一任务每天只报一次。</font>')
     return title, '\n'.join(lines)
+
+
+def _tol_text(r: dict) -> str:
+    """告警文案里的「容忍」：有排程时以 slot 容忍为准，别只显示 96h 兜底。"""
+    t = r.get('tol_h')
+    if t:
+        return f"{t}h（兜底 {r['max_age_h']}h）"
+    return f"{r['max_age_h']}h"
 
 
 def push_feishu(title: str, text: str) -> tuple:
@@ -385,9 +394,11 @@ def main() -> int:
         return 0
 
     if a.list:
-        print(f'{"任务":<24}{"排程":<28}{"容忍h":>7}  日志')
+        print(f'{"任务":<24}{"排程":<28}{"容忍h(排程/兜底)":>17}  日志')
         for j in JOBS:
-            print(f'{j["name"]:<24}{j["sched"]:<28}{j["max_age_h"]:>7}  {j["log"]}')
+            tol = (f'{j.get("tol_h", 2)}/{j["max_age_h"]}' if j.get('slots')
+                   else str(j['max_age_h']))
+            print(f'{j["name"]:<24}{j["sched"]:<28}{tol:>17}  {j["log"]}')
         return 0
 
     t0 = now()
@@ -430,12 +441,12 @@ def main() -> int:
                 icon, detail = ('🔴' if r['level'] == 'crit' else '🟠'), r['error']
             elif r['stale']:
                 icon = '🔴' if r['level'] == 'crit' else '🟠'
-                detail = (f'{human_age(r["age_h"])}未更新'
-                          f'（容忍 {r["max_age_h"]}h，最后 {r["last_write"]}）')
+                detail = (f'{human_age(r["age_h"])}未更新 · 容忍 {_tol_text(r)}'
+                          f' · 最后 {r["last_write"]}')
             elif r['age_h'] is None:
-                icon, detail = '✅', f'—（容忍 {r["max_age_h"]}h）'
+                icon, detail = '✅', f'— · 容忍 {_tol_text(r)}'
             else:
-                icon, detail = '✅', f'{human_age(r["age_h"])}前（容忍 {r["max_age_h"]}h）'
+                icon, detail = '✅', f'{human_age(r["age_h"])}前 · 容忍 {_tol_text(r)}'
             print(f'{icon} {r["name"]:<22} {detail}')
         print('─' * 66)
         print(f'共 {len(results)} 项，异常 {len(stale)} 项')
