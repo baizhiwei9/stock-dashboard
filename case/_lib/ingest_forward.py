@@ -200,6 +200,10 @@ def forward(key: str, rows: list, timeout: float = 5.0) -> dict:
             _log("%s 未配置 token（config/ingest.json 或 DASH_INGEST_TOKEN），跳过转发" % key)
             return {"skipped": "no token"}
         req.add_header("X-Ingest-Token", tok)
+        # 机器名：中心按 X-Dashboard-Server 归属数据；缺省由中心记成 center
+        srv = (_cfg("DASH_INGEST_SERVER") or os.environ.get("ASYNC_DASHBOARD_SERVER") or "").strip()
+        if srv:
+            req.add_header("X-Dashboard-Server", srv)
         with urllib.request.urlopen(req, timeout=timeout) as r:
             body = r.read().decode("utf-8", "replace")
         _log("%s → %s 行 %s" % (key, len(payload["rows"]), body[:160]))

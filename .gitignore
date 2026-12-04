@@ -86,3 +86,4 @@ case/*/sim_trade/output/
 # 运行期临时目录（.tmp/trunc 里会残留脚本快照，含调试输出，可能带凭据）
 **/.tmp/
 **/trunc/
+case/_lib/ingest.conf
