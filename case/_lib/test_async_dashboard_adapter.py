@@ -187,3 +187,157 @@ def test_tab_id_qualified_only_when_owned_by_other_machine():
     assert cls._tab_id(dash, "sec_futures") == "sec_futures"
     dash.machine = "coze"
     assert cls._tab_id(dash, "sec_stock") == "sec_stock"
+
+
+# ── 中心栏（与 precious #254/#255 同一口径）──
+
+def _fake_dash(monkeypatch, *, tombstone=False, local_delete_embed=False,
+               label_doc=None):
+    """不装框架也能测 collect_center：注入假的 Label/Panel + 记录调用的假 dash。
+
+    ``tombstone``：模拟 origin/main 框架，同时有 ``delete_embed`` 和
+    ``_delete_with_tombstone``；``local_delete_embed``：模拟过渡版本，只有
+    本地版 ``delete_embed``（不会写墓碑）。
+    """
+    import types
+
+    class _L:
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+
+    fake = types.ModuleType("async_dashboard")
+    fake.Label = _L
+    fake.Panel = _L
+    monkeypatch.setitem(sys.modules, "async_dashboard", fake)
+
+    class _Storage:
+        def __init__(self):
+            self.deleted = []
+            self.doc = label_doc
+
+        def get(self, ns, key):
+            return self.doc
+
+        def delete(self, ns, key):
+            self.deleted.append((ns, key))
+            self.doc = None
+            return True
+
+    dash = object.__new__(A.StockDashboardMixin)
+    dash.NS_LABEL = "labels"
+    dash.server_id = "node"
+    dash.storage = _Storage()
+    dash.labels = []
+    dash.panels = []
+    dash.dropped = []
+    dash.embeds_deleted = []
+    dash.tombstones = []
+    dash.register_label = lambda lab: dash.labels.append(lab) or lab
+    dash.register_panel = lambda pan: dash.panels.append(pan) or pan
+    dash._drop_panel = lambda tab, pid: dash.dropped.append((tab, pid))
+    if tombstone or local_delete_embed:
+        dash.delete_embed = lambda tab, pid: dash.embeds_deleted.append((tab, pid))
+    if tombstone:
+        dash._delete_with_tombstone = (
+            lambda ns, doc, kind, base, **kw:
+            dash.tombstones.append((ns, kind, base)))
+    return dash
+
+
+def test_center_unreachable_hidden_by_default(monkeypatch):
+    """中心读不到：默认不推「中心不可达」卡片，整栏撤掉。"""
+    monkeypatch.delenv("STOCK_SHOW_CENTER_ERR", raising=False)
+    dash = _fake_dash(monkeypatch, label_doc={"id": "center"})
+    monkeypatch.setattr(A, "center_stats", lambda *a, **k: (None, "connection refused"))
+    A.StockDashboardMixin.collect_center(dash)
+    assert dash.panels == [], "读不到时不应注册任何窗口"
+    assert dash.labels == [], "读不到时中心标签也要撤"
+    assert ("center", "center__err") in dash.dropped
+    assert dash.storage.deleted, "标签文档要从存储里删掉"
+
+
+def test_center_unreachable_can_be_shown_by_env(monkeypatch):
+    """排查开关打开时保留旧行为：推「中心不可达」卡片。"""
+    monkeypatch.setenv("STOCK_SHOW_CENTER_ERR", "1")
+    dash = _fake_dash(monkeypatch)
+    monkeypatch.setattr(A, "center_stats", lambda *a, **k: (None, "boom"))
+    A.StockDashboardMixin.collect_center(dash)
+    assert [p.id for p in dash.panels] == ["center__err"]
+    assert [lab.id for lab in dash.labels] == ["center"]
+
+
+def test_center_reachable_drops_stale_error_panel(monkeypatch):
+    """中心恢复：撤掉残留的错误卡片，挂机器清单。"""
+    monkeypatch.delenv("STOCK_SHOW_CENTER_ERR", raising=False)
+    dash = _fake_dash(monkeypatch)
+    monkeypatch.setattr(A, "center_stats", lambda *a, **k: ({"machines": []}, ""))
+    A.StockDashboardMixin.collect_center(dash)
+    assert ("center", "center__err") in dash.dropped
+    assert [p.id for p in dash.panels] == ["center__stats"]
+
+
+def test_center_unreachable_uses_tombstone_delete(monkeypatch):
+    """框架支持墓碑时，隐藏中心栏走 delete_embed（删除能同步到主站）。"""
+    monkeypatch.delenv("STOCK_SHOW_CENTER_ERR", raising=False)
+    dash = _fake_dash(monkeypatch, tombstone=True, label_doc={"id": "center"})
+    monkeypatch.setattr(A, "center_stats", lambda *a, **k: (None, "timeout"))
+    A.StockDashboardMixin.collect_center(dash)
+    assert dash.panels == []
+    assert dash.embeds_deleted == [("center", "center__err")]
+    assert ("center", "center__err") not in dash.dropped
+    assert dash.tombstones and dash.tombstones[0][:2] == ("labels", "label")
+
+
+def test_center_recovery_uses_tombstone_delete(monkeypatch):
+    """中心恢复：残留错误卡片也要走墓碑删除，否则主站一直挂着旧卡片。"""
+    monkeypatch.delenv("STOCK_SHOW_CENTER_ERR", raising=False)
+    dash = _fake_dash(monkeypatch, tombstone=True)
+    monkeypatch.setattr(A, "center_stats", lambda *a, **k: ({"machines": []}, ""))
+    A.StockDashboardMixin.collect_center(dash)
+    assert dash.embeds_deleted == [("center", "center__err")]
+    assert ("center", "center__err") not in dash.dropped
+    assert [p.id for p in dash.panels] == ["center__stats"]
+
+
+def test_center_recovery_ignores_local_only_delete_embed(monkeypatch):
+    """过渡版框架的 delete_embed 只删本地、不写墓碑，不能当成已同步删除。"""
+    monkeypatch.delenv("STOCK_SHOW_CENTER_ERR", raising=False)
+    dash = _fake_dash(monkeypatch, local_delete_embed=True)
+    monkeypatch.setattr(A, "center_stats", lambda *a, **k: ({"machines": []}, ""))
+    A.StockDashboardMixin.collect_center(dash)
+    assert dash.embeds_deleted == []
+    assert ("center", "center__err") in dash.dropped
+    assert [p.id for p in dash.panels] == ["center__stats"]
+
+
+def test_center_html_prefers_machines_list():
+    """新版主站给 machines：按机器列 tab/窗口/最后写入。"""
+    h = A.center_html({"machines": [
+        {"machine": "nas", "tabs": 3, "panels": 9,
+         "last_seen": "2026-12-04 15:00"}]}, "https://x")
+    assert "已接入的机器" in h
+    assert "nas" in h and "2026-12-04 15:00" in h
+
+
+def test_center_html_falls_back_to_stats_clients():
+    """老中心只有 /v1/stats：仍按客户端配额展示，口径不变。"""
+    h = A.center_html({"clients": [
+        {"client": "a", "freq": "daily", "ok_today": 2, "limit": 2}]}, "https://x")
+    assert "2/2 次" in h and "日更" in h
+
+
+def test_center_stats_prefers_machines_then_stats(monkeypatch):
+    """接口选择：machines 拿得到就用它，拿不到退回 /v1/stats。"""
+    calls = []
+
+    def fake_fetch(url, token="", timeout=3.0):
+        calls.append(url)
+        if url.endswith("/api/v1/machines"):
+            return None, "HTTP 404"
+        return {"clients": []}, ""
+
+    monkeypatch.setattr(A, "_fetch_json", fake_fetch)
+    got, err = A.center_stats("https://c")
+    assert got == {"clients": []} and err == ""
+    assert calls[0].endswith("/api/v1/machines")
+    assert calls[1].endswith("/v1/stats")
