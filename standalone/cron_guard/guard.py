@@ -348,7 +348,7 @@ def build_card(stale: list, t0: dt.datetime) -> tuple:
 def _tol_text(r: dict) -> str:
     """告警文案里的「容忍」：有排程时以 slot 容忍为准，别只显示 96h 兜底。"""
     t = r.get('tol_h')
-    if t:
+    if t is not None:      # 0 是合法容忍值，别当 falsy 回落到兜底口径
         return f"{t}h（兜底 {r['max_age_h']}h）"
     return f"{r['max_age_h']}h"
 
