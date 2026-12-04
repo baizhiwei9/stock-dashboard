@@ -208,10 +208,23 @@ resolve_env() {
     PRECIOUS_OK=0
   fi
 
-  # 期权算法仓：只引用，不复制
+  # 期权算法仓：只引用，不复制。
+  # 候选顺序（2026-12-04 修）：env → 同级 → 私有仓同级 → DataHub 同级 →
+  # precious 的 libroots.json（唯一真源，客户端机器常有 AnchorStructor 布局）
   OPT=""
+  OPT_CFG=""
+  for f in "${LIBROOTS_CONFIG:-}" "$HOME/.config/precious-task/libroots.json"; do
+    [ -n "$f" ] && [ -f "$f" ] || continue
+    OPT_CFG="$("$PY" -c 'import json,sys;print(json.load(open(sys.argv[1])).get("options") or "")' "$f" 2>/dev/null || true)"
+    [ -n "$OPT_CFG" ] && break
+  done
   for c in "${OPTIONS_UTILITY_ROOT:-}" "$HERE/../options_utility" \
-           "$HERE/../options-utility"; do
+           "$HERE/../options-utility" \
+           "${PRIV_DIR:+$PRIV_DIR/../options_utility}" \
+           "${PRIV_DIR:+$PRIV_DIR/../options-utility}" \
+           "${DATA_HUB_PATH:+$DATA_HUB_PATH/../options_utility}" \
+           "${EDB_REPO:+$EDB_REPO/../options_utility}" \
+           "$OPT_CFG"; do
     [ -n "$c" ] || continue
     if [ -f "$c/alert/engine.py" ]; then
       OPT="$(cd "$c" && pwd -P)"
