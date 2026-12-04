@@ -45,6 +45,7 @@ import json
 import os
 import socket
 import sys
+import threading
 import time
 from typing import Any, Dict, List, Optional
 
@@ -279,7 +280,41 @@ class StockDashboardMixin:
     name = "stock-dashboard"
 
     def collect(self) -> None:
-        self.bootstrap_collect()
+        """收集（**单飞**）：调度线程与周期收集线程都会调它（issue #41 / #39）。
+
+        以前没有互斥：两个线程各自 register_label/register_panel/put_bundle，
+        同名窗口互相覆盖、sync 并发推同一批包。这里用非阻塞锁，已有线程在收
+        就直接返回，下个周期再收。
+        """
+        lock = getattr(self, "_collect_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._collect_lock = lock
+        if not lock.acquire(blocking=False):
+            return
+        try:
+            self.bootstrap_collect()
+        finally:
+            lock.release()
+
+    def _tab_id(self, base: str) -> str:
+        """标签 id 加机器归属，避免多机同名标签互相覆盖（issue #41 / #22）。
+
+        存储里标签是按**全局 id 覆盖写**：多台机器都注册 ``sec_stock`` 时，最后
+        写的那台把标题与 meta 抢走。基类还没做 origin 维度，这里先在子类收口：
+        名字没人占或占的就是本机 → 用原名（历史标签不搬家）；已被别的机器占了
+        → 用 ``<base>@<machine>``，不抢人家的。
+        """
+        base = str(base or "")
+        try:
+            doc = self.storage.get(self.NS_LABEL, base) or {}
+        except Exception:                                        # noqa: BLE001
+            return base
+        owner = str(doc.get("machine") or doc.get("server_id") or "")
+        mine = str(getattr(self, "machine", "") or "")
+        if owner and mine and owner != mine:
+            return "%s@%s" % (base, mine)
+        return base
 
     def bootstrap_collect(self) -> None:
         _load_framework()
@@ -287,13 +322,13 @@ class StockDashboardMixin:
         # 标签固定成 5 个规范板块：标题与顺序都写死，跟 sections.json 有几栏无关
         for ckey, (title, order) in SECTION_TITLES.items():
             self.register_label(Label(
-                id="sec_%s" % ckey, title=title, order=order,
+                id=self._tab_id("sec_%s" % ckey), title=title, order=order,
                 server_id="",           # 板块是全局定义；窗口才按机器过滤
                 meta={"canonical": ckey}))
         for i, t in enumerate(tasks(getattr(self, "root", ROOT))):
             if t.get("enabled", True) is False:
                 continue
-            tab = "sec_%s" % canonical_section(t.get("section"))
+            tab = self._tab_id("sec_%s" % canonical_section(t.get("section")))
             key = str(t.get("key"))
             title = t.get("title") or key
             report = _latest_html(t.get("_dir") or "", key)
