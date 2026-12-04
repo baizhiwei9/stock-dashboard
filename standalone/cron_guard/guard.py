@@ -124,6 +124,10 @@ JOBS = [
     # 的 out/payload.json；这个任务曾建了却**从没挂过 crontab**，页面那格永远是「暂缺」。
     dict(name='国债期限溢价日报', log='.cache/term_premium_cron.log',
          sched='工作日 08:35', max_age_h=96, slots=[('weekday', '08:35')], tol_h=2,
+         # 2026-12-04：该任务 08:35 跑完并落库，但 dispatch 推飞书时 ImportError 静默失败
+         # （日志照写、报告没发出去）。日志尾部是 tp.run 打印的 {'ok': True/False, ...}，
+         # 用 per-job 标记判定推送结果，别把不通用的标记写进全局 ER_MARKS 去误伤别的任务。
+         err_scan=True, ok_marks=("'ok': True",), err_marks=("'ok': False, 'reason'",),
          note='挂了 → wealth_monitor 的期限溢价一节会退化成「暂缺」（不拿旧值顶）'),
 
     # ---- 告警链路本身（2026-11-27 新增）----
@@ -217,8 +221,12 @@ SUCCESS_MARKS = ('[saved]', 'feishu push: 0 success', 'card send: 0 success',
 ERR_MARKS = ('Traceback (most recent call last)', 'RuntimeError', 'MemoryError')
 
 
-def tail_error(path: str, limit: int = 400_000) -> str:
-    """日志尾部「最后一次成功标记之后是否还有报错」→ 有则返回错误那一行。"""
+def tail_error(path: str, limit: int = 400_000, ok_marks=(), err_marks=()) -> str:
+    """日志尾部「最后一次成功标记之后是否还有报错」→ 有则返回错误那一行。
+
+    ok_marks / err_marks：按任务追加的判定词（如 tp.run 打印的 'ok': True/False），
+    避免把不通用的标记写进全局 SUCCESS_MARKS / ERR_MARKS 而误伤其它任务。
+    """
     try:
         size = os.path.getsize(path)
         with open(path, 'rb') as f:
@@ -227,9 +235,11 @@ def tail_error(path: str, limit: int = 400_000) -> str:
             txt = f.read().decode('utf-8', 'replace')
     except Exception:
         return ''
-    last_ok = max((txt.rfind(m) for m in SUCCESS_MARKS), default=-1)
+    ok_all = tuple(SUCCESS_MARKS) + tuple(ok_marks)
+    err_all = tuple(err_marks) + tuple(ERR_MARKS)
+    last_ok = max((txt.rfind(m) for m in ok_all), default=-1)
     best = -1
-    for m in ERR_MARKS:
+    for m in err_all:
         i = txt.rfind(m)
         if i > best:
             best = i
@@ -275,7 +285,8 @@ def check_one(job: dict, t0: dt.datetime) -> dict:
 
     # ── ② 日志尾部报错（“跑了但推不出去”）────────
     if job.get('err_scan'):
-        err = tail_error(p)
+        err = tail_error(p, ok_marks=job.get('ok_marks', ()),
+                         err_marks=job.get('err_marks', ()))
         if err:
             rec.update(stale=True, level='crit',
                        error=f'上次运行报错退出（可能没推送）：{err}')
