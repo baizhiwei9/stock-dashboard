@@ -16,6 +16,15 @@ etf_fund_watch.json
 state.json
 registry.json
 
+# 看板存储（2026-12-04）：默认从 dashboard/state.json 换成 dashboard/state.db
+# （SqliteBackend）。库、WAL、锁、迁移标记都是运行时产物，不入库。
+dashboard/*.db
+dashboard/*.db-journal
+dashboard/*.db-wal
+dashboard/*.db-shm
+dashboard/*.db.lock
+dashboard/*.json.migrated
+
 # case 任务的抓数缓存与产出：每天新增几十个按日期命名的文件，
 # 属于本机数据，不是代码。仓库里一个都不放（git ls-files 应查不到 /data/ /out/）。
 case/*/data/
