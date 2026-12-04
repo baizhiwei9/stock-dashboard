@@ -255,8 +255,8 @@
     },
     {
       "key": "task_tags_notify",
-      "title": "任务标签汇总推送",
-      "desc": "读库里的 risk_level 标签，按 alert→risk→opportunity 排序发飞书；alert 级另发邮件。只转发任务侧判断，不重算阈值；同一 (指标,标的,日期,通道) 只发一次",
+      "title": "任务标签告警兜底",
+      "desc": "只保留 alert 级邮件兜底：先查 notify_log，只有「库里还有没发过 email 的 alert 行」时才补发一封汇总。飞书群汇总（7 天窗口的纯文本清单）与各域总结日报重复，2026-12-04 起不再发；库里 risk_level 标签照常转录，网页/日报直接读库。",
       "domains": [
         "risk",
         "option",
@@ -278,7 +278,7 @@
         ]
       },
       "cwd": "{{DATAHUB_ROOT}}",
-      "cmd": "PYTHONPATH={{DATAHUB_ROOT}} /usr/bin/python3 -m data_hub.tech.health_run --name \"任务标签汇总推送\" --timeout 300 -- bash -c 'LARKSUITE_CLI_CONFIG_DIR={{FEISHU_CLI_DIR}} python3 -u -m data_hub.tech.notify --channel feishu --chat $(python3 {{REPO_ROOT}}/case/_lib/notify_init.py chat tags) --days 7 --title 任务结论标签汇总 --subject-prefix 【任务标签】 ; LARKSUITE_CLI_CONFIG_DIR={{FEISHU_CLI_DIR}} python3 -u -m data_hub.tech.notify --channel email --to {{ALERT_EMAIL}} --level alert --days 7 --title 任务结论标签汇总 --subject-prefix 【任务标签·严重】'",
+      "cmd": "PYTHONPATH={{DATAHUB_ROOT}} /usr/bin/python3 -m data_hub.tech.health_run --name \"任务标签告警兜底\" --timeout 300 -- bash -c 'LARKSUITE_CLI_CONFIG_DIR={{FEISHU_CLI_DIR}} python3 -u -m data_hub.tech.notify --channel email --to {{ALERT_EMAIL}} --level alert --days 7 --title 任务结论标签汇总 --subject-prefix 【任务标签·严重】'",
       "timeout": 300,
       "enabled": false,
       "depends": [
