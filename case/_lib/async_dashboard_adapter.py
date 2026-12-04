@@ -6,7 +6,8 @@
 翻译成 Async Dashboard 的「标签 + 窗口」：
 
     板块        → 标签（tab）
-    任务报告    → iframe 窗口（/files/<key>/out/report.html）
+    任务报告    → 网页包（put_bundle，随 sync 推到主 Server，别台也能打开）；
+                  旧框架没有 put_bundle 时退回 iframe（/files/<key>/out/report.html）
     任务产图    → 图片窗口：新框架存进 bundle（/files/bundles/<tab>/<key>/<图>），
                   sync 时自动推到主 Server；旧框架退回 /files/<key>/out/<图>
     没有产出    → 空标签 → 框架自动展示范本样
@@ -304,12 +305,27 @@ class StockDashboardMixin:
             rel_dir = os.path.relpath(t.get("_dir") or CASE_DIR, CASE_DIR)
             if report:
                 rel = os.path.relpath(report, CASE_DIR).replace(os.sep, "/")
-                self.register_panel(Panel(
-                    id="%s__report" % key, label_id=tab, title=title,
-                    kind="iframe", source="/files/%s" % rel,
-                    order=10 + i, height="520px",
-                    server_id=self.server_id,
-                    meta={"task": key, "artifact": "report"}))
+                pushed_report = False
+                if hasattr(self, "put_bundle"):
+                    # 报告存成网页包（bundle），sync 时连内容一起推到主 Server：
+                    # 只注册 /files/<本机路径> 的话，别台机器打开就是 404
+                    # （issue #41 对 stock-dashboard 的直接结论）。
+                    try:
+                        with open(report, "rb") as fh:
+                            raw = fh.read()
+                        self.put_bundle(tab, raw, title=title,
+                                        panel="%s__report" % key)
+                        pushed_report = True
+                    except Exception:                         # noqa: BLE001
+                        pushed_report = False
+                if not pushed_report:
+                    # 旧框架没有 put_bundle：退回本机 /files 路径（只在本机可看）
+                    self.register_panel(Panel(
+                        id="%s__report" % key, label_id=tab, title=title,
+                        kind="iframe", source="/files/%s" % rel,
+                        order=10 + i, height="520px",
+                        server_id=self.server_id,
+                        meta={"task": key, "artifact": "report"}))
             sources, pushed = [], False
             if images and hasattr(self, "put_images"):
                 # 先把图存进 bundle 根并登记，sync 时才会自动推到主 Server；
