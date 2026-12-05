@@ -3464,7 +3464,8 @@ def _case_modules() -> list:
             if m.get("visibility") == "private":
                 continue                  # 私有任务在 private.html 里看，不混进公开页
             errs = m.get("_errors") or []
-            if errs:
+            if errs and m.get("_enabled_declared", True):
+                # 同 scheduler/manager：enabled=false 的任务不展示「配置错误」。
                 m = dict(m)
                 m["enabled"] = False
                 m["_config_error"] = "；".join(errs)
