@@ -201,15 +201,22 @@ def main():
         gl = round(net_val + ecb_bs_usd + boj_bs_usd + (global_m2_usd or 0), 2)
 
     # ---- 阶段标签 ----
-    stage = "平静"
-    if move_val is not None and (move_val > 100 or (si_last_bp is not None and si_last_bp > 15)):
-        stage = "动荡"
-    elif move_val is not None and move_val > 80 and net_wow is not None and net_wow > 0:
-        stage = "投机"
-    elif net_wow is not None and net_wow > 0:
-        stage = "反弹"
+    # 三个关键输入（MOVE / SOFR-IORB / US 净流动性周环比）全缺时，判不了阶段。
+    # 以前一律落到 else 分支报「平静」，等于把「没数据」说成「市场平静」，会误导决策；
+    # 现在显式报「数据不足」，由 gaps/alerts 说明缺哪一路。
+    _key_inputs = (move_val, si_last_bp, net_wow)
+    if all(v is None for v in _key_inputs):
+        stage = "数据不足"
     else:
         stage = "平静"
+        if move_val is not None and (move_val > 100 or (si_last_bp is not None and si_last_bp > 15)):
+            stage = "动荡"
+        elif move_val is not None and move_val > 80 and net_wow is not None and net_wow > 0:
+            stage = "投机"
+        elif net_wow is not None and net_wow > 0:
+            stage = "反弹"
+        else:
+            stage = "平静"
 
     # ---- 预警 ----
     alerts = []
@@ -252,6 +259,13 @@ def main():
         "gaps": ["PBoC 对其他存款性公司债权/黄金储备无免费通道，Global_Liq 未含 PBoC 项",
                  "GlobalM2 仅含 ECB+BOJ（缺美国 M2 与 PBoC M2）"],
     }
+    # 值缺失时信号一律置灰：以前缺数据也按 0 值算成「绿/黄」，看板会假装有结论。
+    for _name, _m in out["metrics"].items():
+        if _m.get("value") is None:
+            _m["signal"] = "灰"
+            _m.setdefault("note", "本期无数据（源文件缺失或未更新），不做判定")
+    if out.get("stage") == "数据不足":
+        out["gaps"].append("MOVE / SOFR-IORB / US 净流动性周环比三路全缺，阶段判定不可用（不代表市场平静）")
     with open(OUT, "w", encoding="utf-8") as fh:
         json.dump(out, fh, ensure_ascii=False, indent=2)
     print(json.dumps(out, ensure_ascii=False, indent=2))
