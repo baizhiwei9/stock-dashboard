@@ -184,3 +184,45 @@ def test_pipeline_with_only_artifacts_is_valid():
     # 连 artifacts 都没有的空 pipeline 也该报
     t2 = dict(base, key="zz_empty_pipe", pipeline={})
     assert any("stages" in e for e in R.validate_task(t2, "zz_empty_pipe"))
+
+
+def test_legacy_duplicate_metrics_are_tolerated():
+    """旧版 append 出来的空 sec 副本不该把任务判成配置错误（2026-12-05）。
+
+    commit a041914 的补指标脚本把副本追加到 metrics 尾部（sec 留空、name=key），
+    cn_us_inventory / credit_spread_weekly / house_watch 因此翻倍。校验器改成
+    按 key 宽匹配：同 key 已有带 sec 的声明时，空 sec 副本视为历史残留，只提示
+    不去重停跑；磁盘上的旧文件不清理也能继续跑。
+    """
+    import case_registry as R
+    base = {"key": "zz_dup", "title": "旧版重复指标", "cmd": "python3 run.py",
+            "timeout": 900, "sched": {"mode": "daily", "at": "18:35"},
+            "visibility": "private"}
+    metrics = [
+        {"key": "a.x", "sec": "A", "name": "A 指标"},
+        {"key": "a.y", "sec": "A", "name": "A 指标二"},
+        {"key": "a.x", "sec": "", "name": "a.x"},
+        {"key": "a.y", "sec": "", "name": "a.y"},
+    ]
+    warns = []
+    assert R.validate_task(dict(base, metrics=metrics), "zz_dup", warns) == []
+    assert any("去重" in w or "重复" in w for w in warns)
+    # 读取层给下游的是去重后的列表，不会出现重复格
+    assert [m["key"] for m in R.normalize_metrics(metrics)] == ["a.x", "a.y"]
+
+    # 空 sec 且同 key 没有任何带 sec 的声明：依然报错，别把真配错放过去
+    bad = [{"key": "a.z", "sec": "", "name": "a.z"}]
+    assert any("metrics[0]" in e
+               for e in R.validate_task(dict(base, metrics=bad), "zz_dup"))
+
+    # 同一 key 配不同 sec 是合法的分序列（option_feat 按指数声明），不能误删
+    series = [
+        {"key": "a.x", "sec": "000300.SH", "name": "沪深300"},
+        {"key": "a.x", "sec": "000905.SH", "name": "中证500"},
+    ]
+    assert R.validate_task(dict(base, metrics=series), "zz_dup") == []
+    assert len(R.normalize_metrics(series)) == 2
+
+    # 字符串简写：同 key 已有带 sec 声明时同样按重复忽略
+    short = [{"key": "a.x", "sec": "A", "name": "A 指标"}, "a.x"]
+    assert R.validate_task(dict(base, metrics=short), "zz_dup") == []
