@@ -40,6 +40,49 @@ except Exception:                                 # noqa: BLE001
 
 _KEYS = ("app_id", "app_secret", "webhook_url", "chat_id")
 
+# 2026-12-05 大佬定：期货 / 宏观 类任务统一投「债券宏观」群，不再落 AI股票消息群。
+_BOND_MACRO_CHAT = os.environ.get("BOND_MACRO_CHAT") or "oc_9a38939c87b0591b4f2892088cfd3315"
+_BOND_MACRO_SECTIONS = {"futures", "macro"}
+
+
+def _task_key() -> str:
+    """当前 case 任务名：CASE_TASK 优先，其次从入口脚本路径里认 case/<key>/。"""
+    key = (os.environ.get("CASE_TASK") or "").strip()
+    if key:
+        return key
+    import inspect
+    for frame in inspect.stack():
+        p = (frame.filename or "").replace("\\", "/")
+        if "/case/" in p:
+            rest = p.split("/case/", 1)[1].split("/")
+            if len(rest) > 1 and rest[0] not in ("_lib", "_shared", "_tools", "_template"):
+                return rest[0]
+    return ""
+
+
+def _task_section(key: str) -> str:
+    p = os.path.join(os.path.dirname(_HERE), key, "task.json")
+    try:
+        with open(p, encoding="utf-8") as f:
+            t = json.load(f)
+        return str(t.get("section") or t.get("section_domain") or "").strip()
+    except Exception:                             # noqa: BLE001
+        return ""
+
+
+def default_chat() -> str:
+    """本任务的默认目标群；不需要改群的返回空串（沿用 datahub 默认）。
+
+    期货 / 宏观任务 → 「债券宏观」群；显式 ``CASE_FEISHU_CHAT`` 可覆盖。
+    """
+    explicit = (os.environ.get("CASE_FEISHU_CHAT") or "").strip()
+    if explicit:
+        return explicit
+    key = _task_key()
+    if key and _task_section(key) in _BOND_MACRO_SECTIONS:
+        return _BOND_MACRO_CHAT
+    return ""
+
 
 def _noop(reason: str) -> bool:
     print("[feishu_push] 跳过推送（%s），按 no-op 处理" % reason, flush=True)
@@ -60,8 +103,9 @@ def _cfg(chat_id=None) -> dict:
     except Exception:                             # noqa: BLE001
         base = {}
     feishu = dict(base.get("feishu") or {})
-    if chat_id:
-        feishu["chat_id"] = str(chat_id).strip()
+    target = str(chat_id).strip() if chat_id else default_chat()
+    if target:
+        feishu["chat_id"] = target
     if not (feishu.get("app_id") or feishu.get("webhook_url") or feishu.get("lark_cli")):
         for k, v in _legacy_creds().items():
             if v and not feishu.get(k):
