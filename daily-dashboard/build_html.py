@@ -50,6 +50,15 @@ def last_txt(dom, ent, met):
     return r[0] if r else None
 
 
+def last_text_only(dom, ent, met):
+    """只取值文本（不拿数值兜底）。明细表的「文本」列用它，
+    否则纯数值指标会在数值/文本两列出现同一个数，看着像重复字段。"""
+    r = C.execute("SELECT value_text FROM facts WHERE domain=? AND entity=? AND metric=? "
+                  "AND value_text IS NOT NULL AND value_text<>'' ORDER BY date DESC LIMIT 1",
+                  (dom, ent, met)).fetchone()
+    return r[0] if r else None
+
+
 def last_date(dom):
     r = C.execute("SELECT MAX(date) FROM facts WHERE domain=?", (dom,)).fetchone()
     return r[0] if r and r[0] else "—"
@@ -1034,7 +1043,11 @@ KNOWN_DOMS = {"index", "option", "usd", "cn_liq", "swap", "hibor", "jgb",
               "margin", "timing", "liq_risk", "bond", "cycle", "concept",
               "struct_factor", "signal", "etf_fund"}
 
-EXT_DOM_CN = {"term_premium": "期限溢价", "wealth": "财富监控"}
+EXT_DOM_CN = {"term_premium": "期限溢价", "wealth": "财富监控",
+              "realestate_daily": "土狗付鹏地产日报", "clearance_cycle": "出清周期"}
+# 实体名也是机器码（CN.REALESTATE / 000300.SH / IF.CFFEX），手机上读不出是什么
+ENTITY_CN = {"CN.REALESTATE": "中国·地产", "000300.SH": "沪深300",
+             "IF.CFFEX": "IF股指期货"}
 
 # 2026-12-05：外部推送的指标名是机器可读的（clearance.basis_annual_pct），
 # 直接铺在表格里手机上看就是一串英文点号。这里登记中文名；没登记的原样显示
@@ -1050,12 +1063,67 @@ METRIC_CN = {
     "clearance.ma_gap_pct":       "均线偏离(%)",
     "clearance.ma_state":         "均线状态",
     "clearance.passive_pct":      "被动资金占比(%)",
+    "clearance.passive_pct_dog":  "被动资金占比(土狗刻度)(%)",
     "clearance.qvix_pct":         "QVIX分位(%)",
     "emotion.heat":               "情绪热度",
     "emotion.stage":              "情绪阶段",
+    # 土狗·付鹏地产日报 realestate_daily（客户端推送，名取自 task.json）
+    "re.tugou_state":             "土狗状态机",
+    "re.discount_rate":           "风险资产贴现率(%)",
+    "re.neutral_rate":            "土狗中性利率(%)",
+    "re.kill_spread":             "按揭-租金收益率利差(%)",
+    "re.double_kill":             "付鹏双杀判定",
+    "re.cycle_stage":             "周期定位",
+    "re.bj_alert":                "北京看涨预警",
+    "re.consumption":             "消费区间判定",
+    # 社融分项（同上任务，月度，单位亿元）
+    "macro.tsf_inc":              "社融增量(亿元)",
+    "macro.tsf.rmb_loan":         "人民币贷款(亿元)",
+    "macro.tsf.entrust_loan":     "委托贷款(亿元)",
+    "macro.tsf.trust_loan":       "信托贷款(亿元)",
+    "macro.tsf.undiscounted":     "未贴现银行承兑汇票(亿元)",
+    "macro.tsf.corp_bond":        "企业债券融资(亿元)",
+    "macro.tsf.equity":           "非金融企业股票融资(亿元)",
     # 客户端名字
     "zz_probe":                   "中证探测",
     "clearance_cycle":            "出清周期",
+}
+
+# 2026-12-05：明细表加「说明」列。光有中文名还是不知道这个数在说什么，
+# 这里一个字段一句话：是什么、单位/口径、看什么方向。依据是产出方
+# （case/*/task.json 的 name/unit 与 emit 里的计算口径），不猜。
+METRIC_DESC = {
+    # 出清周期（沪深300 / IF）
+    "clearance.ma_state":         "沪深300 出清周期状态：MA40 与 MA80 的位置关系定出的阶段",
+    "clearance.days":             "当前出清阶段已持续的交易日数",
+    "clearance.ma_gap_pct":       "MA40−MA80 缺口(%)，负得越多=均线越空头排列",
+    "clearance.flat_days":        "横盘修复测算：按当前斜率走到均线走平还需多少交易日",
+    "clearance.passive_pct":      "被动化率(%)＝被动资金/自由流通市值，7% 为提醒线",
+    "clearance.passive_pct_dog":  "同上口径，换土狗锚点刻度（分母不同，两者不可直接比）",
+    "clearance.basis_annual_pct": "IF 主力合约年化基差(%)，负=期货贴水（空头情绪）",
+    "clearance.basis_drop_pp":    "年化基差距 5 日高点的回落幅度(百分点)，回落快=贴水加深",
+    "clearance.alert_state":      "双分位告警状态：QVIX 250日分位 与 IF 基差 250日分位 同时≥70% 才报",
+    "clearance.qvix_pct":         "QVIX（沪深300 期权隐含波动率）250 日分位(%)，≥70% 偏恐慌",
+    "clearance.basis_pct":        "IF 年化基差的 250 日分位(%)，≥70% 说明贴水处在极端区",
+    "emotion.heat":               "情绪温度 0-100 分（量价情绪打分，≥70 报警、≥55 提示风险）",
+    "emotion.stage":              "情绪阶段：按温度区间划出的文字结论",
+    # 土狗·付鹏地产日报
+    "re.tugou_state":             "土狗状态机：贴现率<中性利率 + 租金企稳 + 北京挂牌量<阈值 三条门槛定阶段（STATE_3=地产筑底）",
+    "re.discount_rate":           "风险资产贴现率(%)＝美联储有效利率 + 1年掉期年化，越低越利多万得资产",
+    "re.neutral_rate":            "土狗中性利率(%)基准（默认 5.5），贴现率低于它才算资金面转松",
+    "re.kill_spread":             "按揭利率(5Y LPR) − 50城租金收益率(%)；>0 即持有成本高于租金回报",
+    "re.double_kill":             "付鹏双杀判定：利差>0 记「是」，利率与租金回报双向挤压房价",
+    "re.cycle_stage":             "周期定位：由双杀、居民去杠杆行为、贴现率高低推出的阶段结论",
+    "re.bj_alert":                "北京楼市看涨预警，1=规则触发、0=未触发（成交/挂牌价/挂牌量规则合集）",
+    "re.consumption":             "消费区间判定：边际融资成本 vs 中性利率 → 宽松/收紧区间",
+    # 社融分项（当月增量，月度；存量无公开接口）
+    "macro.tsf_inc":              "当月社会融资规模增量合计（亿元），信用扩张的直接度量",
+    "macro.tsf.rmb_loan":         "社融中的当月人民币贷款新增（亿元）",
+    "macro.tsf.entrust_loan":     "社融中的当月委托贷款新增（亿元）",
+    "macro.tsf.trust_loan":       "社融中的当月信托贷款新增（亿元）",
+    "macro.tsf.undiscounted":     "社融中的当月未贴现银行承兑汇票新增（亿元），负=票据被贴现冲量",
+    "macro.tsf.corp_bond":        "社融中的当月企业债券融资（亿元）",
+    "macro.tsf.equity":           "社融中的当月非金融企业境内股票融资（亿元）",
 }
 EXT_CLIENT_CN = {"zz_probe": "中证探测", "clearance_cycle": "出清周期"}
 
@@ -1066,6 +1134,31 @@ def mcn(met):
         return "—"
     cn = METRIC_CN.get(met)
     return cn if cn else "%s *" % met
+
+
+def ent_cn(ent):
+    """实体机器码 -> 中文展示名；"_"/空表示无实体（全市场口径）。"""
+    if not ent or ent == "_":
+        return ""
+    return ENTITY_CN.get(ent, ent)
+
+
+def mcell(met):
+    """明细表「指标」单元格：中文名 + 原始机器名（对照推送日志用）+ 一句说明。
+
+    手机上表格只能横向滚，说明放在指标里紧贴字段名，不用滚也看得懂；
+    没登记中文名的照旧显示机器名并标 *，下面写明「未登记中文名」。
+    """
+    if not met:
+        return "—"
+    cn = METRIC_CN.get(met)
+    d = METRIC_DESC.get(met)
+    if not cn:
+        return ('<span class="mcn">%s *</span>'
+                '<div class="mkey">未登记中文名</div>'
+                '<div class="dsc">%s</div>' % (esc(met), esc(d) if d else "这个字段还没有中文说明"))
+    return ('<span class="mcn">%s</span><div class="mkey">%s</div>'
+            '<div class="dsc">%s</div>' % (esc(cn), esc(met), esc(d) if d else "—"))
 
 # 2026-12-03：日更级别的 client 每天最多成功提交 2 次（云函数 /api 卡死），
 # 分钟级别的 client 不限次，但栏目里不显示——那些只在 /v1/stats 服务端看。
@@ -1111,7 +1204,10 @@ def build_ext():
             "SELECT entity, metric, COUNT(DISTINCT date) FROM facts "
             "WHERE domain=? GROUP BY entity, metric ORDER BY metric, entity",
             (dm,)).fetchall()
-        pairs = sorted(pairs, key=lambda x: (mcn(x[1]), x[0] or ""))
+        # 已登记中文名的按中文名排序；没登记的机器名排到最后，别顶到表头
+        pairs = sorted(pairs, key=lambda x: (0 if x[1] in METRIC_CN else 1,
+                                             METRIC_CN.get(x[1]) or x[1],
+                                             x[0] or ""))
         if not pairs:
             continue
 
@@ -1125,7 +1221,7 @@ def build_ext():
             if vn is None and not vt:
                 continue
             val = fnum(vn, 2) if vn is not None else esc(str(vt or "")[:20])
-            kp.append(kpi(esc(mcn(met)), val, esc(ent or ""), ""))
+            kp.append(kpi(esc(mcn(met)), val, esc(ent_cn(ent)), ""))
             n_kpi += 1
 
         # 趋势图：取有 2 期以上数值的前 6 个指标
@@ -1136,7 +1232,8 @@ def build_ext():
             sv = ser(dm, ent, met)
             if not sv:
                 continue
-            lab = mcn(met) if (not ent or ent == met) else "%s·%s" % (mcn(met), ent)
+            lab = (mcn(met) if (not ent or ent == met)
+                   else "%s·%s" % (mcn(met), ent_cn(ent) or ent))
             items.append((lab, palette[seen], sv))
             seen += 1
         if items:
@@ -1155,7 +1252,7 @@ def build_ext():
         rows = []
         for ent, met, nd in pairs[:40]:
             vn = last_num(dm, ent, met)
-            vt = last_txt(dm, ent, met)
+            vt = last_text_only(dm, ent, met)
             d = C.execute("SELECT MAX(date) FROM facts WHERE domain=? AND entity=? AND metric=?",
                           (dm, ent, met)).fetchone()[0]
             # 2026-12-05：标清这条数据是哪台机器推的。source 由 client 端自己填，
@@ -1167,18 +1264,23 @@ def build_ext():
             src = (src[0] if src else "") or ""
             if src.startswith("case/"):
                 src = src[5:]
-            rows.append([esc(mcn(met)), esc(ent or "—"),
+            # 列序：指标（含说明）→ 数值 → 文本 → 实体 → 日期/期数/来源。
+            # 手机一屏只露得出前两列，数值紧跟指标，免得为了看数再横向滚。
+            rows.append([mcell(met),
                          fnum(vn, 2) if vn is not None else "—",
-                         esc(str(vt or "—")[:40]), esc(d or "—"), str(nd),
+                         esc(str(vt or "—")[:40]),
+                         esc(ent_cn(ent) or "—"), esc(d or "—"), str(nd),
                          esc(src or "未标注")])
         fq2, cnt2 = meta.get(dm, ("daily", 0))
         tag = "日更" if fq2 != "intraday" else "分钟级"
         tb.append(block("%s 明细（%s，共 %d 条%s）"
                         % (cn, mx or "—", nrow,
                            "，%s客户端，今日 %d 次" % (tag, cnt2) if cnt2 else "，%s客户端" % tag),
-                        table("按指标中文名排序，最多 40 行（带 * = 还没登记中文名）",
-                              ["指标", "实体", "数值", "文本", "最新日期", "期数", "来源"],
-                              rows, numcols=(2, 5))))
+                        table("按指标中文名排序，最多 40 行（指标格子里：大字是中文名，"
+                              "灰色小字是原始机器名，再下面一句是这个字段什么意思；"
+                              "带 * = 还没登记中文名）",
+                              ["指标", "数值", "文本", "实体", "最新日期", "期数", "来源"],
+                              rows, numcols=(1, 5))))
     tb.append(_client_block(meta))
     return "".join(kp), "".join(ch), "".join(tb)
 
