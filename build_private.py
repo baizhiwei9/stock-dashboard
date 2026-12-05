@@ -62,7 +62,7 @@ UNSORTED = "unsorted"
 # 显示层只认那一份，不再逐个适配各家的杂 json。
 PICK_SEC = "watch"
 SECTION_ORDER = ("stock", "watch", "futures", "realestate", "macro",
-                 "liquidity", "bond", "option", "risk", "modules", UNSORTED)
+                 "liquidity", "factor", "bond", "option", "risk", "modules", UNSORTED)
 # 板块别名只维护一份，在 case/_lib/case_registry.py 的 SECTION_ALIAS，
 # 这里不再平行维护（credit/credit_spread→bond、macro_watch→macro 都在那边）。
 # sections.json 里没有的板块（未归类）在本页的标题
@@ -73,6 +73,9 @@ EXTRA_SECTIONS = {
     # 兼容老 task.json 里还写着 section_domain=pick 的任务：一律并入自选股
     "pick": {"num": "—", "title": "自选股",
              "sub": "（已并入自选股）"},
+    # 因子：结构因子 / 因子旋转 / Two Sigma 动量，sections.json（公开页）里没有
+    "factor": {"num": "—", "title": "因子",
+               "sub": "结构因子 · 因子旋转 · 行业动量"},
     UNSORTED: {"num": "—", "title": "未分板块",
                "sub": "私有仓里没写 section / section_domain 的任务，先按原样列出"},
 }

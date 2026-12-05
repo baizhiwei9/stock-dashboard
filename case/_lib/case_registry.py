@@ -25,7 +25,8 @@ CASE_DIR = os.path.dirname(HERE)
 ROOT = os.path.dirname(CASE_DIR)
 
 SECTIONS = ("stock", "watch", "pick", "futures", "realestate", "macro",
-            "liquidity", "bond", "option", "risk", "modules", "macro_bond")
+            "liquidity", "bond", "option", "risk", "modules", "macro_bond",
+            "factor", "misc")
 # watch=自选股、pick=选股：只在私有页出图的两个板块（公开页只取 visibility=public，
 # 这里加白名单不会让它们跑到公开页去）。
 # 没写 section / section_domain 的私有任务不丢，归到「未分板块」（私有页专用）。
@@ -44,7 +45,10 @@ VISIBILITY_ALIASES = {"internal": "private"}
 # 的 5 大板块归并）会把 task.json 的 section 写成 macro_bond；本页仍按旧 10 板块渲染，
 # 所以把它映射回 bond，既不丢任务、也不改现有分栏。
 SECTION_ALIAS = {"credit": "bond", "credit_spread": "bond", "macro_watch": "macro",
-                 "macro_bond": "bond"}
+                 "macro_bond": "bond",
+                 # misc 是看板 8 大类型的「其他」；私有页仍按旧分栏，
+                 # 归到「未分板块」渲染，不丢任务。
+                 "misc": "unsorted"}
 RUNNER = os.path.join(HERE, "runner.py")
 
 
