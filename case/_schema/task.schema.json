@@ -52,10 +52,12 @@
         "realestate",
         "macro",
         "liquidity",
+        "factor",
         "bond",
         "modules",
         "option",
-        "risk"
+        "risk",
+        "misc"
       ],
       "description": "面板标签，对应 sections.json 的 key；visibility=private 时必须为空或不写，visibility=public 时必填"
     },
