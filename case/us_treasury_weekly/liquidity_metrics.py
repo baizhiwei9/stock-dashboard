@@ -23,8 +23,11 @@ import datetime
 import json
 import os
 
-BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                    "..", "ses_gffe5ee1d17e02ffeBBPuFJhbMDuVqs", "macroliq_fetcher", "data")
+# 2026-12-05：原路径指向会话目录 ../ses_gffe5ee1d17e02.../macroliq_fetcher/data，
+# 不在仓库内；改为本目录 data/（产物目录，.gitignore 已排除 case/*/data/），
+# 需要指向别处时用环境变量 MACROLIQ_DATA_DIR 覆盖。
+BASE = os.environ.get("MACROLIQ_DATA_DIR") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "data")
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "liquidity_metrics.json")
 
 

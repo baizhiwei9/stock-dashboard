@@ -1,0 +1,60 @@
+{
+  "stock_demand": {
+    "fed_soma": {
+      "as_of": "2026-09-23",
+      "t_bills_bn": 554.4,
+      "notes_bonds_bn": 3600.8,
+      "frns_bn": 20.0,
+      "total_treasury_bn": 4558.3,
+      "judge": "中性偏弱",
+      "trend_note": "2025-12 结束 QT → 2026H1 储备管理购买（RMP）增持短债 → 2026-07 以 MBS 为主重启被动缩表；美联储作为边际买家在退出",
+      "source": "NY Fed SOMA Reports, 2026-09-23"
+    },
+    "tic_foreign": {
+      "period": "2026-07",
+      "total_bn": 9248.0,
+      "mom_change_bn": -50.4,
+      "trend_note": "海外总持仓连降两月；日本 1104B（-12.8B，连降3个月）；中国 633B（-15.4B，2008 年来新低）；英国 +58.4B 逆势增持",
+      "judge": "弱",
+      "source": "U.S. Treasury TIC, 2026-07"
+    },
+    "hedge_fund_basis": {
+      "as_of": "2026-09",
+      "scale_bn": 1200.0,
+      "yoy_change_pct": -20.0,
+      "trend_note": "基差交易规模较年初回落约 20%，处两年多最低，主动去杠杆；OFR：2025 年底对冲基金现金美债持仓约 2T、占可交易 7%",
+      "judge": "中性偏弱",
+      "source": "Morgan Stanley 2026-09 估算 / OFR"
+    },
+    "money_market": {
+      "as_of": "2026-10",
+      "scale_note": "货币基金资产约 8 万亿美元级，主配 0-3M T-bill/回购",
+      "sofr_pct": 3.88,
+      "trend_note": "SOFR 3.88% 低于准备金银 3.90%，短端资金充裕；只买短端、基本不接长债",
+      "judge": "结构性偏弱（对长端）",
+      "source": "行业估算 / SOFR 定价"
+    }
+  },
+  "china_factor": {
+    "us_treasury": {
+      "period": "2026-07",
+      "holdings_bn": 633.0,
+      "mom_change_bn": -15.4,
+      "trend_note": "连降两月，创 2008 年以来新低；较 2013-14 峰值约 1.27T 已腰斩",
+      "judge": "弱",
+      "source": "U.S. Treasury TIC, 2026-07"
+    },
+    "gold": {
+      "period": "2026-08",
+      "tonnes": 2386.57,
+      "mom_change_t": 20.22,
+      "months_consecutive": 22,
+      "share_of_reserves_pct": 9.0,
+      "trend_note": "8 月单月 +20.2 吨，连续 22 个月增持、创近三年单月新高",
+      "judge": "弱（美元迁移率信号）",
+      "source": "PBOC 储备数据, 2026-08"
+    },
+    "verdict": "中国持续减持美债、系统性增持黄金 = 对美元迁移率的根本性冲击（储备结构渐进式再平衡，非短期交易行为）"
+  },
+  "updated_at": "2026-10-01"
+}
