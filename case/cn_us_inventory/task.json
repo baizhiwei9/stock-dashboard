@@ -45,36 +45,6 @@
       "name": "美国库存斜率",
       "unit": "",
       "dec": 3
-    },
-    {
-      "key": "inv.cn.g",
-      "sec": "",
-      "name": "inv.cn.g"
-    },
-    {
-      "key": "inv.cn.slope_demand",
-      "sec": "",
-      "name": "inv.cn.slope_demand"
-    },
-    {
-      "key": "inv.cn.slope_inv",
-      "sec": "",
-      "name": "inv.cn.slope_inv"
-    },
-    {
-      "key": "inv.us.g",
-      "sec": "",
-      "name": "inv.us.g"
-    },
-    {
-      "key": "inv.us.slope_demand",
-      "sec": "",
-      "name": "inv.us.slope_demand"
-    },
-    {
-      "key": "inv.us.slope_inv",
-      "sec": "",
-      "name": "inv.us.slope_inv"
     }
   ],
   "sched": {
