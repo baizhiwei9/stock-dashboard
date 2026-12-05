@@ -92,6 +92,9 @@ def test_schema_section_enum_has_factor_and_misc():
     enum = schema["properties"]["section"]["enum"]
     assert "factor" in enum
     assert "misc" in enum
+    # 2026-12-05 财政政策单列：schema 与 case_registry.SECTIONS / 看板 tab 三处
+    # 要同一个口径，否则 section=fiscal 的 task.json 在 schema 这层过不去。
+    assert "fiscal" in enum
 
 
 if __name__ == "__main__":

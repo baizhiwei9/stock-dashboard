@@ -25,8 +25,13 @@ CASE_DIR = os.path.dirname(HERE)
 ROOT = os.path.dirname(CASE_DIR)
 
 SECTIONS = ("stock", "watch", "pick", "futures", "realestate", "macro",
-            "liquidity", "bond", "option", "risk", "modules", "macro_bond",
-            "factor", "misc")
+            "fiscal", "liquidity", "bond", "option", "risk", "modules",
+            "macro_bond", "factor", "misc")
+# fiscal=财政政策：2026-12-05 财政政策单列（precious-task #288 地方债、#289 宏观审慎
+# 简报）之后，看板侧 precious_dashboard.SECTION_TITLES 已有「财政政策」tab，但这里的
+# 白名单没跟上，任务照跑、日志每次多一条「section 未登记」warning。
+# 主站 async_dashboard_adapter 仍把 fiscal 并回 macro（8 大板块口径不变），
+# 本页只补白名单，不动分栏。
 # watch=自选股、pick=选股：只在私有页出图的两个板块（公开页只取 visibility=public，
 # 这里加白名单不会让它们跑到公开页去）。
 # 没写 section / section_domain 的私有任务不丢，归到「未分板块」（私有页专用）。
