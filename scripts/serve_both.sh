@@ -30,7 +30,9 @@ if [ -z "$ASYNC_DASHBOARD_DIR" ]; then
   done
 fi
 export ASYNC_DASHBOARD_DIR
-export ASYNC_DASHBOARD_CENTER="${ASYNC_DASHBOARD_CENTER:-https://stock-dashboard.coze.site}"
+# 2026-12-05：CENTER 是 Async Dashboard 主 Server（本机 8791），不是 ingest 域。
+# 原默认值 stock-dashboard.coze.site 只有 /api（指标入库），看板写接口 /api/v1/* 全 404。
+export ASYNC_DASHBOARD_CENTER="${ASYNC_DASHBOARD_CENTER:-http://127.0.0.1:8791}"
 
 start_one() {  # name dir adapter port
   name=$1; dir=$2; adapter=$3; port=$4
