@@ -61,7 +61,7 @@ UNSORTED = "unsorted"
 # 各算法统一走 case/_shared/pick_pool.py 的 out/picks.json 契约，
 # 显示层只认那一份，不再逐个适配各家的杂 json。
 PICK_SEC = "watch"
-SECTION_ORDER = ("stock", "watch", "futures", "realestate", "macro",
+SECTION_ORDER = ("stock", "watch", "futures", "realestate", "macro", "fiscal",
                  "liquidity", "factor", "bond", "option", "risk", "modules", UNSORTED)
 # 板块别名只维护一份，在 case/_lib/case_registry.py 的 SECTION_ALIAS，
 # 这里不再平行维护（credit/credit_spread→bond、macro_watch→macro 都在那边）。
@@ -76,6 +76,11 @@ EXTRA_SECTIONS = {
     # 因子：结构因子 / 因子旋转 / Two Sigma 动量，sections.json（公开页）里没有
     "factor": {"num": "—", "title": "因子",
                "sub": "结构因子 · 因子旋转 · 行业动量"},
+    # 财政政策：2026-12-05 起单列（财政两本账 / 地方债 / 宏观审慎简报），
+    # sections.json（公开页导航）里没有这个 key，只在本页出栏；标题与
+    # precious_dashboard.SECTION_TITLES 的「财政政策」保持一致。
+    "fiscal": {"num": "—", "title": "财政政策",
+               "sub": "财政两本账 · 地方债 · 宏观审慎简报"},
     UNSORTED: {"num": "—", "title": "未分板块",
                "sub": "私有仓里没写 section / section_domain 的任务，先按原样列出"},
 }

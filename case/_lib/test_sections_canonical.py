@@ -52,6 +52,24 @@ def test_registry_accepts_factor_section():
             assert R.validate_task(t, "zz_factor") == [], (sec, vis)
 
 
+def test_registry_accepts_fiscal_section():
+    """task.json 写 section=fiscal 必须是合法配置，且不再留「未登记」提示。
+
+    2026-12-05 财政政策单列：precious-task 侧 local_debt_weekly / mpa_briefing
+    都写 section=fiscal（看板 precious_dashboard 已有「财政政策」tab），但
+    case_registry 的 SECTIONS 白名单漏了它 —— 任务照跑，runner 每次多一条
+    「section 未登记」的非致命 warning，谁看日志都以为是任务自己的问题。
+    """
+    import case_registry as R
+    base = {"key": "zz_fiscal", "title": "财政", "cmd": "true", "timeout": 60,
+            "sched": {"mode": "monthly", "days": [21], "at": "09:00"}}
+    for vis in ("private", "public"):
+        warns = []
+        t = dict(base, section="fiscal", visibility=vis)
+        assert R.validate_task(t, "zz_fiscal", warns) == [], vis
+        assert warns == [], warns          # 白名单缺项的提示必须消失
+
+
 def test_section_titles_are_fixed_eight():
     assert [k for k in A.SECTION_TITLES] == \
         ["realestate", "stock", "bond", "macro", "liquidity",
