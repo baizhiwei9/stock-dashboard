@@ -140,6 +140,11 @@ def main():
         "oi_nav_total": oi_res["acc"]["total_nav"], "oi_pnl_day": oi_res["pnl_day"],
         "oi_open": len(oi_res["orders"]["open"]), "oi_close": len(oi_res["orders"]["close"]),
         "oi_reduce": len(oi_res["orders"]["reduce"]), "oi_is_reb": oi_res["is_reb"],
+        # 组合层指标（emit 落库用）：风控对照单元与拥挤度档位
+        "risk_nav": risk_res.get("nav"), "risk_pnl_day": risk_res.get("pnl_day"),
+        "risk_switch": risk_res["switches"].get("拥挤度档位", ""),
+        "crowd_green": len(crowd["green"]), "crowd_yellow": len(crowd["yellow"]),
+        "crowd_red": len(crowd["red"]), "crowd_allow": bool(crowd["allow"]),
     }
     import json
     (ROOT / "sim_trade" / "state" / "last_run.json").write_text(
