@@ -245,7 +245,7 @@ def main():
             "BOJ_BS": {"value": boj_val, "unit": "亿JPY", "date": boj_date,
                        "wow_pct": boj_wow, "wma20": boj_wma, "signal": boj_sig},
             "Global_Liq": {"value": gl, "unit": "百万USD", "date": net[-1][0] if net else None,
-                           "note": "=US_Net_Liq+ECB_BS_USD+BOJ_BS_USD+GlobalM2_USD(ECB+BOJ折算,缺US/PBoC)；PBoC_credit 缺失未计入"},
+                           "note": "=美国净流动性+欧洲央行+日本央行+欧日广义货币折算（缺美国与中国口径）；中国人民银行对其他存款性公司债权缺失未计入"},
         },
         "fx": {"EURUSD": eur, "JPYUSD": jpy, "CNYUSD": cny},
         "stage": stage,
@@ -256,8 +256,8 @@ def main():
             "alert_yellow": "US_Net_Liquidity 连续3周下降 -> 流动性流量拐点",
             "signal": "环比>0 绿，<0 黄；MOVE>100 红；ACM 环比>+0.15pp 红",
         },
-        "gaps": ["PBoC 对其他存款性公司债权/黄金储备无免费通道，Global_Liq 未含 PBoC 项",
-                 "GlobalM2 仅含 ECB+BOJ（缺美国 M2 与 PBoC M2）"],
+        "gaps": ["中国人民银行对其他存款性公司债权/黄金储备无免费数据源，全球流动性合计未含中国项",
+                 "全球广义货币仅含欧洲与日本（缺美国与中国口径）"],
     }
     # 值缺失时信号一律置灰：以前缺数据也按 0 值算成「绿/黄」，看板会假装有结论。
     for _name, _m in out["metrics"].items():

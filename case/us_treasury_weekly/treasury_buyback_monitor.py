@@ -110,7 +110,7 @@ def monitor(data):
     # 最近 2 周内的操作（供卡片展示）
     recent = [op for op in ops if op["operation_date"] >= (date.today() - timedelta(days=14)).isoformat()]
 
-    qe_note = ("口径提示：回购低于上限 != QE——财政部回购多数用短债筹资（Cash Management 篮子 1Mo-2Y），"
+    qe_note = ("口径提示：回购低于上限 ≠ 量化宽松——财政部回购多数用短期国债筹资（现金管理篮子 1 个月至 2 年期），"
                "不算美联储扩表，勿直接等同量化宽松")
 
     out = {
