@@ -1,0 +1,7 @@
+# stock-center 服务端依赖（日更任务不需要装这些）
+fastapi>=0.110
+uvicorn>=0.27
+
+# async-dashboard 不在 PyPI：用仓库同级的 ../async-dashboard，或设
+# ASYNC_DASHBOARD_DIR=/path/to/async-dashboard；详见 center/README.md。
+# 测试：pytest + httpx（fastapi.testclient 需要）

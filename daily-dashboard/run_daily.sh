@@ -66,11 +66,21 @@ else
     echo "$(date '+%Y-%m-%d %H:%M:%S') 失败 ingest=$RC1 build=$RC2" >> "$LOG"
 fi
 
-# 日志超过 2000 行就裁剪
+# 先推到服务型站点（stock-dashboard.coze.site）；失败只告警，下面的 Pages 照常发，
+# 所以页面始终有兜底，不会因为中心站暂时不可用而断更。
+if [ $RC1 -eq 0 ] && [ $RC2 -eq 0 ]; then
+    "$PY" "$DASH/push_page.py" >> "$LOG" 2>&1
+    RCP=$?
+    if [ $RCP -ne 0 ]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') [warn] push_page=$RCP（中心站推送失败，改用 Pages）" >> "$LOG"
+    fi
+fi
+
 # 发布到 Pages 固定网址（失败只记日志，不影响看板）
 if [ $RC1 -eq 0 ] && [ $RC2 -eq 0 ]; then
     "$DASH/publish.sh"
 fi
+# 日志超过 2000 行就裁剪
 if [ -f "$LOG" ] && [ "$(wc -l < "$LOG")" -gt 2000 ]; then
     tail -n 1000 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"
 fi
