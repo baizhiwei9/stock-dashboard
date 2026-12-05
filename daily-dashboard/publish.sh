@@ -40,6 +40,18 @@ URL="${DASH_URL:-https://stock-dashboard.page.coze.site}"
 mkdir -p "$SITE"
 cp "$DASH/index.html" "$SITE/index.html" || { echo "$(ts) 发布失败：复制 index.html 出错" >> "$LOG"; exit 1; }
 
+# 2026-12-05：日期快照一起发。build_html.py 会把最近 SNAP_DAYS 个交易日
+# 各生成一份 <日期>.html，日期下拉直接跳转。只发 index.html 的话，历史日期点了是 404。
+SNAPS=$(ls "$DASH"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].html 2>/dev/null | wc -l)
+if [ "${SNAPS:-0}" -gt 0 ]; then
+    cp "$DASH"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].html "$SITE"/ \
+        || { echo "$(ts) 发布失败：复制日期快照出错" >> "$LOG"; exit 1; }
+    # 站点只留最近 60 个快照，避免目录无限膨胀
+    ls -1 "$SITE"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].html 2>/dev/null \
+        | sort -r | tail -n +61 | xargs -r rm -f
+fi
+echo "$(ts) 待发布：index.html + ${SNAPS} 个日期快照" >> "$LOG"
+
 cd "$SITE" || exit 1
 
 # 必须显式带 --app-id：不带的话 CLI 会按 name 另建一个新应用，
