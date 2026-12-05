@@ -50,6 +50,7 @@ import socket
 import sys
 import threading
 import time
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -274,6 +275,51 @@ def _data_date_of(task: Dict[str, Any]) -> str:
     return ""
 
 
+_DATE_IN_TEXT_RE = re.compile(r"(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})")
+_DATE_ISO_RE = re.compile(r"^(20\d{2})[-_]?(\d{2})[-_]?(\d{2})")
+
+
+def _norm_day(raw: Any) -> str:
+    """把 20261203 / 2026-12-03 / 2026_12_03 归一成 ``YYYY-MM-DD``。"""
+    m = _DATE_ISO_RE.match(str(raw or "").strip())
+    if not m:
+        return ""
+    try:
+        return datetime(int(m.group(1)), int(m.group(2)),
+                        int(m.group(3))).strftime("%Y-%m-%d")
+    except ValueError:
+        return ""
+
+
+def _file_day(path: str) -> str:
+    """产出属于哪天的数据：文件名里的日期优先，否则用文件修改时间。"""
+    name = os.path.basename(str(path or ""))
+    m = _DATE_IN_TEXT_RE.search(name)
+    if m:
+        got = _norm_day("-".join(m.groups()))
+        if got:
+            return got
+    try:
+        return datetime.fromtimestamp(os.path.getmtime(path)).strftime("%Y-%m-%d")
+    except (OSError, ValueError, OverflowError):
+        return ""
+
+
+def _data_time(path: str) -> str:
+    """数据产生时间（文件最后修改时间）；同步后看板按它显示「数据时间」。"""
+    try:
+        return datetime.fromtimestamp(os.path.getmtime(path)).strftime("%Y-%m-%d %H:%M")
+    except (OSError, ValueError, OverflowError):
+        return ""
+
+
+def _output_day(path: str, task: Dict[str, Any]) -> str:
+    """报告的数据日期：task.json 显式日期 > 文件名日期 > 文件修改时间。"""
+    return (_norm_day(_data_date_of(task))
+            or _file_day(path)
+            or datetime.now().strftime("%Y-%m-%d"))
+
+
 def sections(root: str = "") -> List[Dict[str, Any]]:
     got = _read_json(os.path.join(root or ROOT, "sections.json"), {}) or {}
     secs = got.get("sections") if isinstance(got, dict) else got
@@ -322,32 +368,37 @@ def _latest_images(task_dir: str, limit: int = 4) -> List[str]:
 CENTER_DEFAULT = "https://stock-dashboard.coze.site"
 FREQ_LABEL = {"daily": "日更", "intraday": "分钟级"}
 
-# ── 看板板块统一归并（与 precious-task #238 同一套口径）──
-# 为什么归并：sections.json 里有 10 个板块（stock/futures/realestate/macro/
-# liquidity/bond/option/risk/health/modules），主站上就是十来个标签，手机上横着
-# 划根本找不着。统一收敛成 5 个：地产 / 股票 / 期货 / 宏观债券 / 其他，
-# 历史写法和认不出来的值一律并入「其他」，不丢窗口。
+# ── 看板板块统一归并（与 precious-task 同一套口径）──
+# 主看板按「类型优先」渲染：顶层是资产类型，机器降为类型里的来源车道。
+# 标签仍按 8 个规范类型拆分（地产/股票/债券/宏观/流动性/因子/期货/其他），
+# 单看某台机器的页面时也能直接找到对应板块；认不出来的值落「其他」，不丢窗口。
 SECTION_TITLES = {
     "realestate": ("地产", 10),
     "stock": ("股票", 20),
-    "futures": ("期货", 30),
-    "macro_bond": ("宏观债券", 40),
-    "misc": ("其他", 50),
+    "bond": ("债券", 30),
+    "macro": ("宏观", 40),
+    "liquidity": ("流动性", 50),
+    "factor": ("因子", 60),
+    "futures": ("期货", 70),
+    "misc": ("其他", 90),
 }
 _SECTION_ALIASES = {
     # 地产
     "realestate": "realestate", "house": "realestate", "housing": "realestate",
     "property": "realestate",
     # 股票
-    "stock": "stock", "equity": "stock", "index": "stock", "factor": "stock",
-    "sector": "stock",
+    "stock": "stock", "equity": "stock", "index": "stock", "sector": "stock",
+    # 因子（因子排名 / 轮动 / 结构因子）
+    "factor": "factor", "alpha": "factor",
+    # 债券
+    "bond": "bond", "credit": "bond", "rate": "bond", "macro_bond": "bond",
+    # 宏观
+    "macro": "macro", "fiscal": "macro",
+    # 流动性
+    "liquidity": "liquidity", "funding": "liquidity", "margin": "liquidity",
     # 期货
     "futures": "futures", "future": "futures", "commodity": "futures",
     "basis": "futures",
-    # 宏观债券
-    "macro": "macro_bond", "macro_bond": "macro_bond", "bond": "macro_bond",
-    "liquidity": "macro_bond", "credit": "macro_bond", "fiscal": "macro_bond",
-    "rate": "macro_bond",
     # 其他
     "risk": "misc", "option": "misc", "health": "misc", "modules": "misc",
     "misc": "misc", "": "misc",
@@ -355,7 +406,7 @@ _SECTION_ALIASES = {
 
 
 def canonical_section(key) -> str:
-    """把一个 section 名收成 5 个规范板块之一；认不出来的归 ``misc``。"""
+    """把一个 section 名收成 8 个规范类型之一；认不出来的归 ``misc``。"""
     return _SECTION_ALIASES.get(str(key or "").strip().lower(), "misc")
 
 
@@ -459,6 +510,53 @@ class StockDashboardMixin:
         finally:
             lock.release()
 
+    def _drop_panel(self, tab: str, panel_id: str) -> None:
+        """撤掉本地窗口，并把删除随 sync 传到主站（墓碑能力优先）。"""
+        try:
+            exists = self.storage.get(self.NS_PANEL,
+                                      self.panel_key(tab, panel_id))
+        except Exception:                                         # noqa: BLE001
+            exists = None
+        if not exists:
+            return
+        try:
+            if (hasattr(self, "_delete_with_tombstone")
+                    and self.delete_embed(tab, panel_id)):
+                return
+        except Exception:                                         # noqa: BLE001
+            pass
+        try:
+            self.storage.delete(self.NS_PANEL, self.panel_key(tab, panel_id))
+        except Exception:                                         # noqa: BLE001
+            pass
+
+    def _prune_old_panels(self, tab: str, key: str, keep_days: int = 30) -> None:
+        """撤掉超过保留期的按日窗口（连同图片文件），别让库无限长。"""
+        cutoff = (datetime.now() - timedelta(days=int(keep_days))).strftime("%Y-%m-%d")
+        dated_re = re.compile(
+            r"^%s__(?:img\d+|report)__(\d{4})(\d{2})(\d{2})$" % re.escape(key))
+        try:
+            panels = self.panels_of(tab, scope="all", include_expired=True)
+        except Exception:                                         # noqa: BLE001
+            return
+        for panel in panels:
+            pid = str(panel.get("id") or "")
+            m = dated_re.match(pid)
+            if not m:
+                continue
+            day = "%s-%s-%s" % m.groups()
+            if day >= cutoff:
+                continue
+            meta = panel.get("meta") or {}
+            image = str(meta.get("image") or "")
+            if image:
+                try:
+                    self.delete_image(tab, image, machine=self.machine)
+                    continue
+                except Exception:                                 # noqa: BLE001
+                    pass
+            self._drop_panel(tab, pid)
+
     def _tab_id(self, base: str) -> str:
         """标签 id 加机器归属，避免多机同名标签互相覆盖（issue #41 / #22）。
 
@@ -509,37 +607,60 @@ class StockDashboardMixin:
                     # 这种相对引用在库里只有孤零零一个 index.html，别处打开就是破图。
                     from async_dashboard.webpage import pack_webpage
                     data, meta = pack_webpage(report)
-                    self.put_bundle(tab, data, entry=meta.get("entry") or "index.html",
-                                    title=title, panel="%s__report" % key,
-                                    source="case/%s/out" % key,
-                                    data_date=_data_date_of(t))
+                    day = _output_day(report, t)
+                    opts = dict(
+                        entry=meta.get("entry") or "index.html",
+                        title=title,
+                        # 窗口 id 带日期：同一任务每天各占一窗，日期下拉能回看
+                        panel="%s__report__%s" % (key, day.replace("-", "")),
+                        source="case/%s/out" % key,
+                        data_date=day,
+                        data_time=_data_time(report),
+                        retention_days=30)
+                    try:
+                        self.put_bundle(tab, data, **opts)
+                    except TypeError:                 # 老框架不认 data_time
+                        opts.pop("data_time", None)
+                        self.put_bundle(tab, data, **opts)
                 except Exception as e:                        # noqa: BLE001
                     _say("[%s] report 落库失败：%s: %s"
                          % (key, type(e).__name__, str(e)[:160]))
-            sources, pushed = [], False
+            sources, images_meta, pushed = [], [], False
             if images and hasattr(self, "put_images"):
                 # 先把图存进 bundle 根并登记，sync 时才会自动推到主 Server；
                 # 旧框架没有 put_images 就退回 /files 本地路径，不改变原有行为。
                 files = []
                 for img in images:
+                    day = _file_day(img) or datetime.now().strftime("%Y-%m-%d")
                     out_dir = os.path.join(t.get("_dir") or "", "out")
-                    name = os.path.join(key, os.path.relpath(img, out_dir))
+                    try:
+                        rel = os.path.relpath(img, out_dir).replace(os.sep, "/")
+                    except ValueError:
+                        rel = os.path.basename(img)
+                    # 按日目录：同名的日更图第二天不会覆盖昨天那张，日期下拉能回看。
+                    name = "%s/%s/%s" % (key, day.replace("-", ""), rel)
                     try:
                         with open(img, "rb") as fh:
-                            files.append((name.replace(os.sep, "/"), fh.read()))
+                            files.append((name, fh.read(), day))
                     except OSError:
                         continue
                 if files:
                     try:
-                        self.put_images(tab, files, title=title, register=False)
-                        keep = {name for name, _ in files}
-                        # 同一个任务旧图（时间戳文件名）不再引用，顺手清掉 bundle 副本
+                        self.put_images(tab, [(n, b) for n, b, _ in files],
+                                        title=title, register=False)
+                        cutoff = (datetime.now() - timedelta(days=30)).strftime("%Y%m%d")
+                        keep = {n for n, _, _ in files}
                         for doc in self.images(tab):
                             name = str(doc.get("name") or "")
-                            if name.startswith(key + "/") and name not in keep:
-                                self.delete_image(tab, name)
+                            if not name.startswith(key + "/") or name in keep:
+                                continue
+                            m = re.match(r"^%s/(\d{8})/" % re.escape(key), name)
+                            if m and m.group(1) >= cutoff:
+                                continue      # 最近 30 天的历史图留着给日期下拉
+                            self.delete_image(tab, name)
                         sources = ["/files/bundles/%s/%s" % (tab, name)
-                                   for name, _ in files]
+                                   for name, _, _ in files]
+                        images_meta = [(name, day) for name, _, day in files]
                         pushed = True
                     except Exception as e:                        # noqa: BLE001
                         _say("[%s] 图片落库失败：%s: %s"
@@ -550,12 +671,20 @@ class StockDashboardMixin:
                 # 与其挂一张打不开的图，不如这张图不出现（report 窗口还在）。
                 sources = []
             for n, src in enumerate(sources, 1):
+                stored, day = images_meta[n - 1]
                 self.register_panel(Panel(
-                    id="%s__img%d" % (key, n), label_id=tab,
+                    id="%s__img%d__%s" % (key, n, day.replace("-", "")),
+                    label_id=tab,
                     title="%s · 图 %d" % (title, n), kind="image",
                     source=src, order=10 + i,
                     server_id=self.server_id,
-                    meta={"task": key, "artifact": "image", "pushed": pushed}))
+                    meta={"task": key, "artifact": "image", "pushed": pushed,
+                          "image": stored, "date": day}))
+            # 老的无日期窗口位已被按日窗口接管，图片都推成功后再撤掉。
+            if pushed:
+                for n in range(1, 9):
+                    self._drop_panel(tab, "%s__img%d" % (key, n))
+            self._prune_old_panels(tab, key, 30)
             if not report and not images:
                 # 留一个模板窗口，让页面显示「该任务还没产出」，而不是整块消失
                 self.register_panel(Panel(
