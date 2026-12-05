@@ -344,6 +344,11 @@ def as_modules(base: Optional[str] = None) -> List[Dict]:
             "pipeline": bool(pipe),
             "timeout": _safe_int(t.get("timeout"), 1800),
             "enabled": bool(t.get("enabled", True)),
+            # task.json 里原本声明的开关。scheduler/build/manager 用它区分
+            # 「人工关掉的任务」和「因配置错误被停用的任务」：前者不该占告警
+            # 通道（2026-12-05 dumate_daily_summary / factor_rotation 都是
+            # enabled=false 却因为 section 校验被当成错误报了警）。
+            "_enabled_declared": bool(t.get("enabled", True)),
             "sched": t.get("sched"),
             # web.serve 必须透传：scheduler 的常驻服务通道读 m["web"]（2026-12-01）。
             # 漏掉这一行时 task.json 写了 web.serve 也不会被拉起，且状态里什么都看不到。

@@ -506,11 +506,15 @@ def _case_modules_scan():
         mods = []
         for m in case_registry.as_modules(CASE_DIR):
             errs = m.get("_errors") or []
-            if errs:
+            declared = m.get("_enabled_declared", True)
+            if errs and declared:
+                # 只有本来该跑的任务才升级成「配置错误、停用」；
+                # 人工关掉的任务（enabled=false）留着原样，不占告警通道。
                 m = dict(m)
                 m["enabled"] = False
                 m["_config_error"] = "；".join(errs)
-            _config_alert(m.get("key"), errs)
+            if declared:
+                _config_alert(m.get("key"), errs)
             if m.get("_config_warn"):
                 # 非致命：任务照跑，只在日志里留一行，方便回头补 section。
                 log("配置提示 %s：%s" % (m.get("key"), m["_config_warn"]))

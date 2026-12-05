@@ -108,7 +108,9 @@ def case_mods() -> List[Dict]:
         mods = []
         for m in case_registry.as_modules(CASE_DIR):
             errs = m.get("_errors") or []
-            if errs:
+            if errs and m.get("_enabled_declared", True):
+                # 人工关掉的任务不标「配置错误」：它本来就不跑，
+                # 把 section 之类的校验结果挂在上面只会误导。
                 m = dict(m)
                 m["enabled"] = False
                 m["_config_error"] = "；".join(errs)

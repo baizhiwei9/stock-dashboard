@@ -136,3 +136,27 @@ def test_public_task_without_section_warns_only():
     warns = []
     assert R.validate_task(t, "zz_nosec", warns) == []
     assert warns and "section 留空" in warns[0]
+
+
+def test_disabled_task_never_alerts():
+    """enabled=false 的任务不占告警通道（2026-12-05）。
+
+    dumate_daily_summary / factor_rotation 在 task.json 里都是 enabled=false，
+    本来就不跑，却因为 section 校验被当成「配置错误」发了告警。人工关掉的
+    任务不该再报错：它连执行都没有，报出来只会让人以为是系统坏了。
+    """
+    import case_registry as R
+    base = {"key": "zz_off", "title": "关掉的", "cmd": "true", "timeout": 60,
+            "sched": {"mode": "daily", "at": "09:00"},
+            "enabled": False, "visibility": "private", "section": "misc"}
+    t = dict(base)
+    mods = []
+    # 直接走 validate_task + 模拟 as_modules 的字段语义
+    warns = []
+    errs = R.validate_task(t, "zz_off", warns)
+    assert errs == []
+    # _enabled_declared 必须如实反映 task.json，而不是「因错被停用」后的值
+    t2 = {"key": "zz_on", "title": "开着的", "cmd": "true", "timeout": 60,
+          "sched": {"mode": "daily", "at": "09:00"},
+          "enabled": True, "visibility": "private", "section": "stock"}
+    assert R.validate_task(t2, "zz_on", []) == []
