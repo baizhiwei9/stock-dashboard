@@ -118,7 +118,7 @@ def task_dirs(base: Optional[str] = None) -> List[str]:
     return dirs
 
 
-def _validate_pipeline(p) -> List[str]:
+def _validate_pipeline(p, task: Optional[Dict] = None) -> List[str]:
     """pipeline 结构校验：阶段名合法、每阶段有 cmd 或内置实现。"""
     errs: List[str] = []
     if p is None:
@@ -132,6 +132,12 @@ def _validate_pipeline(p) -> List[str]:
         errs.append("pipeline.min_ok_ratio 必须在 0-1")
     stages = p.get("stages")
     if not (isinstance(stages, list) and stages):
+        # 「只声明产物、不声明阶段」是合法写法：runner._stage_spec 的 legacy
+        # 分支会把 task.cmd 挂到 fetch 阶段跑一遍。house_watch 正是这么写的
+        # （pipeline 只有 artifacts.report），却被判成配置错误停跑
+        # （2026-12-05 11:22 告警）。有 cmd 就不该拦。
+        if isinstance(p.get("artifacts"), dict) and (task is None or task.get("cmd")):
+            return errs
         return errs + ["pipeline.stages 必须是非空数组"]
     for i, st in enumerate(stages):
         if not isinstance(st, dict):
@@ -197,7 +203,7 @@ def validate_task(t: Dict, dir_key: Optional[str] = None,
             errs.append("depends_on 必须是由任务 key 组成的数组")
     if not str(t.get("cmd") or "").strip() and not isinstance(t.get("pipeline"), dict):
         errs.append("缺 cmd（或给一个 pipeline 让 runner 分阶段执行）")
-    errs.extend(_validate_pipeline(t.get("pipeline")))
+    errs.extend(_validate_pipeline(t.get("pipeline"), t))
     if not isinstance(t.get("enabled", True), bool):
         errs.append("enabled 必须是布尔值")
     to = t.get("timeout", 1800)

@@ -160,3 +160,27 @@ def test_disabled_task_never_alerts():
           "sched": {"mode": "daily", "at": "09:00"},
           "enabled": True, "visibility": "private", "section": "stock"}
     assert R.validate_task(t2, "zz_on", []) == []
+
+
+def test_pipeline_with_only_artifacts_is_valid():
+    """只声明产物、不声明阶段的 pipeline 是合法写法（2026-12-05）。
+
+    house_watch 的 pipeline 只有 artifacts.report，没有 stages。runner 的
+    legacy 分支本来就会把 task.cmd 挂到 fetch 阶段跑一遍（见
+    runner._stage_spec），校验器却要求 stages 非空，于是任务被判配置错误
+    停跑，11:22 发了「pipeline.stages 必须是非空数组」的告警。
+    """
+    import case_registry as R
+    base = {"key": "zz_art", "title": "只声明产物", "cmd": "python3 -u run.py",
+            "timeout": 900, "sched": {"mode": "daily", "at": "18:35"},
+            "pipeline": {"artifacts": {"report": ["data/market.json"]}}}
+    assert R.validate_task(dict(base), "zz_art") == []
+
+    # 没有 cmd 就不算 legacy，空 stages 仍然该报
+    t = dict(base, key="zz_no_cmd")
+    t.pop("cmd")
+    assert any("stages" in e for e in R.validate_task(t, "zz_no_cmd"))
+
+    # 连 artifacts 都没有的空 pipeline 也该报
+    t2 = dict(base, key="zz_empty_pipe", pipeline={})
+    assert any("stages" in e for e in R.validate_task(t2, "zz_empty_pipe"))
