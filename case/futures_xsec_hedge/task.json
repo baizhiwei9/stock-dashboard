@@ -3,7 +3,20 @@
   "title": "期货横截面多空对冲·模拟盘",
   "desc": "期货横截面多空对冲模拟盘",
   "section": "futures",
-  "metrics": [],
+  "metrics": [
+    {"key": "xsec.nav", "sec": "CN.FUT.XSEC", "name": "组合净值", "unit": "元", "dec": 2},
+    {"key": "xsec.pnl_day", "sec": "CN.FUT.XSEC", "name": "当日盈亏", "unit": "元", "dec": 2},
+    {"key": "xsec.open", "sec": "CN.FUT.XSEC", "name": "开仓笔数", "unit": "笔", "dec": 0},
+    {"key": "xsec.close", "sec": "CN.FUT.XSEC", "name": "平仓笔数", "unit": "笔", "dec": 0},
+    {"key": "xsec.reduce", "sec": "CN.FUT.XSEC", "name": "减仓笔数", "unit": "笔", "dec": 0},
+    {"key": "xsec.oi_nav", "sec": "CN.FUT.XSEC", "name": "持仓量单元净值", "unit": "元", "dec": 2},
+    {"key": "xsec.oi_pnl_day", "sec": "CN.FUT.XSEC", "name": "持仓量单元当日盈亏", "unit": "元", "dec": 2},
+    {"key": "xsec.risk_nav", "sec": "CN.FUT.XSEC", "name": "风控对照净值", "unit": "元", "dec": 2},
+    {"key": "xsec.risk_pnl_day", "sec": "CN.FUT.XSEC", "name": "风控对照当日盈亏", "unit": "元", "dec": 2},
+    {"key": "xsec.crowd_green", "sec": "CN.FUT.XSEC", "name": "拥挤度绿灯数", "unit": "个", "dec": 0},
+    {"key": "xsec.crowd_yellow", "sec": "CN.FUT.XSEC", "name": "拥挤度黄灯数", "unit": "个", "dec": 0},
+    {"key": "xsec.crowd_red", "sec": "CN.FUT.XSEC", "name": "拥挤度红灯数", "unit": "个", "dec": 0}
+  ],
   "sched": {
     "mode": "daily",
     "at": "08:00",
