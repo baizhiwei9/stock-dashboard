@@ -52,41 +52,6 @@
       "name": "银行准备金余额",
       "unit": "T",
       "dec": 2
-    },
-    {
-      "key": "credit.us.ccc_ig_spread",
-      "sec": "",
-      "name": "credit.us.ccc_ig_spread"
-    },
-    {
-      "key": "credit.us.hy_ig_spread",
-      "sec": "",
-      "name": "credit.us.hy_ig_spread"
-    },
-    {
-      "key": "credit.us.ccc_oas",
-      "sec": "",
-      "name": "credit.us.ccc_oas"
-    },
-    {
-      "key": "credit.us.hy_oas",
-      "sec": "",
-      "name": "credit.us.hy_oas"
-    },
-    {
-      "key": "credit.us.ig_oas",
-      "sec": "",
-      "name": "credit.us.ig_oas"
-    },
-    {
-      "key": "credit.rrp",
-      "sec": "",
-      "name": "credit.rrp"
-    },
-    {
-      "key": "credit.reserves",
-      "sec": "",
-      "name": "credit.reserves"
     }
   ],
   "sched": {

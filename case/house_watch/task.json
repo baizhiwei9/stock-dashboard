@@ -24,21 +24,6 @@
       "name": "跌幅阈值",
       "unit": "%",
       "dec": 1
-    },
-    {
-      "key": "house.cities.n",
-      "sec": "",
-      "name": "house.cities.n"
-    },
-    {
-      "key": "house.alerts.n",
-      "sec": "",
-      "name": "house.alerts.n"
-    },
-    {
-      "key": "house.threshold",
-      "sec": "",
-      "name": "house.threshold"
     }
   ],
   "sched": {

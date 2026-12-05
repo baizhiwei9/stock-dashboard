@@ -80,6 +80,47 @@ def _warn(warns: Optional[List[str]], msg: str) -> None:
         warns.append(msg)
 
 
+def _metric_entry(it) -> Optional[Dict]:
+    """metrics 条目归一：允许写成字符串简写 {"key": "x"}。"""
+    if isinstance(it, str):
+        return {"key": it}
+    return it if isinstance(it, dict) else None
+
+
+def normalize_metrics(metrics) -> List:
+    """去掉旧版追加式写入留下的重复 metrics，给下游一个干净列表。
+
+    2026-12-01 的补指标脚本把副本 append 到列表尾部（sec 留空、name=key），
+    同一个 key 因此在 task.json 里声明多次。这里按 (key, sec) 去重：
+      · 同 key 已有带 sec 的声明时，后面空 sec 的副本直接丢掉；
+      · 完全相同的 (key, sec) 只保留第一条；
+      · 同一 key 配不同 sec 是合法分序列（option_feat 按指数声明），全部保留。
+    不改磁盘上的 task.json，只在读取时给展示/调度层一个干净视图。
+    """
+    if not isinstance(metrics, list):
+        return metrics
+    valid_keys = set()
+    for it in metrics:
+        m = _metric_entry(it)
+        if m is not None and m.get("key") and m.get("sec"):
+            valid_keys.add(str(m["key"]))
+    out: List = []
+    seen = set()
+    for it in metrics:
+        m = _metric_entry(it)
+        if m is None or not m.get("key"):
+            out.append(it)              # 形状不对的条目留给校验器报错
+            continue
+        k, s = str(m["key"]), str(m.get("sec") or "")
+        if not s and k in valid_keys:
+            continue                    # 旧版空 sec 副本
+        if (k, s) in seen:
+            continue                    # 完全重复
+        seen.add((k, s))
+        out.append(it)
+    return out
+
+
 def visibility_of(t: Dict) -> str:
     """任务的可见性：public / private。缺省按 public。
 
@@ -118,7 +159,7 @@ def task_dirs(base: Optional[str] = None) -> List[str]:
     return dirs
 
 
-def _validate_pipeline(p) -> List[str]:
+def _validate_pipeline(p, task: Optional[Dict] = None) -> List[str]:
     """pipeline 结构校验：阶段名合法、每阶段有 cmd 或内置实现。"""
     errs: List[str] = []
     if p is None:
@@ -132,6 +173,12 @@ def _validate_pipeline(p) -> List[str]:
         errs.append("pipeline.min_ok_ratio 必须在 0-1")
     stages = p.get("stages")
     if not (isinstance(stages, list) and stages):
+        # 「只声明产物、不声明阶段」是合法写法：runner._stage_spec 的 legacy
+        # 分支会把 task.cmd 挂到 fetch 阶段跑一遍。house_watch 正是这么写的
+        # （pipeline 只有 artifacts.report），却被判成配置错误停跑
+        # （2026-12-05 11:22 告警）。有 cmd 就不该拦。
+        if isinstance(p.get("artifacts"), dict) and (task is None or task.get("cmd")):
+            return errs
         return errs + ["pipeline.stages 必须是非空数组"]
     for i, st in enumerate(stages):
         if not isinstance(st, dict):
@@ -197,7 +244,7 @@ def validate_task(t: Dict, dir_key: Optional[str] = None,
             errs.append("depends_on 必须是由任务 key 组成的数组")
     if not str(t.get("cmd") or "").strip() and not isinstance(t.get("pipeline"), dict):
         errs.append("缺 cmd（或给一个 pipeline 让 runner 分阶段执行）")
-    errs.extend(_validate_pipeline(t.get("pipeline")))
+    errs.extend(_validate_pipeline(t.get("pipeline"), t))
     if not isinstance(t.get("enabled", True), bool):
         errs.append("enabled 必须是布尔值")
     to = t.get("timeout", 1800)
@@ -235,9 +282,29 @@ def validate_task(t: Dict, dir_key: Optional[str] = None,
     if not isinstance(metrics, list):
         errs.append("metrics 必须是数组")
     else:
-        for i, m in enumerate(metrics):
-            if not isinstance(m, dict) or not m.get("key") or not m.get("sec"):
-                errs.append("metrics[%d] 缺 key/sec" % i)
+        # 旧版补指标脚本是「append 副本」（sec 留空、name=key）。只要同一个
+        # key 还有一条带 sec 的声明，这些空 sec 副本就是历史残留，读取时按
+        # key 去重即可（normalize_metrics），不该把整个任务判成配置错误停跑
+        # ——否则每次把新代码铺到还带旧 task.json 的机器上，都会重演
+        # 2026-12-05 11:22 的 house_watch / cn_us_inventory 告警。
+        valid_keys = set()
+        for it in metrics:
+            m = _metric_entry(it)
+            if m is not None and m.get("key") and m.get("sec"):
+                valid_keys.add(str(m["key"]))
+        legacy = 0
+        for i, it in enumerate(metrics):
+            m = _metric_entry(it)
+            if m is not None and m.get("key") and m.get("sec"):
+                continue
+            if m is not None and m.get("key") and str(m["key"]) in valid_keys:
+                legacy += 1
+                continue
+            errs.append("metrics[%d] 缺 key/sec" % i)
+        if legacy:
+            _warn(warns,
+                  "metrics 有 %d 条旧版重复声明（同 key 的空 sec 副本），"
+                  "展示时已按 key 去重；建议补指标脚本改为按 key upsert" % legacy)
     return errs
 
 
@@ -289,6 +356,10 @@ def load_tasks(base: Optional[str] = None, only_enabled: bool = False) -> List[D
                     t["visibility"] = "private"
                 warns: List[str] = []
                 errs = validate_task(t, dir_key, warns)
+                if isinstance(t.get("metrics"), list):
+                    # 旧版追加的重复条目在读取层就去掉，调度/看板拿到的是干净列表；
+                    # 校验器已经把这类残留降级成提示，不会再停跑任务。
+                    t["metrics"] = normalize_metrics(t["metrics"])
                 if dir_key in seen:
                     msg = "key 重复：%s 已由 %s 提供，本次忽略 %s" % (dir_key, seen[dir_key], d)
                     print("[case_registry] " + msg, file=sys.stderr)
