@@ -1024,7 +1024,216 @@ def _bdays_between(d1, d2):
     return n
 
 
-def main():
+# ---------------------------------------------------------------- 外部推送
+# 2026-12-03：别的机器（NAS / DH4300PLUS）跑完任务，通过 POST /v1/ingest
+# 或云盘 ingest_inbox 把指标推进 facts.db。这些 domain 不在已知 15 个里，
+# 指标名也不固定，所以不写死：按库里实际有的 (domain, entity, metric)
+# 自动出卡片和趋势图。推什么就显示什么，加新指标不用改代码。
+
+KNOWN_DOMS = {"index", "option", "usd", "cn_liq", "swap", "hibor", "jgb",
+              "margin", "timing", "liq_risk", "bond", "cycle", "concept",
+              "struct_factor", "signal", "etf_fund"}
+
+EXT_DOM_CN = {"term_premium": "期限溢价", "wealth": "财富监控"}
+
+# 2026-12-05：外部推送的指标名是机器可读的（clearance.basis_annual_pct），
+# 直接铺在表格里手机上看就是一串英文点号。这里登记中文名；没登记的原样显示
+# 并标 *，一眼能看出「还没翻译」，不会误以为看板漏了字段。
+METRIC_CN = {
+    # 出清周期 clearance_cycle（DH4300PLUS 客户端推送）
+    "clearance.alert_state":      "出清告警状态",
+    "clearance.basis_annual_pct": "IF年化基差(%)",
+    "clearance.basis_drop_pp":    "基差回落(百分点)",
+    "clearance.basis_pct":        "基差分位(%)",
+    "clearance.days":             "出清持续天数",
+    "clearance.flat_days":        "走平天数",
+    "clearance.ma_gap_pct":       "均线偏离(%)",
+    "clearance.ma_state":         "均线状态",
+    "clearance.passive_pct":      "被动资金占比(%)",
+    "clearance.qvix_pct":         "QVIX分位(%)",
+    "emotion.heat":               "情绪热度",
+    "emotion.stage":              "情绪阶段",
+    # 客户端名字
+    "zz_probe":                   "中证探测",
+    "clearance_cycle":            "出清周期",
+}
+EXT_CLIENT_CN = {"zz_probe": "中证探测", "clearance_cycle": "出清周期"}
+
+
+def mcn(met):
+    """指标名 -> 中文名；没登记的加 * 标记，提醒该补映射。"""
+    if not met:
+        return "—"
+    cn = METRIC_CN.get(met)
+    return cn if cn else "%s *" % met
+
+# 2026-12-03：日更级别的 client 每天最多成功提交 2 次（云函数 /api 卡死），
+# 分钟级别的 client 不限次，但栏目里不显示——那些只在 /v1/stats 服务端看。
+# 上限值改这里的同时要改 server.py 的 DAILY_LIMIT。
+EXT_DAILY_LIMIT = 2
+
+
+def _client_meta():
+    """读 ingest_client 表，拿每个 client 的频率和当天成功次数。
+
+    返回 {client: (freq, ok_cnt)}。表不存在（老库 / 还没 pull 过）时返回空，
+    调用方按 daily + 不显示次数处理，不会因此报错。
+    """
+    try:
+        rows = C.execute(
+            "SELECT client, freq, ok_cnt FROM ingest_client "
+            "WHERE day = (SELECT MAX(day) FROM ingest_client)").fetchall()
+    except Exception:                                       # noqa: BLE001
+        return {}
+    return {r[0]: ((r[1] or "daily").strip().lower() or "daily", int(r[2] or 0))
+            for r in rows}
+
+
+def build_ext():
+    kp, ch, tb = [], [], []
+    meta = _client_meta()
+    # 2026-12-05：原来把 intraday 级别的 client 整条过滤掉，结果客户端明明推了
+    # 数据、看板却一条都不显示。现在全部显示，用频率标签区分「日更 / 分钟级」。
+    doms = sorted(r[0] for r in
+                  C.execute("SELECT DISTINCT domain FROM facts").fetchall()
+                  if r[0] not in KNOWN_DOMS)
+    if not doms:
+        # 没有任何外部数据：也要给一张客户端状态表，让「谁连上了、谁没连上」看得见
+        return "", "", _client_block(meta)
+
+    palette = ["#58a6ff", "#39d2c0", "#d29922", "#bc8cff", "#f85149", "#3fb950"]
+    for dm in doms:
+        cn = EXT_DOM_CN.get(dm, dm)
+        row = C.execute("SELECT COUNT(*), MAX(date) FROM facts WHERE domain=?",
+                        (dm,)).fetchone()
+        nrow, mx = row[0], row[1]
+        pairs = C.execute(
+            "SELECT entity, metric, COUNT(DISTINCT date) FROM facts "
+            "WHERE domain=? GROUP BY entity, metric ORDER BY metric, entity",
+            (dm,)).fetchall()
+        pairs = sorted(pairs, key=lambda x: (mcn(x[1]), x[0] or ""))
+        if not pairs:
+            continue
+
+        # KPI：最新一期有值的指标，最多 4 个
+        n_kpi = 0
+        for ent, met, nd in pairs:
+            if n_kpi >= 4:
+                break
+            vn = last_num(dm, ent, met)
+            vt = last_txt(dm, ent, met)
+            if vn is None and not vt:
+                continue
+            val = fnum(vn, 2) if vn is not None else esc(str(vt or "")[:20])
+            kp.append(kpi(esc(mcn(met)), val, esc(ent or ""), ""))
+            n_kpi += 1
+
+        # 趋势图：取有 2 期以上数值的前 6 个指标
+        items, seen = [], 0
+        for ent, met, nd in pairs:
+            if seen >= 6 or nd < 2:
+                continue
+            sv = ser(dm, ent, met)
+            if not sv:
+                continue
+            lab = mcn(met) if (not ent or ent == met) else "%s·%s" % (mcn(met), ent)
+            items.append((lab, palette[seen], sv))
+            seen += 1
+        if items:
+            cid = "c-ext-%s" % re.sub(r"[^a-z0-9]+", "-", dm.lower())
+            lb, ss = merge(items)
+            chart(cid, "%s 指标走势" % cn, lb, ss, 220, "f1", legend="l-" + cid)
+            fq, cnt = meta.get(dm, ("daily", 0))
+            note = "数据由外部机器推送入库（domain=%s），最新 %s。" % (dm, mx)
+            if fq == "daily":
+                note += "今日已提交 %d/%d 次（日更级别每天最多两次）。" % (cnt, EXT_DAILY_LIMIT)
+            ch.append(block(
+                "%s 指标走势" % cn,
+                '<div class="chart" id="%s"></div><div class="legend" id="l-%s"></div>' % (cid, cid),
+                note))
+
+        rows = []
+        for ent, met, nd in pairs[:40]:
+            vn = last_num(dm, ent, met)
+            vt = last_txt(dm, ent, met)
+            d = C.execute("SELECT MAX(date) FROM facts WHERE domain=? AND entity=? AND metric=?",
+                          (dm, ent, met)).fetchone()[0]
+            # 2026-12-05：标清这条数据是哪台机器推的。source 由 client 端自己填，
+            # 建议写成「机器名:任务名」（如 DH4300PLUS:case/clearance_cycle），
+            # 看板原样展示，不改 server、不改协议。
+            src = C.execute("SELECT source FROM facts WHERE domain=? AND entity=? AND metric=? "
+                            "AND source IS NOT NULL AND source<>'' ORDER BY date DESC LIMIT 1",
+                            (dm, ent, met)).fetchone()
+            src = (src[0] if src else "") or ""
+            if src.startswith("case/"):
+                src = src[5:]
+            rows.append([esc(mcn(met)), esc(ent or "—"),
+                         fnum(vn, 2) if vn is not None else "—",
+                         esc(str(vt or "—")[:40]), esc(d or "—"), str(nd),
+                         esc(src or "未标注")])
+        fq2, cnt2 = meta.get(dm, ("daily", 0))
+        tag = "日更" if fq2 != "intraday" else "分钟级"
+        tb.append(block("%s 明细（%s，共 %d 条%s）"
+                        % (cn, mx or "—", nrow,
+                           "，%s客户端，今日 %d 次" % (tag, cnt2) if cnt2 else "，%s客户端" % tag),
+                        table("按指标中文名排序，最多 40 行（带 * = 还没登记中文名）",
+                              ["指标", "实体", "数值", "文本", "最新日期", "期数", "来源"],
+                              rows, numcols=(2, 5))))
+    tb.append(_client_block(meta))
+    return "".join(kp), "".join(ch), "".join(tb)
+
+
+def _client_block(meta):
+    """外部客户端连接状态：谁连上了、什么频率、今天推了几次、库里多少条。
+    没数据的 client 也列出来，标「已连接·0 条」，避免「一个也看不到」。"""
+    try:
+        rows = C.execute("SELECT client, freq, day, ok_cnt, last_at FROM ingest_client "
+                         "ORDER BY last_at DESC").fetchall()
+    except Exception:                                       # noqa: BLE001
+        rows = []
+    if not rows:
+        return block("外部客户端状态",
+                     '<p class="note">还没有任何外部客户端注册过。客户端第一次 POST '
+                     '/api/v1/ingest 成功后这里才会出现记录。</p>')
+    trs = []
+    for client, freq, day, ok_cnt, last_at in rows:
+        cn = EXT_CLIENT_CN.get(client, client)
+        nrow = C.execute("SELECT COUNT(*), MAX(date) FROM facts WHERE domain=?",
+                         (client,)).fetchone()
+        cnt, mx = nrow[0] or 0, nrow[1] or "—"
+        fq = "日更" if (freq or "daily") != "intraday" else "分钟级"
+        if cnt:
+            st = '<span class="fresh ok"><span class="dot"></span>有数据 %d 条</span>' % cnt
+        else:
+            st = '<span class="fresh bad"><span class="dot"></span>已连接·0 条</span>'
+        trs.append([esc(cn), esc(fq), esc(str(day or "—")), esc(str(ok_cnt or 0)),
+                    esc(str(last_at or "—")), esc(mx), st])
+    return block("外部客户端状态",
+                 table("推上来的指标会进「外部推送」栏目；0 条 = 客户端连上了但没成功推数据",
+                       ["客户端", "频率", "最近提交日", "当日成功次数", "最后提交时间", "库内最新日期", "状态"],
+                       trs, numcols=(3,)))
+
+
+def _ext_clients_placeholder(meta):
+    return _client_block(meta)
+
+
+def _snap(as_of):
+    """把 facts 换成「截至 as_of」的临时表。
+
+    2026-12-05：SQLite 里 TEMP 表会遮蔽同名主表，所以建一张 temp.facts 之后，
+    下面所有 SELECT ... FROM facts 自动只看 as_of 及以前的行，不用给几十处
+    SQL 逐个加 date<=? 的条件。as_of 为 None 时删掉临时表，回到全量。
+    """
+    C.execute("DROP TABLE IF EXISTS temp.facts")
+    if as_of:
+        C.execute("CREATE TEMP TABLE facts AS SELECT * FROM main.facts WHERE date<=?", (as_of,))
+
+
+def render(as_of=None, dates=None):
+    """渲染一个日期快照，返回 HTML 字符串。as_of=None 表示用全部数据（最新）。"""
+    _snap(as_of)
+    del CHARTS[:]
     tabs = [
         ("idx", "宽基指数风险", build_index),
         ("opt", "期权 · 偏度/VIX", build_option),
@@ -1034,10 +1243,17 @@ def main():
         ("score", "择时与评分", build_score),
         ("bond", "债市与周期", build_bond),
         ("etf", "宽基ETF资金", build_etf_fund),
+        ("ext", "外部推送", build_ext),
     ]
-    nav, panels = [], []
-    for i, (tid, label, fn) in enumerate(tabs):
+    built_tabs = []
+    for tid, label, fn in tabs:
         kp, ch, tb = fn()
+        if not (kp or ch or tb):
+            continue  # 空栏目不上导航（如外部推送还没数据）
+        built_tabs.append((tid, label, kp, ch, tb))
+
+    nav, panels = [], []
+    for i, (tid, label, kp, ch, tb) in enumerate(built_tabs):
         nav.append('<button role="tab" id="tab-%s" aria-controls="panel-%s" aria-selected="%s" tabindex="%s">%s</button>'
                    % (tid, tid, "true" if i == 0 else "false", "0" if i == 0 else "-1", label))
         inner = ""
@@ -1051,11 +1267,12 @@ def main():
     meta = C.execute("SELECT domain, COUNT(*), MIN(date), MAX(date) FROM facts GROUP BY domain").fetchall()
     total = C.execute("SELECT COUNT(*) FROM facts").fetchone()[0]
     nfile = C.execute("SELECT COUNT(*) FROM ingest_log WHERE status='ok'").fetchone()[0]
-    built = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    built_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     dom_cn = {"index": "指数风险", "option": "期权", "usd": "美元环流", "cn_liq": "中国流动性",
               "swap": "掉期点", "hibor": "HIBOR", "jgb": "JGB", "margin": "两融", "timing": "三维择时",
               "liq_risk": "流动性风险偏好", "bond": "国债四因子", "cycle": "库存信贷周期",
-              "concept": "热点概念", "struct_factor": "结构因子", "signal": "风险/机会信号"}
+              "concept": "热点概念", "struct_factor": "结构因子", "signal": "风险/机会信号",
+              "term_premium": "期限溢价", "wealth": "财富监控"}
     chips = "".join('<span class="badge" style="margin:0 6px 6px 0">%s %d 条 · %s~%s</span>'
                     % (esc(dom_cn.get(dm, dm)), cnt, mn, mx) for dm, cnt, mn, mx in sorted(meta, key=lambda x: -x[1]))
 
@@ -1063,13 +1280,15 @@ def main():
     # 页面第一眼就得知道「这些数字是哪天的」。各域更新节奏不同（两融 T+1、国债四因子周更、
     # 库存信贷周期月更），所以按域给各自的 SLA，统一阈值会天天误报。
     meta_map = {dm: (cnt, mn, mx) for dm, cnt, mn, mx in meta}
-    built_dt = datetime.datetime.now()
+    built_dt = (datetime.datetime.strptime(as_of, "%Y-%m-%d") if as_of
+                else datetime.datetime.now())
     ALL_DOMS = [("index", "指数风险"), ("option", "期权"), ("usd", "美元环流"),
                 ("cn_liq", "中国流动性"), ("swap", "掉期点"), ("hibor", "HIBOR"),
                 ("jgb", "JGB"), ("margin", "两融"), ("timing", "三维择时"),
                 ("liq_risk", "流动性风险偏好"), ("bond", "国债四因子"),
                 ("cycle", "库存信贷周期"), ("concept", "热点概念"),
-                ("struct_factor", "结构因子"), ("signal", "风险/机会信号")]
+                ("struct_factor", "结构因子"), ("signal", "风险/机会信号"),
+                ("term_premium", "期限溢价"), ("wealth", "财富监控")]
     # 域 → 所在栏目（2026-12-03）：数据源状态表只给条数，内容藏在各 tab 里不好找，
     # 给每行加个跳转，点一下直接切到对应栏目。
     DOM_TAB = {"index": ("idx", "宽基指数风险"), "option": ("opt", "期权·偏度/VIX"),
@@ -1079,11 +1298,18 @@ def main():
                "timing": ("score", "择时与评分"), "liq_risk": ("score", "择时与评分"),
                "bond": ("bond", "债市与周期"), "cycle": ("bond", "债市与周期"),
                "concept": ("bond", "债市与周期"), "struct_factor": ("idx", "宽基指数风险"),
-               "signal": ("idx", "宽基指数风险")}
+               "signal": ("idx", "宽基指数风险"),
+               "term_premium": ("ext", "外部推送"), "wealth": ("ext", "外部推送")}
+    # 外部推送域（term_premium / wealth）还没数据时不进状态表，
+    # 否则每天挂一条"完全没有数据"的红条，把真实异常淹掉
+    _EXT_OPT = {"term_premium", "wealth"}
+    ALL_DOMS = [x for x in ALL_DOMS if x[0] not in _EXT_OPT or x[0] in meta_map]
+
     # 正常更新节奏（交易日）：超过标黄，超过 2 倍标红
     DOM_SLA = {"index": 1, "option": 1, "usd": 1, "cn_liq": 1, "swap": 1,
                "hibor": 1, "jgb": 1, "margin": 2, "timing": 1, "liq_risk": 1,
-               "bond": 5, "cycle": 20, "concept": 5, "struct_factor": 2, "signal": 1}
+               "bond": 5, "cycle": 20, "concept": 5, "struct_factor": 2, "signal": 1,
+               "term_premium": 1, "wealth": 1}
     # 顶部红条只报这些页面主栏目的过期；其余域过期在状态表里看，避免天天挂一串黄条把人练脱敏
     ALERT_DOMS = {"index", "option", "usd", "cn_liq", "margin", "timing", "liq_risk"}
     st_rows, hard_alerts, worst_lag = [], [], 0
@@ -1135,6 +1361,7 @@ def main():
                        + "".join("<li>%s</li>" % esc(a) for a in hard_alerts)
                        + "</ul></div>")
 
+    datebar = _datebar(as_of, dates)
     payload = json.dumps(CHARTS, ensure_ascii=False, separators=(",", ":"))
     js = JSCORE + r"""
   /* ---------- 格式化映射 ---------- */
@@ -1164,6 +1391,10 @@ def main():
       if(lg) lg.innerHTML=legend(cfg.series||[]);
     }
   });
+
+  /* ---------- 日期选择：切到对应快照文件 ---------- */
+  var dp=document.getElementById('datepick');
+  if(dp){ dp.addEventListener('change',function(){ if(this.value) location.href=this.value; }); }
 
   /* ---------- Tab 切换 ---------- */
   window.addEventListener('resize',function(){
@@ -1221,6 +1452,7 @@ var tabs=[].slice.call(document.querySelectorAll('nav.tabs button'));
   <h1>股市监控画布<span>AI股票群报告 · 统一事实库</span></h1>
   <div class="stamp"><span class="fresh __FRESHCLS__"><span class="dot"></span>__FRESHTXT__</span> 生成 __BUILT__</div>
 </header>
+__DATEBAR__
 <nav class="tabs" role="tablist" aria-label="看板栏目">__NAV__</nav>
 __PANELS__
 __ALERTS__
@@ -1268,7 +1500,8 @@ __ALERTS__
            .replace("__CHIPS__", chips)
            .replace("__TOTAL__", str(total))
            .replace("__NFILE__", str(nfile))
-           .replace("__BUILT__", built)
+           .replace("__BUILT__", built_at)
+           .replace("__DATEBAR__", datebar)
            .replace("__FRESHCLS__", fresh_cls)
            .replace("__FRESHTXT__", fresh_txt)
            .replace("__ALERTS__", alerts_html)
@@ -1280,9 +1513,53 @@ __ALERTS__
            .replace("__D4__", last_date("margin"))
            .replace("__D5__", last_date("struct_factor"))
            .replace("__D6__", last_date("bond")))
-    with open(OUT, "w", encoding="utf-8") as f:
-        f.write(out)
-    print("已生成 %s（%.1f KB，%d 张图，%d 个栏目）" % (OUT, len(out.encode()) / 1024.0, len(CHARTS), len(tabs)))
+    return out
+
+
+def _datebar(as_of, dates):
+    """日期下拉：每个交易日一个快照文件，选哪天下拉就跳到哪天的页面。
+
+    2026-12-05 加的。原来页面只有「最新一期」，想回看 12-02 只能翻聊天记录。
+    现在构建时把最近 N 个交易日各渲染一份，点日期直接看当天全量数据。
+    """
+    if not dates:
+        return ""
+    opts = []
+    for d in dates:
+        href = "index.html" if d == dates[0] else "%s.html" % d
+        sel = " selected" if d == as_of else ""
+        opts.append('<option value="%s"%s>%s</option>' % (href, sel, d))
+    return ('<div class="datebar"><label for="datepick">数据日期</label>'
+            '<select id="datepick" aria-label="选择数据日期">%s</select>'
+            '<span class="dnote">共 %d 个交易日快照 · 最新 %s</span></div>'
+            % ("".join(opts), len(dates), dates[0]))
+
+
+def main():
+    import sys
+    days = int(os.environ.get("SNAP_DAYS", "40"))
+    dates = [r[0] for r in C.execute(
+        "SELECT DISTINCT date FROM main.facts ORDER BY date DESC LIMIT ?", (days,)).fetchall()]
+    if not dates:
+        print("facts 为空，不生成页面")
+        sys.exit(3)
+
+    made = []
+    for i, d in enumerate(dates):
+        html_out = render(as_of=d, dates=dates)
+        if i == 0:
+            with open(OUT, "w", encoding="utf-8") as f:
+                f.write(html_out)
+            made.append((OUT, len(html_out.encode())))
+        else:
+            fn = os.path.join(HERE, "%s.html" % d)
+            with open(fn, "w", encoding="utf-8") as f:
+                f.write(html_out)
+            made.append((fn, len(html_out.encode())))
+
+    tot = sum(x[1] for x in made) / 1024.0
+    print("已生成 %d 个快照（最新 %s，最早 %s），合计 %.1f KB，最新一期 %d 张图"
+          % (len(made), dates[0], dates[-1], tot, len(CHARTS)))
 
 
 if __name__ == "__main__":

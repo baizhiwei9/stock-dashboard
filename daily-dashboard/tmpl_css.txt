@@ -139,3 +139,21 @@ footer code{font-family:var(--mono);color:var(--tx2);background:var(--bg2);paddi
 .srctab th,.srctab td{padding:4px 8px;border-bottom:1px solid var(--line);text-align:left}
 .srctab th{color:var(--tx3);font-weight:550;background:transparent}
 .srctab td.mono{font-family:var(--mono);color:var(--tx2)}
+
+/* 日期选择条（2026-12-05） */
+.datebar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  margin:0 0 12px;padding:10px 14px;border-radius:10px;
+  background:rgba(88,166,255,.07);border:1px solid rgba(88,166,255,.25)}
+.datebar label{font-size:13px;color:var(--muted,#8b949e);letter-spacing:.5px}
+.datebar select{appearance:none;background:#161b22;color:#e6edf3;
+  border:1px solid rgba(88,166,255,.45);border-radius:8px;
+  padding:7px 30px 7px 12px;font-size:15px;font-weight:600;
+  font-variant-numeric:tabular-nums;cursor:pointer;
+  background-image:linear-gradient(45deg,transparent 50%,#58a6ff 50%),linear-gradient(135deg,#58a6ff 50%,transparent 50%);
+  background-position:calc(100% - 16px) 52%,calc(100% - 11px) 52%;
+  background-size:5px 5px,5px 5px;background-repeat:no-repeat}
+.datebar select:focus{outline:2px solid rgba(88,166,255,.6);outline-offset:2px}
+.datebar .dnote{font-size:12px;color:var(--muted,#8b949e)}
+@media(max-width:520px){.datebar{padding:8px 10px;gap:8px}
+  .datebar select{font-size:16px;padding:8px 30px 8px 10px}
+  .datebar .dnote{width:100%;font-size:11px}}

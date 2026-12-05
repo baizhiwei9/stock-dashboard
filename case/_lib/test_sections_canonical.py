@@ -36,6 +36,22 @@ def test_canonical_section_aliases():
         assert A.canonical_section(raw) == want, raw
 
 
+def test_registry_accepts_factor_section():
+    """task.json 写 section=factor 必须是合法配置。
+
+    看板口径早有「因子」（SECTION_TITLES/factor 别名），但 case_registry 的
+    SECTIONS 白名单漏了它，私有任务被校验成「section 非法」直接停跑
+    （2026-12-05 factor_rotation 告警）。两层口径要锁在同一条测试里。
+    """
+    import case_registry as R
+    base = {"key": "zz_factor", "title": "因子", "cmd": "true", "timeout": 60,
+            "sched": {"mode": "daily", "at": "09:00"}}
+    for sec in ("factor", "misc"):
+        for vis in ("private", "public"):
+            t = dict(base, section=sec, visibility=vis)
+            assert R.validate_task(t, "zz_factor") == [], (sec, vis)
+
+
 def test_section_titles_are_fixed_eight():
     assert [k for k in A.SECTION_TITLES] == \
         ["realestate", "stock", "bond", "macro", "liquidity",
