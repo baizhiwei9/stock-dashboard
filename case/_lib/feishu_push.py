@@ -38,10 +38,17 @@ try:                                              # 旧 secrets.json（回退用
 except Exception:                                 # noqa: BLE001
     _fc = None
 
+try:                                              # 群目标的唯一取值口径（chat_id 不写死）
+    import notify_init as _ni
+except Exception:                                 # noqa: BLE001
+    _ni = None
+
 _KEYS = ("app_id", "app_secret", "webhook_url", "chat_id")
 
-# 2026-12-05 大佬定：期货 / 宏观 类任务统一投「债券宏观」群，不再落 AI股票消息群。
-_BOND_MACRO_CHAT = os.environ.get("BOND_MACRO_CHAT") or "oc_9a38939c87b0591b4f2892088cfd3315"
+# 2026-12-05 定：期货 / 宏观 类任务统一投「债券宏观」群，不再落 AI股票消息群。
+# 群 id 不写死在仓库里：走 notify_init 的具名群口径（secrets 的 feishu.chats.bond_macro，
+# 或环境变量 NOTIFY_APP_STOCK_DASHBOARD_FEISHU_CHAT_ID_BOND_MACRO）；没配就回落默认群。
+_BOND_MACRO_KEY = "bond_macro"
 _BOND_MACRO_SECTIONS = {"futures", "macro"}
 
 
@@ -73,15 +80,27 @@ def _task_section(key: str) -> str:
 def default_chat() -> str:
     """本任务的默认目标群；不需要改群的返回空串（沿用 datahub 默认）。
 
-    期货 / 宏观任务 → 「债券宏观」群；显式 ``CASE_FEISHU_CHAT`` 可覆盖。
+    期货 / 宏观任务 → 具名群 ``bond_macro``（「债券宏观」群）。群 id 统一由
+    :func:`notify_init.resolve_chat` 从部署配置 / secrets / 环境变量取，仓库里不写死；
+    具名群没配时它会回落默认群（宁可发错群也要发），这里打一行提示说明是回落。
     """
-    explicit = (os.environ.get("CASE_FEISHU_CHAT") or "").strip()
-    if explicit:
-        return explicit
     key = _task_key()
-    if key and _task_section(key) in _BOND_MACRO_SECTIONS:
-        return _BOND_MACRO_CHAT
-    return ""
+    if not key or _task_section(key) not in _BOND_MACRO_SECTIONS:
+        return ""
+    if _ni is None:
+        print("[feishu_push] notify_init 不可用，%s 任务沿用默认群" % key, flush=True)
+        return ""
+    cid, source = _ni.resolve_chat(_BOND_MACRO_KEY)
+    if not cid:
+        print("[feishu_push] 未配置任何飞书群目标（%s）"
+              % _ni.chat_hint(_BOND_MACRO_KEY), flush=True)
+        return ""
+    named = (source.endswith("_" + _BOND_MACRO_KEY.upper())
+             or source == "secrets:feishu.chats." + _BOND_MACRO_KEY)
+    if not named:
+        print("[feishu_push] %s 任务要发「债券宏观」群，但具名群 %s 没配，"
+              "已回落默认群（来源 %s）" % (key, _BOND_MACRO_KEY, source), flush=True)
+    return cid
 
 
 def _noop(reason: str) -> bool:
