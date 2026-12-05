@@ -7,6 +7,7 @@
   python3 send_treasury_card.py             # 仅构造卡片 JSON（落盘 treasury_card.json）
   python3 send_treasury_card.py --send      # 构造并发送到飞书群
 """
+import datetime
 import json
 import sys
 
@@ -86,6 +87,18 @@ SIG_MARK = {"红": "🔴", "黄": "🟡", "绿": "🟢", "灰": "⚪"}
 STAGE_MARK = {"动荡": "🔴", "投机": "🟠", "反弹": "🟡", "平静": "🟢"}
 
 
+def _cn_date(v):
+    """日期转中文习惯写法：30-Sep-2026 -> 2026-09-30（无法解析时原样返回）。"""
+    if not v:
+        return "—"
+    for spec in ("%d-%b-%Y", "%Y-%m-%d"):
+        try:
+            return datetime.datetime.strptime(str(v).strip(), spec).strftime("%Y-%m-%d")
+        except (ValueError, AttributeError):
+            continue
+    return str(v)
+
+
 def _fmt_metric_value(v, unit):
     """按单位口径把指标值格式化为展示字符串；None -> —。"""
     if v is None:
@@ -156,12 +169,12 @@ def _liquidity_front_block(d):
     # ---- 6 项核心指标卡片 ----
     rows = [_make_row(["核心指标", "当前值", "周环比", "20周均线", "信号"], weights=(5, 3, 3, 3, 2))]
     card_metric_defs = [
-        ("US_Net_Liquidity", "US_Net_Liquidity"),
-        ("SOFR_IORB", "SOFR_IORB"),
-        ("MOVE", "MOVE 美债波动率"),
-        ("ACM_TermPremium_10Y", "ACM 10Y期限溢价"),
-        ("ECB_BS", "ECB 资产负债表"),
-        ("BOJ_BS", "BOJ 资产负债表"),
+        ("US_Net_Liquidity", "美国净流动性"),
+        ("SOFR_IORB", "SOFR−IORB 利差"),
+        ("MOVE", "MOVE 美债波动率指数"),
+        ("ACM_TermPremium_10Y", "ACM 10 年期期限溢价"),
+        ("ECB_BS", "欧洲央行总资产"),
+        ("BOJ_BS", "日本央行总资产"),
     ]
     card_rows = 0
     for mk, name in card_metric_defs:
@@ -171,10 +184,10 @@ def _liquidity_front_block(d):
 
     # ---- Global_Liq 总览 ----
     gl = met.get("Global_Liq") or {}
-    gl_line = "Global_Liq：**%s**（%s）＝US_Net_Liq＋ECB_BS＋BOJ_BS＋GlobalM2(ECB+BOJ折算)" % (
+    gl_line = "全球流动性合计：**%s**（%s）＝美国净流动性＋欧洲央行总资产＋日本央行总资产＋欧日M2折算" % (
         _fmt_metric_value(gl.get("value"), gl.get("unit", "")), gl.get("date") or "—")
     if "PBoC_credit 缺失未计入" in (gl.get("note") or ""):
-        gl_line += "；PBoC 项缺失"
+        gl_line += "；中国人民银行口径缺失未计入"
     if (m.get("gaps") or []):
         gl_line += "（参照缺口行）"
 
@@ -197,19 +210,19 @@ def _liquidity_front_block(d):
     d10_v, d10_d = mv("DGS10")
 
     if walcl_v is not None and tga_v is not None:
-        extra_pts.append("美联储总资产 **$%.2fT**（%s）｜TGA **$%.2fT**（%s）｜隔夜逆回购 **%.2f%%**（%s）"
+        extra_pts.append("美联储总资产 **$%.2fT**（%s）｜财政部一般账户（TGA）**$%.2fT**（%s）｜隔夜逆回购 **%.2f%%**（%s）"
                          % (walcl_v / 1e6, walcl_d, tga_v / 1e6, tga_d, rrp_v or 0, rrp_d))
     rates = []
     if ffr_v is not None:
         rates.append("联邦基金 %.2f%%（%s）" % (ffr_v, ffr_d))
     if iorb_v is not None:
-        rates.append("IORB %.2f%%（%s）" % (iorb_v, iorb_d))
+        rates.append("准备金余额利率（IORB）%.2f%%（%s）" % (iorb_v, iorb_d))
     if sofr_v is not None:
-        rates.append("SOFR %.2f%%（%s）" % (sofr_v, sofr_d))
+        rates.append("SOFR 隔夜利率 %.2f%%（%s）" % (sofr_v, sofr_d))
     if rates:
         extra_pts.append("政策利率：" + "｜".join(rates))
     if d2_v is not None and d10_v is not None:
-        extra_pts.append("收益率：2Y **%.2f%%**（%s）｜10Y **%.2f%%**（%s）｜2s10s **%+.0fbp**"
+        extra_pts.append("收益率：2 年期 **%.2f%%**（%s）｜10 年期 **%.2f%%**（%s）｜10Y−2Y 期限利差 **%+.0fbp**"
                          % (d2_v, d2_d, d10_v, d10_d, (d10_v - d2_v) * 100))
 
     ecb_bs = d.get("ecb_bs") or {}
@@ -234,7 +247,8 @@ def _liquidity_front_block(d):
 
     acm = d.get("acm") or {}
     if acm.get("acmtp10") is not None:
-        extra_pts.append("NY Fed ACM 10Y 期限溢价 **%.3f%%**（%s）" % (acm["acmtp10"], acm.get("date", "?")))
+        extra_pts.append("纽约联储 ACM 模型 10 年期期限溢价 **%.3f%%**（%s）"
+                         % (acm["acmtp10"], _cn_date(acm.get("date"))))
 
     gap_pts = []
     for g in (m.get("gaps") or []):
@@ -302,11 +316,11 @@ def _maturity_block(d):
 
     pts = []
     gap = _d(23.0, tbill)
-    pts.append("T-bill 占可交易 %s%%（20%% 为关注线，距 23%% 强警线 %s pct）"
+    pts.append("短期国债（T-bill）占可交易 %s%%（20%% 为关注线，距 23%% 强警线 %s 个百分点）"
                % (_s(tbill, "%.2f"), _s(gap, "%.2f")))
-    pts.append("美联储持仓短债占比 %s%%，同比 **%s pct**（1年内升幅最大），季环比 %s pct"
+    pts.append("美联储持仓短债占比 %s%%，同比 **%s 个百分点**（1年内升幅最大），季环比 %s 个百分点"
                % (_s(f["short_share_pct"], "%.2f"), _s(fed_yoy, "%+.2f"), _s(fed_qq, "%+.2f")))
-    pts.append("滚动偿债比 %s%%，同比 %s pct，距 35%% 告警线 %s pct"
+    pts.append("滚动偿债比 %s%%，同比 %s 个百分点，距 35%% 告警线 %s 个百分点"
                % (_s(roll, "%.1f"), _s(roll_yoy, "%+.2f"), _s(_d(35.0, roll), "%.1f")))
     pts.append("平均剩余期限 %s 个月，同比 %s 个月，未破 65 个月告警线"
                % (_s(dur, "%.1f"), _s(dur_yoy, "%+.1f")))
@@ -315,13 +329,13 @@ def _maturity_block(d):
     rows += [
         _make_row(["美联储短债占比", _s(f["short_share_pct"], "%.2f%%"),
                    "周 %s / 季 %s" % (_s(fed_wk, "%+.2f"), _s(fed_qq, "%+.2f")),
-                   "%s pct" % _s(fed_yoy, "%+.2f")]),
-        _make_row(["T-bill 占可交易", _s(tbill, "%.2f%%"), "月 %s" % _s(tbill_mom, "%+.2f"),
-                   "%s pct" % _s(tbill_yoy, "%+.2f")]),
-        _make_row(["滚动偿债比(12m)", _s(roll, "%.2f%%"), "月 %s" % _s(roll_mom, "%+.2f"),
-                   "%s pct" % _s(roll_yoy, "%+.2f")]),
-        _make_row(["发债结构比(Bills)", _s(au_now, "%.2f%%"), "月 %s" % _s(au_mom, "%+.2f"),
-                   "%s pct" % _s(au_yoy, "%+.2f")]),
+                   "%s 个百分点" % _s(fed_yoy, "%+.2f")]),
+        _make_row(["短期国债占可交易", _s(tbill, "%.2f%%"), "月 %s" % _s(tbill_mom, "%+.2f"),
+                   "%s 个百分点" % _s(tbill_yoy, "%+.2f")]),
+        _make_row(["滚动偿债比（未来12个月）", _s(roll, "%.2f%%"), "月 %s" % _s(roll_mom, "%+.2f"),
+                   "%s 个百分点" % _s(roll_yoy, "%+.2f")]),
+        _make_row(["发债结构比（短期债券）", _s(au_now, "%.2f%%"), "月 %s" % _s(au_mom, "%+.2f"),
+                   "%s 个百分点" % _s(au_yoy, "%+.2f")]),
         _make_row(["平均剩余期限", _s(dur, "%.1f 月"), _s(dur_mom, "%+.1f"),
                    "%s 月" % _s(dur_yoy, "%+.1f")]),
         _make_row(["政策信号", "待确认", "—", "—"]),
@@ -330,8 +344,8 @@ def _maturity_block(d):
         {"tag": "div", "text": {"tag": "lark_md", "content": "**⓵ 国债长短结构**\n" + "\n".join("• " + p for p in pts)}},
         {"tag": "div", "text": {"tag": "lark_md", "content": "**指标一览（环比 / 同比）**"}},
         *rows,
-        {"tag": "div", "text": {"tag": "lark_md", "content": "阈值：T-bill ≥20% 关注 / ≥23% 强警 ｜ 滚动偿债 ≥35% 告警 ｜ 平均期限 <65 个月告警 ｜ 美联储短债占比单季 +5pct 告警\n"
-                                                                "口径：FRN 不并入短端；滚动比/久期按 Auction 发行量加权（绝对值略低估，看趋势）；发债结构比月内日历效应显著，看季内累计"}},
+        {"tag": "div", "text": {"tag": "lark_md", "content": "阈值：短期国债占比 ≥20% 关注 / ≥23% 强警 ｜ 滚动偿债 ≥35% 告警 ｜ 平均期限 <65 个月告警 ｜ 美联储短债占比单季 +5 个百分点告警\n"
+                                                                "口径：浮动利率票据不并入短端；滚动比/久期按拍卖发行量加权（绝对值略低估，看趋势）；发债结构比月内日历效应显著，看季内累计"}},
     )
 
 
@@ -358,15 +372,15 @@ def _rate_block(d):
             pts.append("一句话：%s" % sc["human"])
 
     rows = [
-        _make_row(["R 目标区间中值", "%.2f%%" % d["r_mid"], "上界 %.2f / 下界 %.2f" % (d["r_up"], d["r_lo"]), ""]),
-        _make_row(["Y2 两年美债", "%.2f%%" % d["y2"], "数据日 %s" % d["data_date"]["y2"], ""]),
-        _make_row(["触发变量", "非农 / CPI / 鲍威尔讲话（风险平衡措辞）", "", ""]),
+        _make_row(["联邦基金目标区间中值", "%.2f%%" % d["r_mid"], "上界 %.2f / 下界 %.2f" % (d["r_up"], d["r_lo"]), ""]),
+        _make_row(["2 年期美债收益率", "%.2f%%" % d["y2"], "数据日 %s" % d["data_date"]["y2"], ""]),
+        _make_row(["触发变量", "非农就业 / 消费者物价 / 鲍威尔讲话（风险平衡措辞）", "", ""]),
     ]
     return (
         {"tag": "div", "text": {"tag": "lark_md",
                                 "content": "**⓶ 加息/降息路径判断（每周）**\n" + "\n".join("• " + p for p in pts)}},
         *rows,
-        {"tag": "div", "text": {"tag": "lark_md", "content": "纪律：读数是'大概率场景'非精确值 ｜ 落地后 Y2 不动 = 已 price in，不构成新信号 ｜ 时间点按 FOMC 日历映射（约 6-7 周一场），非预测承诺"}},
+        {"tag": "div", "text": {"tag": "lark_md", "content": "纪律：读数是'大概率场景'非精确值 ｜ 落地后 2 年期收益率不动 = 已被市场计入，不构成新信号 ｜ 时间点按议息会议日历映射（约 6-7 周一场），非预测承诺"}},
     )
 
 
@@ -378,7 +392,7 @@ def _buyback_block(d):
     if not latest:
         warn.append("暂无最新回购结果")
     else:
-        warn.append("%s｜%s｜%s｜上限 %.1f 亿美元｜实际买入 %.1f 亿（utilization **%.1f%%**，%s）｜报价 %.1f 亿（bid_cover %.1fx）｜接纳率 %.1f%%"
+        warn.append("%s｜%s｜%s｜上限 %.1f 亿美元｜实际买入 %.1f 亿（使用率 **%.1f%%**，%s）｜报价 %.1f 亿（认购倍数 %.1fx）｜接纳率 %.1f%%"
                     % (latest["operation_date"], latest["operation_type"], latest["maturity_bucket"],
                        latest["max_100m"], latest["accepted_100m"], latest["utilization_pct"],
                        latest["level"], latest["submitted_100m"], latest["bid_cover"],
@@ -399,8 +413,8 @@ def _buyback_block(d):
             _make_row(["实际买入", "%.1f 亿（%d 只）" % (latest["accepted_100m"], latest["issues_accepted"]), "", ""]),
             _make_row(["总报价", "%.1f 亿（%d 只）" % (latest["submitted_100m"], latest["issues_eligible"]), "", ""]),
             _make_row(["接纳率", "%.1f%%" % latest["acceptance_rate_pct"], "", ""]),
-            _make_row(["Utilization", "%.1f%%（%s）" % (latest["utilization_pct"], latest["level"]), "", ""]),
-            _make_row(["Bid Cover", "%.2fx" % latest["bid_cover"], "", ""]),
+            _make_row(["使用率", "%.1f%%（%s）" % (latest["utilization_pct"], latest["level"]), "", ""]),
+            _make_row(["认购倍数", "%.2fx" % latest["bid_cover"], "", ""]),
         ]
     next_op = d.get("upcoming", [{}])[0] if d.get("upcoming") else None
     next_line = "无待公布操作"

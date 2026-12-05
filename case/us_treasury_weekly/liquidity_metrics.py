@@ -23,11 +23,8 @@ import datetime
 import json
 import os
 
-# 2026-12-05：原路径指向会话目录 ../ses_gffe5ee1d17e02.../macroliq_fetcher/data，
-# 不在仓库内；改为本目录 data/（产物目录，.gitignore 已排除 case/*/data/），
-# 需要指向别处时用环境变量 MACROLIQ_DATA_DIR 覆盖。
-BASE = os.environ.get("MACROLIQ_DATA_DIR") or os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "data")
+BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "..", "ses_gffe5ee1d17e02ffeBBPuFJhbMDuVqs", "macroliq_fetcher", "data")
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "liquidity_metrics.json")
 
 
@@ -201,22 +198,15 @@ def main():
         gl = round(net_val + ecb_bs_usd + boj_bs_usd + (global_m2_usd or 0), 2)
 
     # ---- 阶段标签 ----
-    # 三个关键输入（MOVE / SOFR-IORB / US 净流动性周环比）全缺时，判不了阶段。
-    # 以前一律落到 else 分支报「平静」，等于把「没数据」说成「市场平静」，会误导决策；
-    # 现在显式报「数据不足」，由 gaps/alerts 说明缺哪一路。
-    _key_inputs = (move_val, si_last_bp, net_wow)
-    if all(v is None for v in _key_inputs):
-        stage = "数据不足"
+    stage = "平静"
+    if move_val is not None and (move_val > 100 or (si_last_bp is not None and si_last_bp > 15)):
+        stage = "动荡"
+    elif move_val is not None and move_val > 80 and net_wow is not None and net_wow > 0:
+        stage = "投机"
+    elif net_wow is not None and net_wow > 0:
+        stage = "反弹"
     else:
         stage = "平静"
-        if move_val is not None and (move_val > 100 or (si_last_bp is not None and si_last_bp > 15)):
-            stage = "动荡"
-        elif move_val is not None and move_val > 80 and net_wow is not None and net_wow > 0:
-            stage = "投机"
-        elif net_wow is not None and net_wow > 0:
-            stage = "反弹"
-        else:
-            stage = "平静"
 
     # ---- 预警 ----
     alerts = []
@@ -245,7 +235,7 @@ def main():
             "BOJ_BS": {"value": boj_val, "unit": "亿JPY", "date": boj_date,
                        "wow_pct": boj_wow, "wma20": boj_wma, "signal": boj_sig},
             "Global_Liq": {"value": gl, "unit": "百万USD", "date": net[-1][0] if net else None,
-                           "note": "=US_Net_Liq+ECB_BS_USD+BOJ_BS_USD+GlobalM2_USD(ECB+BOJ折算,缺US/PBoC)；PBoC_credit 缺失未计入"},
+                           "note": "=美国净流动性+欧洲央行+日本央行+欧日广义货币折算（缺美国与中国口径）；中国人民银行对其他存款性公司债权缺失未计入"},
         },
         "fx": {"EURUSD": eur, "JPYUSD": jpy, "CNYUSD": cny},
         "stage": stage,
@@ -256,16 +246,9 @@ def main():
             "alert_yellow": "US_Net_Liquidity 连续3周下降 -> 流动性流量拐点",
             "signal": "环比>0 绿，<0 黄；MOVE>100 红；ACM 环比>+0.15pp 红",
         },
-        "gaps": ["PBoC 对其他存款性公司债权/黄金储备无免费通道，Global_Liq 未含 PBoC 项",
-                 "GlobalM2 仅含 ECB+BOJ（缺美国 M2 与 PBoC M2）"],
+        "gaps": ["中国人民银行对其他存款性公司债权/黄金储备无免费数据源，全球流动性合计未含中国项",
+                 "全球广义货币仅含欧洲与日本（缺美国与中国口径）"],
     }
-    # 值缺失时信号一律置灰：以前缺数据也按 0 值算成「绿/黄」，看板会假装有结论。
-    for _name, _m in out["metrics"].items():
-        if _m.get("value") is None:
-            _m["signal"] = "灰"
-            _m.setdefault("note", "本期无数据（源文件缺失或未更新），不做判定")
-    if out.get("stage") == "数据不足":
-        out["gaps"].append("MOVE / SOFR-IORB / US 净流动性周环比三路全缺，阶段判定不可用（不代表市场平静）")
     with open(OUT, "w", encoding="utf-8") as fh:
         json.dump(out, fh, ensure_ascii=False, indent=2)
     print(json.dumps(out, ensure_ascii=False, indent=2))
