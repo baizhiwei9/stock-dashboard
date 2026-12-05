@@ -26,7 +26,6 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MACROLIQ = os.path.normpath(os.path.join(HERE, "..", "ses_gffe5ee1d17e02ffeBBPuFJhbMDuVqs", "macroliq_fetcher"))
 PY = sys.executable or "python3"
 
 
@@ -60,8 +59,11 @@ def main():
     no_send = "--no-send" in sys.argv
 
     # [0] MOVE 记录（非致命：CNBC 偶发失败不阻断整条周报，卡片会标记缺口）
-    run_step("MOVE 逐周记录 (record_move_weekly.py)", [PY, os.path.join(MACROLIQ, "record_move_weekly.py")],
-             cwd=MACROLIQ, fatal=False)
+    # 2026-12-05：record_move_weekly.py 原放在会话目录
+    # ../ses_gffe5ee1d17e02.../macroliq_fetcher，不在仓库里。为满足「逻辑全部入库」，
+    # 已挪到本目录；此处改为同目录调用，不再依赖工作区外的会话路径。
+    run_step("MOVE 逐周记录 (record_move_weekly.py)", [PY, os.path.join(HERE, "record_move_weekly.py")],
+             cwd=HERE, fatal=False)
 
     run_step("数据层 treasury_data_fetch.py", [PY, "treasury_data_fetch.py", "--json", "treasury_data_output.json"])
     run_step("久期滚偿 treasury_maturity_monitor.py", [PY, "treasury_maturity_monitor.py", "--json", "treasury_maturity_output.json"])
