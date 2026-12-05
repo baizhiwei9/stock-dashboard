@@ -76,7 +76,9 @@ export CASE_EXTRA_DIRS=/srv/private-tasks/case:/srv/another/case
 | `section` | 空 | 决定落在**哪一页的哪个板块**；私有任务留空时退到 `section_domain` |
 | `depends_on` | `[]` | 上游任务 key 列表；`fetch` 前检查上游产物是否够新，不满足则报警退出 |
 
-`section` 取值：`stock` / `futures` / `realestate` / `macro` / `liquidity` / `bond` / `option` / `risk` / `modules`。
+`section` 取值：`stock` / `watch` / `pick` / `futures` / `realestate` / `macro` / `liquidity` /
+`factor` / `bond` / `option` / `risk` / `modules` / `misc`。未登记的 section 只提示、不拦停任务，
+看板上归到「其他」。
 
 ### 运行参数
 

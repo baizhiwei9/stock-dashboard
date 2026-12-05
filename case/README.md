@@ -169,7 +169,7 @@ python3 case/_tools/make_pipeline.py --only tech_consensus --force
 
 | 字段 | 必填 | 说明 |
 |---|---|---|
-| `key` / `title` / `section` | ✓ | 任务键、面板标题、所属 Tab（stock/futures/realestate/macro/liquidity/bond/option/risk/modules） |
+| `key` / `title` / `section` | ✓ | 任务键、面板标题、所属 Tab（stock/watch/pick/futures/realestate/macro/liquidity/factor/bond/option/risk/modules/misc） |
 | `sched` | ✓ | `{"mode":"daily\|weekly\|monthly","at":"HH:MM","weekdays":[...],"days":[...]}` |
 | `cmd` | 有 `pipeline` 时可省 | 直跑命令；有 pipeline 时由 registry 换成 runner 入口，原命令存 `legacy_cmd` |
 | `pipeline` | 推荐 | `{on_fail, freshness_days, min_ok_ratio, require_data/report/metrics, artifacts, stages[]}` |

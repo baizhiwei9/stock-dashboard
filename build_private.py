@@ -234,6 +234,18 @@ nav.jump a.gal-link{font-weight:600;border-color:#2a6df5;color:#dbe7ff}
 .tb-flag.warn{color:var(--mid);border-color:rgba(224,163,62,.45);background:rgba(224,163,62,.08)}
 .tb-num{font-variant-numeric:tabular-nums;white-space:nowrap}
 
+/* ── 因子板块空态模板：还没有因子任务接入时，先说明这一页该长什么样 ── */
+.factor-tpl{border-style:dashed;background:linear-gradient(180deg,#101722,#0d1219)}
+.factor-tpl h4 .tag{margin-left:6px;padding:1px 7px;border:1px solid var(--line);
+  border-radius:10px;font-size:10.5px;font-weight:400;color:var(--tx3)}
+.factor-tpl .tb-kpi{margin-top:12px}
+.factor-tpl .tb-k b{color:var(--tx3)}
+.factor-tpl .factor-list{display:grid;gap:8px;margin:14px 0 0}
+.factor-tpl .factor-item{display:flex;gap:10px;align-items:baseline;
+  padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:#0b0f16}
+.factor-tpl .factor-item b{min-width:82px;font-size:12.5px;color:var(--tx2)}
+.factor-tpl .factor-item span{font-size:12px;color:var(--tx3);line-height:1.6}
+
 /* ── 窄屏（安卓手机）：内嵌窗口与图库收敛，模块单列不挤压 ── */
 @media(max-width:900px){
   .emb-frame{height:min(62vh,720px);min-height:420px}
@@ -1754,6 +1766,39 @@ def _topbottom_section() -> Tuple[str, str, List[Tuple]]:
     return nav, block, regs
 
 
+#: 因子板块还没有任务接入时的空态模板。因子页和普通指标页不一样：它按因子
+#: 出图/出表，每个因子一张，看板只负责归档和回看。没有任务时先把这套约定摆出来，
+#: 免得页面整块消失、让人以为因子板块没做。
+FACTOR_TEMPLATE_KPIS = (
+    ("因子", "结构 / 轮动 / 动量"),
+    ("IC 均值", "按因子滚动"),
+    ("多空收益", "按因子累计"),
+    ("拥挤度", "按因子分位"),
+)
+FACTOR_TEMPLATE_ROWS = (
+    ("结构因子", "MFDFA / 多空力量 / 四区间，日更"),
+    ("因子旋转", "行业动量排名与轮动切换，周更"),
+    ("行业动量", "Two Sigma 动量与拥挤度，日更"),
+)
+
+
+def _factor_template_html() -> str:
+    """因子板块的空态模板卡：只说明约定，不伪造任何数值。"""
+    kpis = "".join('<div class="tb-k"><span>%s</span><b class="sm">%s</b></div>'
+                   % (html.escape(k), html.escape(v))
+                   for k, v in FACTOR_TEMPLATE_KPIS)
+    rows = "".join('<div class="factor-item"><b>%s</b><span>%s</span></div>'
+                   % (html.escape(k), html.escape(v))
+                   for k, v in FACTOR_TEMPLATE_ROWS)
+    return ('<div class="blk tb-wide factor-tpl" data-template="factor">'
+            '<h4>因子页模板 <span class="tag">待接入</span></h4>'
+            '<p class="note">还没有因子任务接入。因子页按「一个因子一张图或一张表」组织：'
+            'IC / 多空收益 / 轮动排名 / 拥挤度，按日归档，看板自动保留 30 天。'
+            '任务跑出第一张图后，这里会自动换成真实内容。</p>'
+            '<div class="tb-kpi">%s</div>'
+            '<div class="factor-list">%s</div></div>' % (kpis, rows))
+
+
 def build_private(out_path: str, with_images: bool = True,
                   max_images: int = 0,
                   assets: Optional[str] = None,
@@ -1799,7 +1844,10 @@ def build_private(out_path: str, with_images: bool = True,
         nav.append(_emb_nav)
     for sec in SECTION_ORDER:
         items = by_sec.get(sec) or []
-        if not items:
+        # 因子板块即使没有任务也要留一块模板；但整页一个私有任务都没有时，
+        # 仍然保留「暂无私有任务」的兜底提示（多半是 CASE_EXTRA_DIRS 没挂上）。
+        factor_template = sec == "factor" and not items and bool(ws)
+        if not items and not factor_template:
             continue
         m = meta.get(sec) or {}
         nav.append('<a href="#p_%s">%s</a>' % (sec, html.escape(m.get("title") or sec)))
@@ -1867,15 +1915,18 @@ def build_private(out_path: str, with_images: bool = True,
                 if ex:
                     n_rep += 1
                     cards.append(ex)
+        if factor_template:
+            cards.append(_factor_template_html())
+        obs = "模板占位" if factor_template else "%d 个私有任务" % len(items)
         blocks.append(
             '<div class="sec-wrap" data-sec="p_%s" id="p_%s">'
             '<div class="sec-head"><span class="sec-num">%s</span>'
             '<div><h2>%s</h2><p>%s</p></div>'
-            '<span class="sec-obs">%d 个私有任务</span></div>'
+            '<span class="sec-obs">%s</span></div>'
             '<div class="sec-grid">%s</div></div>'
             % (sec, sec, html.escape(str(m.get("num") or "")),
                html.escape(m.get("title") or sec), html.escape(m.get("sub") or ""),
-               len(items), "".join(cards)))
+               obs, "".join(cards)))
 
     # 杨康平顶底监控：独立数据源（任务库 / 任务 JSON），不依附某个私有任务卡片
     _tb_nav, _tb_block, _tb_regs = _topbottom_section()
