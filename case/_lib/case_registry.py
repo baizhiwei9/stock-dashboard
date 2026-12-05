@@ -74,6 +74,12 @@ def _safe_int(v, default: int) -> int:
         return default
 
 
+def _warn(warns: Optional[List[str]], msg: str) -> None:
+    """非致命提示：调用方给了 list 就收进去，没给就丢弃（保持旧签名可用）。"""
+    if warns is not None:
+        warns.append(msg)
+
+
 def visibility_of(t: Dict) -> str:
     """任务的可见性：public / private。缺省按 public。
 
@@ -141,8 +147,25 @@ def _validate_pipeline(p) -> List[str]:
     return errs
 
 
-def validate_task(t: Dict, dir_key: Optional[str] = None) -> List[str]:
-    """返回错误列表，空列表表示通过。"""
+def _sec_hint(sec) -> str:
+    """未登记 section 的提示：给最近邻，拼错了能直接看出来。"""
+    import difflib
+    near = difflib.get_close_matches(str(sec), list(SECTIONS), n=1, cutoff=0.6)
+    tail = ("，最接近的是 %r，可能是拼写错误" % near[0]) if near else ""
+    return ("section 未登记：%r —— 任务照跑、看板归到「其他」；"
+            "要开新板块就把它加进 case_registry.SECTIONS%s" % (sec, tail))
+
+
+def validate_task(t: Dict, dir_key: Optional[str] = None,
+                  warns: Optional[List[str]] = None) -> List[str]:
+    """返回错误列表，空列表表示通过。
+
+    warns 传入一个 list 时，非致命问题（目前只有未登记的 section）会追加进去：
+    **不拦停任务**，只提示。2026-12-05 之前 section 不在白名单里算致命错误，
+    结果每加一个板块就得改代码、发版、再同步到每台机器，一天之内
+    factor_rotation（section=factor）和 dumate_daily_summary（section=misc）
+    先后被停跑，业务侧完全看不出是框架白名单的问题。
+    """
     errs: List[str] = []
     if not isinstance(t, dict):
         return ["task.json 不是对象"]
@@ -161,13 +184,13 @@ def validate_task(t: Dict, dir_key: Optional[str] = None) -> List[str]:
         errs.append("visibility 非法：%r（可选 %s；internal 是 private 的旧别名）"
                     % (t.get("visibility"), "/".join(VISIBILITIES)))
     sec = t.get("section")
-    if vis == "public":
-        if sec not in SECTIONS:
-            errs.append("section 非法：%r（public 必须给 %s 之一）"
-                        % (sec, "/".join(SECTIONS)))
-    elif sec and sec not in SECTIONS:
-        errs.append("section 非法：%r（private 可以留空，给了就必须在 %s 内）"
-                    % (sec, "/".join(SECTIONS)))
+    # 板块只影响「在页面哪一栏展示」，不影响任务能不能跑，所以未登记一律降级为
+    # 提示而不是错误。白名单仍然保留：它的作用是给拼写错误一个最近邻建议，
+    # 以及告诉人「想开新板块该改哪」。
+    if sec and sec not in SECTIONS:
+        _warn(warns, _sec_hint(sec))
+    elif vis == "public" and not sec:
+        _warn(warns, "section 留空：public 任务会在看板上归到「其他」，不影响执行")
     dep = t.get("depends_on")
     if dep is not None:
         if not isinstance(dep, list) or not all(isinstance(x, str) and KEY_RE.match(x) for x in dep):
@@ -264,7 +287,8 @@ def load_tasks(base: Optional[str] = None, only_enabled: bool = False) -> List[D
                 if (t["source"] == "case-external"
                         and not str(t.get("visibility") or "").strip()):
                     t["visibility"] = "private"
-                errs = validate_task(t, dir_key)
+                warns: List[str] = []
+                errs = validate_task(t, dir_key, warns)
                 if dir_key in seen:
                     msg = "key 重复：%s 已由 %s 提供，本次忽略 %s" % (dir_key, seen[dir_key], d)
                     print("[case_registry] " + msg, file=sys.stderr)
@@ -273,6 +297,10 @@ def load_tasks(base: Optional[str] = None, only_enabled: bool = False) -> List[D
                     continue
                 seen[dir_key] = d
                 t["_errors"] = errs
+                t["_warnings"] = warns
+                if warns:
+                    print("[case_registry] %s: %s" % (dir_key, "；".join(warns)),
+                          file=sys.stderr)
                 t.setdefault("cwd", d)
                 if only_enabled and (errs or not bool(t.get("enabled", True))):
                     continue
@@ -326,6 +354,11 @@ def as_modules(base: Optional[str] = None) -> List[Dict]:
             "metrics": t.get("metrics") or [],
             "source": "case",
             "_errors": t.get("_errors") or [],
+            # 非致命提示（未登记 section 等）：调度照跑，状态里能看到提示，
+            # 不再因为一个展示用字段把任务停掉。
+            "_warnings": t.get("_warnings") or [],
+            # 拼好的一句提示，给调度日志/看板直接显示，不用各处再 join 一次。
+            "_config_warn": "；".join(t.get("_warnings") or []),
         })
     return mods
 

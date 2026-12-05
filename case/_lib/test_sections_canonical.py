@@ -107,3 +107,32 @@ def test_unknown_section_lands_in_misc_and_empty_task_hidden(tmp_path, monkeypat
     assert weird_panels and weird_panels[0]["label_id"] == "sec_misc"
     assert not any(str(p["id"]).startswith("zz_empty__report")
                    for p in panels.values())         # 没产出 → 不上标签
+
+
+def test_unknown_section_warns_but_does_not_block():
+    """未登记的 section 只提示、不停跑（2026-12-05）。
+
+    之前 section 不在 SECTIONS 里算致命错误，任务被静默停用：一天之内
+    factor_rotation（section=factor）和 dumate_daily_summary（section=misc）
+    先后报「section 非法」，业务侧完全看不出是框架白名单的问题，只能一封封
+    告警地补白名单、发版、再同步到每台机器。板块只决定页面分栏，不该拦执行。
+    """
+    import case_registry as R
+    base = {"key": "zz_typo", "title": "拼错的板块", "cmd": "true", "timeout": 60,
+            "sched": {"mode": "daily", "at": "09:00"}}
+    for vis in ("private", "public"):
+        t = dict(base, section="futeress", visibility=vis)
+        warns = []
+        assert R.validate_task(t, "zz_typo", warns) == [], vis
+        assert warns and "futeress" in warns[0], vis
+        assert "futures" in warns[0]                  # 给出最近邻，拼错能直接看出来
+
+
+def test_public_task_without_section_warns_only():
+    """public 任务漏写 section：同样只提示（会归到「其他」），不拦停。"""
+    import case_registry as R
+    t = {"key": "zz_nosec", "title": "没写板块", "cmd": "true", "timeout": 60,
+         "sched": {"mode": "daily", "at": "09:00"}, "visibility": "public"}
+    warns = []
+    assert R.validate_task(t, "zz_nosec", warns) == []
+    assert warns and "section 留空" in warns[0]
