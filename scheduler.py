@@ -511,6 +511,9 @@ def _case_modules_scan():
                 m["enabled"] = False
                 m["_config_error"] = "；".join(errs)
             _config_alert(m.get("key"), errs)
+            if m.get("_config_warn"):
+                # 非致命：任务照跑，只在日志里留一行，方便回头补 section。
+                log("配置提示 %s：%s" % (m.get("key"), m["_config_warn"]))
             mods.append(m)
         return mods
     except Exception as e:                                  # noqa: BLE001
