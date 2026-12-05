@@ -120,7 +120,7 @@ def test_task_images_go_into_bundle(tmp_path, monkeypatch):
     (task / "task.json").write_text(json.dumps({
         "key": "zz_img_demo", "title": "图片冒烟", "section": "stock"}),
         encoding="utf-8")
-    (task / "out" / "chart.png").write_bytes(PNG)
+    (task / "out" / "chart_20261203.png").write_bytes(PNG)
     monkeypatch.setenv("CASE_EXTRA_DIRS", str(extra))
     monkeypatch.delenv("ASYNC_DASHBOARD_URL", raising=False)
     monkeypatch.setattr(A, "center_stats", lambda *a, **k: (None, "offline"))
@@ -130,13 +130,16 @@ def test_task_images_go_into_bundle(tmp_path, monkeypatch):
     d.bootstrap()
     docs = [x for x in d.bundles.images("sec_stock")
             if str(x.get("name") or "").startswith("zz_img_demo/")]
-    assert docs and docs[0]["name"] == "zz_img_demo/chart.png"
+    # 图按日期目录存：同名的日更图第二天不会覆盖昨天那张（用户要求存一个月）。
+    assert docs and docs[0]["name"] == "zz_img_demo/20261203/chart_20261203.png"
     assert docs[0]["server_id"] == "nas"
     panels = [p for p in d.storage.list(d.NS_PANEL)
-              if p.get("kind") == "image" and p.get("id") == "zz_img_demo__img1"]
+              if p.get("kind") == "image"
+              and p.get("id") == "zz_img_demo__img1__20261203"]
     assert panels and panels[0]["source"] == \
-        "/files/bundles/sec_stock/zz_img_demo/chart.png"
+        "/files/bundles/sec_stock/zz_img_demo/20261203/chart_20261203.png"
     assert panels[0]["meta"].get("pushed") is True
+    assert panels[0]["meta"].get("date") == "2026-12-03"
 
 
 def test_collect_is_single_flight():
@@ -433,3 +436,58 @@ def test_embed_bundles_inlines_bundle(tmp_path):
     assert "srcdoc=" in out and "报告" in out
     assert "/files/bundles/" not in out
     assert "data:image/png;base64," in out
+
+
+def test_dated_image_day_prefers_name_then_mtime(tmp_path):
+    """图片归日：文件名里的日期优先，否则按文件修改时间。"""
+    from datetime import datetime as _dt
+    name_day = tmp_path / "SPD行业旋转轨迹_截至20261124.png"
+    name_day.write_bytes(PNG)
+    ts = _dt(2026, 12, 3, 9, 30).timestamp()
+    os.utime(name_day, (ts, ts))
+    assert A._file_day(str(name_day)) == "2026-11-24"
+    plain = tmp_path / "chart.png"
+    plain.write_bytes(PNG)
+    os.utime(plain, (ts, ts))
+    assert A._file_day(str(plain)) == "2026-12-03"
+    assert A._norm_day("20261203") == "2026-12-03"
+    assert A._norm_day("2026-12-03") == "2026-12-03"
+    assert A._norm_day("bad") == ""
+    # task.json 显式日期优先于文件名日期
+    assert A._output_day(str(name_day), {"data_date": "2026-12-01"}) == "2026-12-01"
+    assert A._output_day(str(name_day), {}) == "2026-11-24"
+
+
+def test_prune_old_panels_keeps_recent_and_undated():
+    """只撤超过保留期的按日窗口；最近的和无日期的旧窗口不动。"""
+    from datetime import datetime as _dt, timedelta as _td
+    old = (_dt.now() - _td(days=40)).strftime("%Y%m%d")
+    new = (_dt.now() - _td(days=1)).strftime("%Y%m%d")
+
+    class _D:
+        machine = "m"
+
+        def __init__(self):
+            self.dropped = []
+            self.deleted = []
+
+        def panels_of(self, tab, scope="all", include_expired=True):
+            return [
+                {"id": "foo__img1__%s" % old, "meta": {"image": "foo/%s/a.png" % old}},
+                {"id": "foo__report__%s" % old, "meta": {}},
+                {"id": "foo__img1__%s" % new, "meta": {"image": "foo/%s/a.png" % new}},
+                {"id": "foo__img1", "meta": {}},
+                {"id": "other__img1__%s" % old, "meta": {}},
+            ]
+
+        def _drop_panel(self, tab, pid):
+            self.dropped.append(pid)
+
+        def delete_image(self, tab, name, machine=""):
+            self.deleted.append(name)
+            return True
+
+    d = _D()
+    A.StockDashboardMixin._prune_old_panels(d, "sec_stock", "foo", 30)
+    assert d.deleted == ["foo/%s/a.png" % old]
+    assert d.dropped == ["foo__report__%s" % old]
