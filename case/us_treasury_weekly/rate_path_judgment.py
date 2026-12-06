@@ -84,8 +84,8 @@ def build_schedule(run_date, fomc_dates, total_bp, n_weighted, n25, n50, first_s
         不足 N 场时按 6-7 周节奏外推兜底。
     """
     future = [d for d in fomc_dates if d > run_date]
-    # 首场是否 50bp：胜出方案文本含"首步 50bp"
-    first50 = "首步 50bp" in first_step and "均可" not in first_step
+    # 首场是否 50bp：胜出方案文本含"首动 50bp ... 更贴"（预期档位口径，非已落地幅度）
+    first50 = ("首动 50bp" in first_step) and ("更贴" in first_step)
 
     def _extend(futs, need):
         """不足时按 6-7 周节奏外推（跨年继续）。"""
@@ -125,7 +125,7 @@ def build_schedule(run_date, fomc_dates, total_bp, n_weighted, n25, n50, first_s
 
     total_simple = int(sum(main_steps))
     if first50:
-        mode = "首步 50bp + 其余 25bp（共 %d 场）" % n_main
+        mode = "首动 50bp + 其余 25bp（共 %d 场，预期档位非已落地）" % n_main
     else:
         mode = "每场 25bp（共 %d 场）" % n_main
 
@@ -133,7 +133,8 @@ def build_schedule(run_date, fomc_dates, total_bp, n_weighted, n25, n50, first_s
         "n25": n25,
         "n50": n50 if n50 > 0 else None,
         "simple_divide": round(total_bp / 25.0, 2),
-        "note": "n25=全25bp场数；n50=首步50bp+后续25bp场数；simple_divide=总空间/25 对照（仅参考）",
+        "note": ("n25=全25bp场数；n50=首动50bp+后续25bp场数；simple_divide=总空间/25 对照，"
+                 "仅参考、不作场数"),
     }
 
     human = None
@@ -159,6 +160,14 @@ def build_schedule(run_date, fomc_dates, total_bp, n_weighted, n25, n50, first_s
     }
 
 
+def _pc(v):
+    """百分比两位小数展示；缺值显示为「—」。"""
+    try:
+        return "%.2f" % float(v)
+    except (TypeError, ValueError):
+        return "—"
+
+
 def analyze(data):
     """data 来自统一数据层 treasury_data_output.json，只做逻辑判断，不再联网。"""
     r = data["rates"]
@@ -180,14 +189,19 @@ def analyze(data):
         # 首步 50bp 方案
         n50, res50, acc50, months50 = weighted_solve(total_bp, step=25.0, first_step=50.0)
         # 步长判定：残差更小方案胜出；若两方案残差接近(差<1.5bp)判"无法区分"
+        # 措辞纪律：这里是「预期档位推断」，不是已落地幅度——已落地幅度另由
+        # realized（目标区间最近一次实际变动）单独给出，两者不得混为一谈。
         if abs(res25 - res50) < 1.5:
-            first_step = "常规 25bp 与首步 50bp 均可（残差接近，无法从价格区分）"
+            first_step = ("预期档位：常规 25bp 与首动 50bp 均可（残差接近，无法从价格区分；"
+                          "均为预期，非已落地幅度）")
             n_weighted, residual = n25, res25
         elif res25 <= res50:
-            first_step = "常规 25bp 节奏（残差 %.1fbp < 50bp 方案 %.1fbp）" % (res25, res50)
+            first_step = ("预期档位：常规 25bp 节奏（残差 %.1fbp < 50bp 方案 %.1fbp；"
+                          "为预期，非已落地幅度）" % (res25, res50))
             n_weighted, residual = n25, res25
         else:
-            first_step = "首步 50bp 更贴（残差 %.1fbp < 25bp 方案 %.1fbp）" % (res50, res25)
+            first_step = ("预期档位：首动 50bp 更贴（残差 %.1fbp < 25bp 方案 %.1fbp；"
+                          "为预期，非已落地幅度）" % (res50, res25))
             n_weighted, residual = n50, res50
     else:
         n25 = n50 = n_weighted = 0
@@ -202,7 +216,7 @@ def analyze(data):
     elif total_bp < 70:
         band = "下次会议%s\"大概率\"（60bp 档位附近）" % direction
     elif total_bp < 95:
-        band = "首动 50bp%s\"大概率场景\"（83bp 档位附近）" % direction
+        band = "预期首动 50bp（%s方向）「大概率场景」（83bp 档位标签，非已落地幅度）" % direction
     else:
         band = "多轮常规节奏路径（%s方向已深度定价，超过 4 次 25bp 当量）" % direction
 
@@ -216,9 +230,34 @@ def analyze(data):
     else:
         position = "—"
 
-    # 触发事件（最近一次已知 FOMC 决策，作为读数上下文）
-    trigger = ("%s FOMC 加息 25bp（%s 方向读数基于此后利率水平）"
-               % (r_date, "加息" if direction == "加息" else "降息"))
+    # 触发事件：以「目标区间最近一次实际变动」+ 真实 FOMC 日历为准，不推定幅度
+    last_change = r.get("r_last_change") or {}
+    fomc_dates = (data.get("fomc") or {}).get("meeting_dates") or []
+    past_meetings = [x for x in fomc_dates if x <= data["run_date"]]
+    last_meeting = max(past_meetings) if past_meetings else None
+    if last_change.get("effective_date") and last_change.get("step_bp") is not None:
+        trigger = ("目标区间最近一次变动：%s 起 %+.1fbp（%s–%s%% → %s–%s%%），此后未再调整"
+                   % (last_change["effective_date"], last_change["step_bp"],
+                      _pc(last_change.get("from_lo")), _pc(last_change.get("from_up")),
+                      _pc(last_change.get("to_lo")), _pc(last_change.get("to_up"))))
+    else:
+        trigger = ("现行目标区间 %s–%s%%（数据日 %s）；最近一次变动幅度未取自数据层，不作推定"
+                   % (_pc(r_lo), _pc(r_up), r_date))
+    if last_meeting:
+        trigger += "；最近一次 FOMC 会议 %s" % last_meeting
+
+    # 数据新鲜度：Y2 数据日不应早于利率数据日，否则总空间会滞后
+    freshness = {"gap_days": None, "warn": False, "note": ""}
+    try:
+        gap_days = (date.fromisoformat(str(r_date)) - date.fromisoformat(str(y2_date))).days
+        freshness["gap_days"] = gap_days
+        if gap_days > 5:
+            freshness["warn"] = True
+            freshness["note"] = ("Y2 数据日 %s 早于目标区间数据日 %s（差 %d 天），"
+                                 "总空间与场数可能滞后，需核对 Y2 是否为最新收盘"
+                                 % (y2_date, r_date, gap_days))
+    except (TypeError, ValueError):
+        freshness["note"] = "日期格式无法解析，未做新鲜度校验"
 
     # 置信度
     if total_bp > 0 and residual <= 3.0 and n_weighted <= 8:
@@ -244,12 +283,17 @@ def analyze(data):
         "r_up": r_up, "r_lo": r_lo, "r_mid": r_mid, "y2": y2,
         "direction": direction, "total_bp": total_bp,
         "simple_n": simple_n,
+        "meeting_count": n_weighted,
+        "meeting_count_note": ("场数按时间加权反解 = %d 场（每场 25bp）；简单除法 %.2f 次仅为对照，不作场数"
+                               % (n_weighted, simple_n)),
         "weighted_n": n_weighted, "weighted_residual_bp": round(residual, 2),
         "n25": n25, "n50": n50,
         "first_step": first_step,
         "band": band,
         "position": position,
         "trigger": trigger,
+        "realized": last_change or None,
+        "freshness": freshness,
         "confidence": conf,
         "schedule": schedule,
         "discipline": [
@@ -273,6 +317,10 @@ def render(d):
     lines.append("简单除法(对照): %.2f 次 | 加权反解: %d 次 (残差 %.2fbp)"
                  % (d["simple_n"], d["weighted_n"], d["weighted_residual_bp"]))
     lines.append("步长判定: %s" % d["first_step"])
+    lines.append("场数口径: %s" % d.get("meeting_count_note", "—"))
+    lines.append("已落地变动: %s" % (d.get("realized") or "未取自数据层（不作推定）"))
+    if (d.get("freshness") or {}).get("warn"):
+        lines.append("[警告] 数据新鲜度: %s" % d["freshness"]["note"])
     lines.append("定性档位: %s" % d["band"])
     lines.append("路径位置: %s" % d["position"])
     lines.append("触发事件: %s" % d["trigger"])

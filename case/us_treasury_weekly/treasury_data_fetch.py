@@ -459,6 +459,35 @@ def _edb_latest(series_id, db=None):
     return None
 
 
+def _edb_last_change(series_id, db=None):
+    """EDB 中该序列最近一次「值发生变化」的生效日与变动前后值。
+
+    返回 (effective_date, from_value, to_value)；取不到或从未变过返回 None。
+    用途：报告不能把「数据日」当成 FOMC 加息日、更不能默认幅度是 25bp，
+    已落地幅度必须从目标区间序列自身的台阶变化里取。
+    """
+    db = db or _edb_db_path()
+    if not db:
+        return None
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=10)
+        try:
+            rows = con.execute(
+                "SELECT date, value FROM edb_points WHERE series_id=? "
+                "AND value IS NOT NULL ORDER BY date", (series_id,)).fetchall()
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        return None
+    prev_val, last = None, None
+    for d, v in rows:
+        v = float(v)
+        if prev_val is not None and v != prev_val:
+            last = (str(d), prev_val, v)
+        prev_val = v
+    return last
+
+
 def _nyfed_target_range(timeout=20):
     """纽约联储官方 API 取联邦基金目标区间 (date, upper, lower)。
 
@@ -504,11 +533,27 @@ def fetch_rates():
         except RuntimeError:
             pass
 
+    # 已落地幅度：取自目标区间序列自身的台阶变化（仅 EDB 可用时），
+    # 不用「数据日」或方向推定幅度——报告里的「首动 50bp」只是预期档位。
+    r_last_change = None
+    if r_src and r_src.startswith("data_hub"):
+        ch_u = _edb_last_change("US.FED.TARGET.UPPER")
+        ch_l = _edb_last_change("US.FED.TARGET.LOWER")
+        if ch_u and ch_l:
+            r_last_change = {
+                "effective_date": ch_u[0],
+                "from_up": ch_u[1], "to_up": ch_u[2],
+                "from_lo": ch_l[1], "to_lo": ch_l[2],
+                "step_bp": round((ch_u[2] - ch_u[1]) * 100.0, 1),
+                "source": r_src,
+            }
+
     if r_src is not None:
         # 成功拿到就落本地缓存，下次源站全挂时还能降级
         try:
             with open(RATES_CACHE, "w", encoding="utf-8") as fp:
                 json.dump({"r_date": r_date, "r_up": r_up, "r_lo": r_lo,
+                           "r_last_change": r_last_change,
                            "source": r_src}, fp, ensure_ascii=False)
         except OSError:
             pass
@@ -518,6 +563,7 @@ def fetch_rates():
         with open(RATES_CACHE, encoding="utf-8") as fp:
             c = json.load(fp)
         r_date, r_up, r_lo = c["r_date"], c["r_up"], c["r_lo"]
+        r_last_change = c.get("r_last_change")
         r_src = "本地缓存（%s）" % (c.get("source") or "历史值")
 
     # ---- Y2：两年美债 ----
@@ -541,6 +587,7 @@ def fetch_rates():
         "r_date": r_date, "r_up": r_up, "r_lo": r_lo,
         "r_mid": round((r_up + r_lo) / 2.0, 4),
         "r_source": r_src,
+        "r_last_change": r_last_change,
         "y2_date": y2_date, "y2": y2, "y2_source": y2_src,
     }
 
