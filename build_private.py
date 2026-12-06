@@ -62,7 +62,8 @@ UNSORTED = "unsorted"
 # 显示层只认那一份，不再逐个适配各家的杂 json。
 PICK_SEC = "watch"
 SECTION_ORDER = ("stock", "watch", "futures", "realestate", "macro", "fiscal",
-                 "liquidity", "factor", "bond", "option", "risk", "modules", UNSORTED)
+                 "liquidity", "factor", "bond", "option", "risk", "asset_alloc",
+                 "modules", UNSORTED)
 # 板块别名只维护一份，在 case/_lib/case_registry.py 的 SECTION_ALIAS，
 # 这里不再平行维护（credit/credit_spread→bond、macro_watch→macro 都在那边）。
 # sections.json 里没有的板块（未归类）在本页的标题
@@ -81,6 +82,10 @@ EXTRA_SECTIONS = {
     # precious_dashboard.SECTION_TITLES 的「财政政策」保持一致。
     "fiscal": {"num": "—", "title": "财政政策",
                "sub": "财政两本账 · 地方债 · 宏观审慎简报"},
+    # 资产配置：2026-12-06 起单列（anchor_daily 数据库化改造）。
+    # 数据来自 data_hub 统一库（metric_points 的 anchor.* 行），图来自任务 out/*.png。
+    "asset_alloc": {"num": "—", "title": "资产配置",
+                    "sub": "Anchor 多资产权重 · 因子与风控状态 · 净值与仓位图"},
     UNSORTED: {"num": "—", "title": "未分板块",
                "sub": "私有仓里没写 section / section_domain 的任务，先按原样列出"},
 }

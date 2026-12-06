@@ -26,7 +26,7 @@ ROOT = os.path.dirname(CASE_DIR)
 
 SECTIONS = ("stock", "watch", "pick", "futures", "realestate", "macro",
             "fiscal", "liquidity", "bond", "option", "risk", "modules",
-            "macro_bond", "factor", "misc")
+            "macro_bond", "factor", "asset_alloc", "misc")
 # fiscal=财政政策：2026-12-05 财政政策单列（precious-task #288 地方债、#289 宏观审慎
 # 简报）之后，看板侧 precious_dashboard.SECTION_TITLES 已有「财政政策」tab，但这里的
 # 白名单没跟上，任务照跑、日志每次多一条「section 未登记」warning。
