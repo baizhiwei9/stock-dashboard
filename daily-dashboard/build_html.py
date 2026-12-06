@@ -953,6 +953,109 @@ def _etf_fund_db():
     return ""
 
 
+# ── 宽基ETF · 按指数汇总的近 20/60 日净申赎趋势 ────────────────────
+# 2026-12-07 大佬要求：「每个指数近 20 日或者最好近 60 日的流入流出，
+# 就按指数来分，我要看出它的趋势来。」
+# 数据来自 etf_fund_watch 任务的 flow_daily 表（每天从 DataHub etf_net_flow 同步一次）。
+
+def _flow_spark(vals, w=210, h=36, pad=2):
+    """近 N 日净申赎的**累计**曲线（内联 SVG，零依赖）。
+
+    画累计而不是单日：单日柱上下乱跳看不出趋势；累计线一路向上就是这段
+    时间资金持续在进，掉头向下就是转为流出，斜率就是速度。
+    """
+    if not vals:
+        return "—"
+    cum, acc = [], 0.0
+    for v in vals:
+        acc += v
+        cum.append(acc)
+    lo = min(cum + [0.0])
+    hi = max(cum + [0.0])
+    rng = (hi - lo) or 1.0
+    n = len(cum)
+    step = (w - 2 * pad) / max(n - 1, 1)
+    xs = [pad + i * step for i in range(n)]
+
+    def y(v):
+        return h - pad - (v - lo) / rng * (h - 2 * pad)
+
+    y0 = y(0.0)
+    pts = " ".join("%.1f,%.1f" % (x, y(v)) for x, v in zip(xs, cum))
+    area = "%.1f,%.1f " % (xs[0], y0) + pts + " %.1f,%.1f" % (xs[-1], y0)
+    # A 股口径：净流入红、净流出绿（跟 .c-red / .c-green 一致）
+    col = "var(--red)" if cum[-1] > 0 else ("var(--green)" if cum[-1] < 0 else "var(--tx2)")
+    return ('<svg viewBox="0 0 %d %d" width="%d" height="%d" preserveAspectRatio="none" '
+            'style="vertical-align:middle">'
+            '<polygon points="%s" fill="%s" opacity=".14"/>'
+            '<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="var(--tx3)" '
+            'stroke-width=".7" stroke-dasharray="2 2"/>'
+            '<polyline points="%s" fill="none" stroke="%s" stroke-width="1.4" '
+            'stroke-linejoin="round" stroke-linecap="round"/>'
+            '<circle cx="%.1f" cy="%.1f" r="1.7" fill="%s"/></svg>'
+            % (w, h, w, h, area, col, pad, y0, w - pad, y0, pts, col,
+               xs[-1], y(cum[-1]), col))
+
+
+def _flow_rhythm(s5, s20):
+    """用「20 日累计方向 + 最近 5 日方向」给一句节奏判断。"""
+    if s20 is None:
+        return "—"
+    if s5 is None:
+        return colored("净流入" if s20 > 0 else "净流出", "c-red" if s20 > 0 else "c-green")
+    if s20 > 0 and s5 > 0:
+        return colored("持续流入", "c-red")
+    if s20 > 0 and s5 <= 0:
+        return colored("流入放缓", "c-amber")
+    if s20 < 0 and s5 < 0:
+        return colored("持续流出", "c-green")
+    if s20 < 0 and s5 >= 0:
+        return colored("流出收窄", "c-amber")
+    return colored("震荡", "")
+
+
+def _etf_flow_trend_table(flow_rows):
+    """按宽基指数汇总的近 5/20/60 日净申赎 + 20 日累计曲线。"""
+    if not flow_rows:
+        return ""
+    by = {}
+    for r in flow_rows:
+        by.setdefault(str(r["index_name"]), []).append(
+            (str(r["trade_date"]), float(r["net_flow_yi"] or 0.0)))
+    items = []
+    for name, ser in by.items():
+        ser.sort()
+        vals = [v for _, v in ser]
+        items.append({
+            "name": name, "n": len(vals),
+            "s5": sum(vals[-5:]) if len(vals) >= 5 else None,
+            "s20": sum(vals[-20:]) if len(vals) >= 20 else None,
+            "s60": sum(vals[-60:]) if len(vals) >= 60 else None,
+            "last20": vals[-20:], "last60": vals[-60:],
+            "last_date": ser[-1][0],
+        })
+    items.sort(key=lambda x: -abs(x["s20"] or 0))
+    rows = []
+    for it in items:
+        rows.append([
+            esc(it["name"]),
+            colored(fnum(it["s5"], 1, True), cls_of(it["s5"])),
+            colored(fnum(it["s20"], 1, True), cls_of(it["s20"])),
+            colored(fnum(it["s60"], 1, True), cls_of(it["s60"])),
+            _flow_spark(it["last20"], w=150, h=34),
+            _flow_spark(it["last60"], w=190, h=34),
+            _flow_rhythm(it["s5"], it["s20"]),
+        ])
+    asof = max(it["last_date"] for it in items)
+    if len(asof) == 8 and asof.isdigit():
+        asof = "%s-%s-%s" % (asof[:4], asof[4:6], asof[6:])
+    return table("按指数汇总 · 净申赎趋势（亿元，样本 %d 个交易日，截至 %s）"
+                 % (items[0]["n"], asof),
+                 ["宽基指数", "近 5 日", "近 20 日", "近 60 日",
+                  "20 日累计", "60 日累计", "节奏"],
+                 rows, numcols=(1, 2, 3))
+
+
 def build_etf_fund():
     """宽基 ETF 资金跟踪：最新一轮快照 + 判定。
 
@@ -974,6 +1077,13 @@ def build_etf_fund():
             return "", "", block(title, '<p class="note">库是空的，等 etf_fund_watch 首轮落库。</p>')
         rows = con.execute("SELECT * FROM snapshot WHERE ts=? ORDER BY amount_yi DESC",
                            (j["ts"],)).fetchall()
+        # 2026-12-07：日度趋势表（按宽基指数汇总的净申赎），任务侧每天同步一次
+        try:
+            flow_rows = con.execute(
+                "SELECT trade_date, index_name, net_flow_yi FROM flow_daily "
+                "ORDER BY trade_date").fetchall()
+        except Exception:                                    # noqa: BLE001
+            flow_rows = []          # 老库还没这张表 → 趋势表整块不渲染
         con.close()
     except Exception as e:                                   # noqa: BLE001
         return "", "", block(title, '<p class="note">读库失败：%s</p>' % esc(str(e)))
@@ -1017,8 +1127,11 @@ def build_etf_fund():
     hint = ("主动净买入 = (外盘−内盘)/(外盘+内盘)×成交额，属二级市场逐笔方向推算，"
             "不是资金净流入或申赎；份额为交易所官方披露（T+1），净申赎市值 ≈ 份额变化 × 现价；"
             "核心池是主力宽基 ETF 人工配置，非汇金当前持仓名单；"
-            "倍数 = 成交额 ÷ (20 日均额 × 已走交易分钟比例)。")
-    return kp, "", block(title, tb, hint)
+            "倍数 = 成交额 ÷ (20 日均额 × 已走交易分钟比例)。"
+            "下方趋势把跟踪同一指数的所有 ETF 当日净申赎相加，份额 T+1 披露故比行情晚一天；"
+            "20 日 / 60 日累计走势向上=这段时间持续净流入，掉头向下=转为净流出，斜率即速度。")
+    trend = _etf_flow_trend_table(flow_rows)
+    return kp, "", block(title, tb + trend, hint)
 
 
 # ---------------------------------------------------------------- 组装
