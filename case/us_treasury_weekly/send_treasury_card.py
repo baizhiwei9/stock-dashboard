@@ -352,10 +352,26 @@ def _maturity_block(d):
 def _rate_block(d):
     """② 加息/降息路径判断（每周）：方向、幅度、大约几月。"""
     pts = []
-    pts.append("方向 **%s**，总空间 **%.1fbp**；时间加权反解 **约 %d 次 × 25bp**（残差 %.1fbp，简单除法 %.2f 次仅作对照）"
+
+    def _pct(v):
+        try:
+            return "%.2f" % float(v)
+        except (TypeError, ValueError):
+            return "—"
+
+    pts.append("方向 **%s**，总空间 **%.1fbp**；时间加权反解 **约 %d 场 × 25bp**（残差 %.1fbp；简单除法 %.2f 次仅为对照，不作场数）"
                % (d["direction"], d["total_bp"], d["weighted_n"], d["weighted_residual_bp"], d["simple_n"]))
-    pts.append("%s" % d["first_step"])
+    z = d.get("realized") or {}
+    if z.get("effective_date") and z.get("step_bp") is not None:
+        pts.append("最近一次**已落地**变动：**%s 起 %+.1fbp**（%s–%s%% → %s–%s%%），此后未再调整"
+                   % (z["effective_date"], z["step_bp"],
+                      _pct(z.get("from_lo")), _pct(z.get("from_up")),
+                      _pct(z.get("to_lo")), _pct(z.get("to_up"))))
+    pts.append("%s（以下均为**预期档位**，不是已落地幅度）" % d["first_step"])
     pts.append("%s；%s；置信度 %s" % (d["band"], d["position"], d["confidence"]))
+    fw = d.get("freshness") or {}
+    if fw.get("warn"):
+        pts.append("⚠ 数据新鲜度：%s" % fw.get("note"))
 
     # 未来路径时间点（FOMC 日历映射）：大约几月、每步多少、累计到多少
     sc = d.get("schedule")
