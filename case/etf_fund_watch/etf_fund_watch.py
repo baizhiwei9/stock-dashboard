@@ -252,7 +252,15 @@ CREATE TABLE IF NOT EXISTS judge(
   ts TEXT PRIMARY KEY, trade_date TEXT, verdict TEXT,
   core_amount_yi REAL, core_active_yi REAL, core_ratio REAL,
   n_total INTEGER, n_core INTEGER, n_active INTEGER, source TEXT);
+-- 2026-12-07 大佬要求：卡片要能看出「每个宽基指数近 20 / 60 日的流入流出趋势」。
+-- snapshot / judge 是盘中每轮快照（一天 6 条），粒度太细且历史只有几天，
+-- 看趋势要的是「每个交易日 × 每个指数」一行，所以单独一张日度表。
+-- 口径：净申赎 = 份额变化 × 当日收盘价（份额为交易所 T+1 官方披露）。
+CREATE TABLE IF NOT EXISTS flow_daily(
+  trade_date TEXT, index_name TEXT, n INTEGER, net_flow_yi REAL, updated_at TEXT,
+  PRIMARY KEY(trade_date, index_name));
 CREATE INDEX IF NOT EXISTS idx_snap_code ON snapshot(code, ts);
+CREATE INDEX IF NOT EXISTS idx_flow_idx ON flow_daily(index_name, trade_date);
 """
 
 SNAP_COLS = ["ts", "trade_date", "code", "name", "index_name", "price", "pct",
@@ -272,6 +280,61 @@ def _ensure_schema(con) -> None:
             print("[warn] %s 表结构过期（缺 %s），重建" % (t, ",".join(set(cols) - set(have))))
             con.execute("DROP TABLE %s" % t)
     con.executescript(SCHEMA)
+
+
+# ── 日度趋势：按宽基指数汇总的净申赎（近 20 / 60 日） ──────────────
+FLOW_SYNC_MARK = os.path.join(CACHE_DIR, "flow_daily_sync.json")
+FLOW_LOOKBACK = 65          # 交易日窗口，覆盖 60 日还留 5 天余量
+
+
+def sync_flow_daily(con, force: bool = False) -> dict:
+    """把「按宽基指数汇总的日度净申赎」增量落 flow_daily 表。
+
+    数据源：data_hub.collectors.misc.etf_net_flow.get_etf_net_flow
+            （份额走交易所 T+1 官方披露，净申赎 = 份额变化 × 当日收盘价）。
+
+    为什么不当场算进 snapshot：趋势看的是「每个交易日一行」的历史序列，
+    和盘中快照（一天 6 条）粒度不同；而且份额是 T+1 的，盘中反复拉
+    65 个交易日只会白等约 50 秒。所以每天最多同步一次。
+    """
+    today = datetime.now().strftime("%Y%m%d")
+    mark = _load_json(FLOW_SYNC_MARK)
+    if not force and mark.get("asof") == today:
+        return {"ok": True, "skipped": True, "data_asof": mark.get("data_asof")}
+    try:
+        from data_hub.collectors.misc.etf_net_flow import get_etf_net_flow
+        # 自己带 codes 和「指数 → ETF」映射，而不是用现成的 aggregate_etf_net_flow：
+        # 后者的 index_name 只认 data_hub 内置的五大宽基，本任务的池子里还有
+        # 上证50 / 创业板50，走内置口径会漏两个指数、跟上面的明细表对不上。
+        code2idx = {ts_code_of(p["code"]): p["index"] for p in POOL}
+        df = get_etf_net_flow(codes=list(code2idx), lookback_days=FLOW_LOOKBACK)
+        if df is None or not len(df):
+            print("[warn] 指数级净申赎汇总为空，flow_daily 本轮不更新")
+            return {"ok": False, "reason": "empty"}
+        df = df.copy()
+        df["index_name"] = df["ts_code"].astype(str).map(code2idx)
+        df = df[df["index_name"].notna()]
+        g = df.groupby(["trade_date", "index_name"]).agg(
+            n=("ts_code", "nunique"), net_flow_yi=("net_flow_yi", "sum")).reset_index()
+        if not len(g):
+            print("[warn] 指数映射后无数据，flow_daily 本轮不更新")
+            return {"ok": False, "reason": "empty"}
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        recs = [(str(r.trade_date), str(r.index_name), int(r.n),
+                 round(float(r.net_flow_yi), 4), now) for r in g.itertuples(index=False)]
+        con.executemany(
+            "INSERT OR REPLACE INTO flow_daily"
+            "(trade_date, index_name, n, net_flow_yi, updated_at) VALUES(?,?,?,?,?)",
+            recs)
+        con.commit()
+        asof = max(r[0] for r in recs)
+        _save_json(FLOW_SYNC_MARK, {"asof": today, "data_asof": asof, "rows": len(recs)})
+        print("[flow_daily] 同步 %d 行（%d 个交易日 × %d 个指数），最新交易日 %s" % (
+            len(recs), len({r[0] for r in recs}), len({r[1] for r in recs}), asof))
+        return {"ok": True, "rows": len(recs), "data_asof": asof}
+    except Exception as e:                                   # noqa: BLE001
+        print("[warn] flow_daily 同步失败：%s" % str(e)[:160])
+        return {"ok": False, "reason": str(e)[:160]}
 
 
 def save(rows: list[dict], j: dict, progress: float, ts: str, source: str) -> None:
@@ -413,6 +476,17 @@ def run(probe: bool = False, email_on: bool = False, publish_on: bool = False) -
     j = judge(rows, progress)
     ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     save(rows, j, progress, ts, source)
+
+    # 日度趋势表：失败不影响本轮快照（趋势是附加信息，主判定照常）
+    try:
+        _con = sqlite3.connect(DB_PATH)
+        try:
+            _ensure_schema(_con)
+            sync_flow_daily(_con)
+        finally:
+            _con.close()
+    except Exception as e:                                   # noqa: BLE001
+        print("[warn] flow_daily 落库失败：%s" % str(e)[:120])
 
     payload = {"ts": ts, "progress": round(progress, 4), "judge": j,
                "source": source, "stale": stale, "missed": missed,
