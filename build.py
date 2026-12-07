@@ -71,6 +71,14 @@ BOND_KEYS = ["bond.govt_3m", "bond.govt_6m", "bond.govt_1y", "bond.govt_3y",
              "bond.mmf_7d_p25", "bond.mmf_7d_p75", "bond.wealth_gap"]
 
 # 期权 / 波动率（各标的）
+# 中线任务按指数落库的 GEX / 期权偏斜（「期权」栏逐指数对比用）
+# 2026-12-07：之前只装了 midline.gex_alert 一个汇总文本，各指数的净 GEX / Flip
+# 从来没进 latest → 页面上 GEX 那一栏自然全是空。这里补进白名单。
+MIDLINE_IDX_KEYS = ["midline.gex_net_yi", "midline.gex_flip",
+                    "midline.gex_dist_flip_pct", "midline.gex_risk_label",
+                    "midline.atm_iv", "midline.iv_skew", "midline.cboe_skew",
+                    "midline.vol_pcr", "midline.oi_pcr", "midline.amt_pcr"]
+
 OPTION_KEYS = ["option.atm_iv", "option.iv_skew", "option.pcr_oi",
                "option.pcr_vol", "option.vix"]
 VOL_KEYS = ["vol.atm_iv", "vol.iv_pctile", "vol.direction",
@@ -229,6 +237,8 @@ def load_all(asof: Optional[str] = None) -> Tuple[Dict, Dict, Optional[str]]:
     # 期权 / 波动率 / 顶底：按标的 + 虚拟标的（空串）
     _o = read_latest(OPTION_KEYS + VOL_KEYS, OPT_IDS, asof=asof)
     _o.update(read_latest(["vol.surface_risk_count"], ["CN.STOCK"], asof=asof))
+    # 中线 GEX / 期权偏斜：按指数落库（2026-12-07 补装，期权栏逐指数对比用）
+    _o.update(read_latest(MIDLINE_IDX_KEYS, OPT_IDS, asof=asof))
     latest.update(_o)
 
     # 风险 / 结构 / 风格 / 中线
@@ -285,6 +295,30 @@ def load_all(asof: Optional[str] = None) -> Tuple[Dict, Dict, Optional[str]]:
     for k in ("bond.govt_10y", "bond.spread_10y1y", "bond.corp_spread_3y",
               "bond.cd_aaa_1y"):
         series[(k, BOND_SEC)] = read_series(k, BOND_SEC)
+
+    # 中线 GEX 逐指数时序（2026-12-07：主人要 Flip / GEX 每个指数的趋势图，
+    # 至少一个月。Flip 从 2026-10-30 才落库，已从历史 JSON 回灌补齐）
+    for _s in OPT_IDS:
+        for _k in ("midline.gex_net_yi", "midline.gex_flip",
+                   "midline.gex_dist_flip_pct"):
+            try:
+                series[(_k, _s)] = _gex_trim(read_series(_k, _s))
+            except Exception:                              # noqa: BLE001
+                series[(_k, _s)] = []
+        series[("midline.gex_spot", _s)] = _gex_spot_rows(
+            series[("midline.gex_flip", _s)],
+            series[("midline.gex_dist_flip_pct", _s)])
+
+    # 偏度 / 平值 IV 逐指数时序（2026-12-08：主人要「某个指数的偏度也能看趋势」）
+    # 原来偏度只有沪深300 一条 option.iv_skew：15 个点、滞后 3 天、量纲还是小数，
+    # 换个指数就没图。中线任务按指数落 midline.iv_skew / midline.atm_iv，
+    # 5 个指数 50+ 天、当天到位、量纲统一（IV 百分点），所以这里切中线口径。
+    for _s in OPT_IDS:
+        for _k in ("midline.iv_skew", "midline.atm_iv", "midline.cboe_skew"):
+            try:
+                series[(_k, _s)] = _gex_trim(read_series(_k, _s))
+            except Exception:                              # noqa: BLE001
+                series[(_k, _s)] = []
 
     # 期权 / 风险 图表时序
     for k, s in (("option.vix", "000300.SH"), ("option.iv_skew", "000300.SH"),
@@ -749,6 +783,65 @@ def _n_valid(series_rows) -> int:
     """有效点位数（quality=ok 且有数值）——与 chart_payload 的判定保持一致。"""
     return sum(1 for r in (series_rows or [])
                if r.get("quality") == "ok" and r.get("value_num") is not None)
+
+
+GEX_FLIP_ALERT = 1.2      # 距 Flip% 告警阈值，与任务侧 FLIP_ALERT_THRESHOLD 对齐
+
+
+def _gex_trim(rows, gap_days: int = 20) -> List[Dict]:
+    """剔除孤点：与前后相邻点都隔了 gap_days 以上的零星点。
+
+    Net GEX 从 2026-07-16 开始落库，但 07-16 之后直到 09-01 是空的，回灌后
+    序列开头就挂着这么一个孤点。留在趋势图里横轴会被压扁，看着像连续其实是
+    断档，所以两头都远于 gap_days 的点直接不画。
+    """
+    from datetime import date as _dt_cls
+
+    def _pd(s):
+        t = str(s or "").replace("-", "")[:8]      # obs_date 可能是 2026-10-30 或 20261030
+        try:
+            return _dt_cls(int(t[:4]), int(t[4:6]), int(t[6:8]))
+        except (TypeError, ValueError):
+            return None
+
+    pts = [r for r in (rows or []) if _pd(r.get("obs_date") or "")]
+    if len(pts) < 2:
+        return pts
+    keep = []
+    for i, r in enumerate(pts):
+        cur = _pd(r["obs_date"])
+        prev_gap = (cur - _pd(pts[i - 1]["obs_date"])).days if i > 0 else 10 ** 6
+        next_gap = ((_pd(pts[i + 1]["obs_date"]) - cur).days
+                    if i + 1 < len(pts) else 10 ** 6)
+        if prev_gap > gap_days and next_gap > gap_days:
+            continue
+        keep.append(r)
+    return keep
+
+
+def _gex_spot_rows(flip_rows, dist_rows) -> List[Dict]:
+    """标的价格序列：spot = Flip ÷ (1 + 距Flip%)，逐日对齐 flip 的日期。
+
+    指标仓只落 flip_point / dist_flip_pct，没有单独的标的价格；两者都是任务侧
+    同一天算出来的，反推出来的现价与 JSON 的 spot_price 逐位一致
+    （4.1278 / 1.016 = 4.063）。这里以 flip 的 obs_date 为基准对齐，
+    保证趋势图里价格线和 Flip 线横轴完全同源，能直接比高低。
+    """
+    dm = {r.get("obs_date"): r.get("value_num") for r in (dist_rows or [])
+          if r.get("quality") == "ok" and r.get("value_num") is not None}
+    out: List[Dict] = []
+    for r in (flip_rows or []):
+        if r.get("quality") != "ok" or r.get("value_num") is None:
+            continue
+        d = dm.get(r.get("obs_date"))
+        if d is None:
+            continue
+        try:
+            sp = float(r["value_num"]) / (1.0 + float(d) / 100.0)
+        except (TypeError, ValueError, ZeroDivisionError):
+            continue
+        out.append({"obs_date": r["obs_date"], "value_num": sp, "quality": "ok"})
+    return out
 
 
 def chart_block(cid: str, series_rows: List[Dict], field: str = "value_num") -> str:
@@ -1241,6 +1334,23 @@ color:#c8d2e0;white-space:normal}
 .opt-tab td{text-align:right;padding:6px 8px;border-bottom:1px solid #1b222b;color:#c8d2e0;white-space:nowrap}
 .opt-tab td.nm{color:#e6edf6;font-weight:500}
 .opt-tab tbody tr:last-child td{border-bottom:0}
+.gex-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:12px}
+.gex-card{background:#101720;border:1px solid #232b36;border-radius:10px;padding:10px 12px}
+.gex-card h5{margin:0 0 7px;font-size:13.5px;font-weight:600;color:#e6edf6;
+  display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.gex-card h5 code{font-size:11px;color:#7c8798;font-weight:400}
+.gex-tab td{padding:4px 6px;font-size:12.5px}
+.gex-tab td.nm{color:#8a94a6;font-weight:400;white-space:nowrap}
+.gex-trend-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:12px}
+.gex-tc{background:#101720;border:1px solid #232b36;border-radius:10px;padding:10px 12px}
+.gex-tc h5{margin:0 0 4px;font-size:13.5px;font-weight:600;color:#e6edf6;
+  display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.gex-tc h5 code{font-size:11px;color:#7c8798;font-weight:400}
+.gex-ch{margin-top:6px}
+.gex-ch-t{font-size:11.5px;color:#8a94a6;margin-bottom:2px}
+.gex-ch-t i{font-style:normal;color:#5b6b82;margin-left:6px;font-size:11px}
+.gex-ch-t em{font-style:normal;color:#8a7a4a;margin-left:6px;font-size:10.5px}
+.gex-chart{height:auto}
 .dash{color:#3d4652}
 .ok{color:var(--down)} .todo{color:#7a6a3a}
 .mid{color:var(--mid)}
@@ -1687,6 +1797,14 @@ JS_CORE = r"""
       svg.appendChild(el("line",{x1:P.l,x2:W-P.r,y1:Y(0),y2:Y(0),
         stroke:"#3a4658","stroke-width":1,"stroke-dasharray":"3 3"}));
     }
+    // 阈值区间带（2026-12-07：主人要图上看得到报警范围）
+    (cfg.bands||[]).forEach(function(b){
+      var top=Y(Math.min(b.hi,hi)),bot=Y(Math.max(b.lo,lo));
+      if(bot-top>0.5){
+        svg.appendChild(el("rect",{x:P.l,y:top,width:iw,height:bot-top,
+          fill:b.color,opacity:(b.opacity!==undefined?b.opacity:0.13)}));
+      }
+    });
     var step=Math.max(1,Math.ceil(labels.length/5));
     for(var i=0;i<labels.length;i+=step){
       var xt=el("text",{x:X(i),y:H-6,"text-anchor":i===0?"start":
@@ -1700,8 +1818,25 @@ JS_CORE = r"""
       s.values.forEach(function(v,i){
         if(v===null||v===undefined||isNaN(v)){open=false;return;}
         d+=(open?"L":"M")+X(i).toFixed(1)+" "+Y(v).toFixed(1)+" ";open=true;});
-      if(d){svg.appendChild(el("path",{d:d,fill:"none",stroke:s.color,
-        "stroke-width":1.7,"stroke-linejoin":"round","stroke-linecap":"round"}));}
+      if(d){
+        var pa={d:d,fill:"none",stroke:s.color,
+          "stroke-width":(s.width||1.7),"stroke-linejoin":"round","stroke-linecap":"round"};
+        if(s.dash){pa["stroke-dasharray"]=s.dash;}
+        svg.appendChild(el("path",pa));
+      }
+    });
+    // 水平阈值线（报警位）
+    (cfg.hlines||[]).forEach(function(h){
+      if(h.y===undefined||h.y===null||h.y<lo||h.y>hi)return;
+      var hy=Y(h.y);
+      svg.appendChild(el("line",{x1:P.l,x2:W-P.r,y1:hy,y2:hy,
+        stroke:(h.color||"#e0a33e"),"stroke-width":1,"stroke-dasharray":"4 3",opacity:"0.8"}));
+      if(h.label){
+        var lt=el("text",{x:W-P.r-2,y:hy-3,"text-anchor":"end",
+          fill:(h.color||"#e0a33e"),"font-size":9.5,
+          "font-family":"ui-monospace,monospace",opacity:"0.85"});
+        lt.textContent=h.label;svg.appendChild(lt);
+      }
     });
     var hov=el("g",{opacity:"0"});
     var vline=el("line",{y1:P.t,y2:P.t+ih,stroke:"#5b6b82","stroke-width":1,
@@ -1709,6 +1844,7 @@ JS_CORE = r"""
     hov.appendChild(vline);
     var dots=series.map(function(s){
       var c=el("circle",{r:3,fill:s.color,stroke:"#0b0e14","stroke-width":1.2});
+      if(s.ghost){c.setAttribute("opacity","0");}
       hov.appendChild(c);return c;});
     svg.appendChild(hov);
     var hit=el("rect",{x:P.l,y:P.t,width:iw,height:ih,fill:"transparent",
@@ -1724,6 +1860,7 @@ JS_CORE = r"""
       vline.setAttribute("x1",X(i));vline.setAttribute("x2",X(i));
       var rows="";
       series.forEach(function(s,j){
+        if(s.ghost){return;}
         var v=s.values[i];
         var has=(v!==null&&v!==undefined&&!isNaN(v));
         dots[j].setAttribute("opacity",has?"1":"0");
@@ -3032,37 +3169,150 @@ def render_option_section(latest: Dict, series: Dict,
     if not any_val(latest, pairs):
         return "", []        # 整块无数据 → 不渲染
 
-    # ── 逐标的明细表 ──
-    # 列过滤：所有标的都空的列直接不显示（主人 2026-11-25：没数据就不显示）
-    live_cols = [c for c in cols
-                 if any(v(latest, c[1], s) is not None for s in OPT_IDS)]
-    # 行过滤：这一行所有列都空、曲面状态也空 → 整行不显示
-    live_rows = [s for s in OPT_IDS
-                 if any(v(latest, k, s) is not None for _n, k, _d, _u in live_cols)
-                 or v(latest, "vol.surface_state", s) is not None
-                 or bool(t(latest, "vol.surface_state", s))]
-    head = "".join("<th>%s</th>" % n for n, _k, _d, _u in live_cols)
-    rows = []
-    for s in live_rows:
-        cells = []
-        for _n, k, d, u in live_cols:
-            _vv = v(latest, k, s)
-            # 这个标的天然没有这项（比如中证2000 没有对应期权品种）→ 用 —，不摆 NA
-            cells.append("<td>%s</td>" % (num(_vv, d, u) if _vv is not None else DASH))
-        _st = v(latest, "vol.surface_state", s)
-        _stt = t(latest, "vol.surface_state", s)
-        _lab = _VOL_ST.get(str(_stt or "").strip().lower(), "")
-        if not _lab and _st is None:
-            st_s = DASH
+    # ── 逐指数 GEX 对比（主人 2026-12-07：一个指数一张表，指数和它的 GEX 摆一起）──
+    # 背景：原来 6 个标的挤一张宽表，GEX 那几列一半空、横向拉不动；改成每指数一张
+    # 小表，表里就是「标的价格 ↔ GEX Flip / 净 GEX / 风险」的对比，谁缺谁不缺一眼看到。
+    def _gex_target(sid: str) -> str:
+        r = g(latest, "midline.gex_net_yi", sid) or {}
+        try:
+            meta = json.loads(r.get("meta_json") or "{}")
+        except Exception:                                  # noqa: BLE001
+            meta = {}
+        return str(meta.get("target") or "")
+
+    def _gex_spot(flip, dist):
+        """现价 = Flip / (1 + 距Flip%)。
+
+        指标仓没有单独落「标的价格」，但任务侧同时给了 flip_point 和 dist_flip_pct，
+        反推出来的现价与 JSON 里的 spot_price 完全一致（4.1278/1.016 = 4.063）。
+        """
+        if flip is None or dist is None:
+            return None
+        try:
+            val = float(flip) / (1.0 + float(dist) / 100.0)
+        except (ZeroDivisionError, TypeError, ValueError):
+            return None
+        return _StaleNum(val, getattr(flip, "obs", None), "midline.gex_flip",
+                         getattr(flip, "quality", None))
+
+    def _gex_card(sid: str) -> str:
+        net = v(latest, "midline.gex_net_yi", sid)
+        flip = v(latest, "midline.gex_flip", sid)
+        dist = v(latest, "midline.gex_dist_flip_pct", sid)
+        risk = t(latest, "midline.gex_risk_label", sid)
+        spot = _gex_spot(flip, dist)
+        tgt = _gex_target(sid)
+        iv = v(latest, "midline.atm_iv", sid)
+        skew = v(latest, "midline.iv_skew", sid)
+        pcr_v = v(latest, "midline.vol_pcr", sid)
+        pcr_a = v(latest, "midline.amt_pcr", sid)
+        pcr_o = v(latest, "midline.oi_pcr", sid)
+        stt = v(latest, "vol.surface_state", sid)
+        stt_t = t(latest, "vol.surface_state", sid)
+        # 这张卡所有项都空（比如没期权品种的指数）→ 不出卡，别摆一排 NA
+        if all(x is None for x in (net, flip, dist, iv, skew, pcr_o, stt, stt_t)):
+            return ""
+
+        if flip is not None and dist is not None:
+            _d = float(dist)
+            side = ('Flip 在现价上方 <b>%.2f%%</b>' % _d) if _d >= 0 else \
+                   ('Flip 在现价下方 <b>%.2f%%</b>' % abs(_d))
         else:
-            st_s = '<span class="tx">%s</span>' % html.escape(
-                _lab or str(_stt or _st or ""))
-        rows.append('<tr><td class="nm">%s%s</td>%s<td>%s</td></tr>'
-                    % (html.escape(security_name(s)),
-                       rbadge("vol.surface_state", s), "".join(cells), st_s))
-    tab = ('<table class="mod-tab opt-tab"><thead><tr><th>标的</th>%s'
-           '<th>曲面状态</th></tr></thead><tbody>%s</tbody></table>'
-           % (head, "".join(rows)))
+            side = DASH
+        rows = []
+
+        def _row(label, val_html):
+            rows.append('<tr><td class="nm">%s</td><td>%s</td></tr>'
+                        % (label, val_html))
+
+        _row("标的价格", (num(spot, 3) if spot is not None else DASH) +
+             ((' <span class="tx">%s</span>' % html.escape(tgt)) if tgt else ""))
+        _row("GEX Flip", num(flip, 4))
+        _row("现价 vs Flip", side)
+        _row("Net GEX", signed(net, 2, " 亿") if net is not None else NA)
+        _row("GEX 风险", ('<span class="tx">%s</span>' % html.escape(risk))
+             if risk else DASH)
+        _row("平值 IV", num(iv, 2, "%"))
+        _row("25D 偏度", signed(skew, 2) if skew is not None else NA)
+        _row("PCR 量/额/持仓", "%s / %s / %s" % (num(pcr_v, 2), num(pcr_a, 2),
+                                               num(pcr_o, 2)))
+        _lab = _VOL_ST.get(str(stt_t or "").strip().lower(), "")
+        if stt is None and not stt_t:
+            st = DASH
+        else:
+            st = '<span class="tx">%s</span>' % html.escape(
+                _lab or str(stt_t or stt or ""))
+        _row("曲面状态", st)
+        return ('<div class="gex-card"><h5>%s <code>%s</code></h5>'
+                '<table class="opt-tab gex-tab"><tbody>%s</tbody></table></div>'
+                % (html.escape(security_name(sid)), html.escape(sid),
+                   "".join(rows)))
+
+    gex_cards = "".join(_gex_card(s) for s in OPT_IDS)
+
+    # ── 逐指数 GEX 趋势（主人 2026-12-07：Flip / GEX 每个指数都要能看趋势）──
+    def _gex_trend_card(sid: str) -> str:
+        _sk = sid.replace(".", "_")
+        _sp = [r for r in (series.get(("midline.gex_spot", sid)) or [])
+               if r.get("quality") == "ok" and r.get("value_num") is not None]
+        _n_net = _n_valid(series.get(("midline.gex_net_yi", sid)))
+        if len(_sp) < 3 and _n_net < 3:
+            return ""
+        body = ""
+        if len(_sp) >= 3:
+            body += ('<div class="gex-ch"><div class="gex-ch-t">标的价格 vs GEX Flip'
+                     '<i>%d 个交易日</i><em>黄虚线带 = ±%.1f%% 告警区，价格穿进去即触发</em>'
+                     '</div><div class="chart gex-chart" id="gexp_%s"></div></div>'
+                     % (len(_sp), GEX_FLIP_ALERT, _sk))
+        if _n_net >= 3:
+            body += ('<div class="gex-ch"><div class="gex-ch-t">Net GEX 净敞口（亿元）'
+                     '<i>%d 个交易日</i><em>红区 = 净负 Gamma，波动放大</em></div>'
+                     '<div class="chart gex-chart" id="gexn_%s"></div></div>'
+                     % (_n_net, _sk))
+        return ('<div class="gex-tc"><h5>%s <code>%s</code></h5>%s</div>'
+                % (html.escape(security_name(sid)), html.escape(sid), body))
+
+    gex_trend = "".join(_gex_trend_card(s) for s in OPT_IDS)
+
+    # ── 逐指数偏度 / IV 趋势（主人 2026-12-08：偏度也要能看趋势）──
+    def _sstat(rows, nd: int = 20):
+        """最新值 / 20 日均 / 近 50 日分位——判断偏度是抬升还是回落。"""
+        vals = [float(r["value_num"]) for r in (rows or [])
+                if r.get("quality") == "ok" and r.get("value_num") is not None]
+        if not vals:
+            return None
+        last = vals[-1]
+        ma = sum(vals[-nd:]) / len(vals[-nd:])
+        win = vals[-50:]
+        pct = 100.0 * sum(1 for x in win if x <= last) / len(win)
+        return last, ma, pct
+
+    def _skew_trend_card(sid: str) -> str:
+        _sk = sid.replace(".", "_")
+        _sr = [r for r in (series.get(("midline.iv_skew", sid)) or [])
+               if r.get("quality") == "ok" and r.get("value_num") is not None]
+        _ir = [r for r in (series.get(("midline.atm_iv", sid)) or [])
+               if r.get("quality") == "ok" and r.get("value_num") is not None]
+        if len(_sr) < 3 and len(_ir) < 3:
+            return ""
+        body = ""
+        if len(_sr) >= 3:
+            _st = _sstat(_sr)
+            body += ('<div class="gex-ch"><div class="gex-ch-t">25D 偏度'
+                     '（虚值认沽 IV − 虚值认购 IV）<i>%d 个交易日</i>'
+                     '<em>最新 %+.2f pt · 20 日均 %+.2f · 近 50 日分位 %.0f%%</em>'
+                     '</div><div class="chart gex-chart" id="skw_%s"></div></div>'
+                     % (len(_sr), _st[0], _st[1], _st[2], _sk))
+        if len(_ir) >= 3:
+            _it = _sstat(_ir)
+            body += ('<div class="gex-ch"><div class="gex-ch-t">平值 IV'
+                     '<i>%d 个交易日</i><em>最新 %.2f%% · 20 日均 %.2f%%</em></div>'
+                     '<div class="chart gex-chart" id="ivt_%s"></div></div>'
+                     % (len(_ir), _it[0], _it[1], _sk))
+        return ('<div class="gex-tc"><h5>%s <code>%s</code></h5>%s</div>'
+                % (html.escape(security_name(sid)), html.escape(sid), body))
+
+    skew_trend = "".join(_skew_trend_card(s) for s in OPT_IDS)
 
     # ── 波动率曲面汇总（没值的项直接跳过）──
     surf_html = "".join(x for x in (
@@ -3072,10 +3322,56 @@ def render_option_section(latest: Dict, series: Dict,
     ) if x)
 
     # ── 图表 ──
-    charts = [
+    # GEX 趋势图（第 7 位 extra 承载第二条线：Flip；主序列是反推的标的价格）
+    gex_charts = []
+    for _s in OPT_IDS:
+        _sk = _s.replace(".", "_")
+        _sp = [r for r in (series.get(("midline.gex_spot", _s)) or [])
+               if r.get("quality") == "ok" and r.get("value_num") is not None]
+        if len(_sp) >= 3:
+            _fm = {r["obs_date"]: r["value_num"]
+                   for r in (series.get(("midline.gex_flip", _s)) or [])
+                   if r.get("quality") == "ok" and r.get("value_num") is not None}
+            _fv = [_fm.get(r["obs_date"]) for r in _sp]
+            # 告警通道：现价进入 Flip×(1±1.2%) 即触发（与任务侧 FLIP_ALERT_THRESHOLD 一致）
+            _ex = [{"name": "GEX Flip", "color": "#e0a33e", "values": _fv}]
+            for _r, _cc in ((1.0 + GEX_FLIP_ALERT / 100.0, "#ffd166"),
+                            (1.0 - GEX_FLIP_ALERT / 100.0, "#ffd166")):
+                _ex.append({"name": "±%.1f%% 告警带" % GEX_FLIP_ALERT, "color": _cc,
+                            "values": [(x * _r if x is not None else None) for x in _fv],
+                            "dash": "3 3", "width": 1, "ghost": True})
+            gex_charts.append((
+                "gexp_" + _sk, ("midline.gex_spot", _s),
+                "%s 标的价格 vs GEX Flip" % security_name(_s), "#8fb7ff", "", 3,
+                _ex, {"height": 210}))
+        if _n_valid(series.get(("midline.gex_net_yi", _s))) >= 3:
+            gex_charts.append(("gexn_" + _sk, ("midline.gex_net_yi", _s),
+                               "%s Net GEX" % security_name(_s), "#5b8def", " 亿", 1,
+                               None,
+                               {"height": 210,
+                                "bands": [{"lo": 0, "hi": 1e12, "color": "#22c55e"},
+                                          {"lo": -1e12, "hi": 0, "color": "#ff4d5e"}],
+                                "hlines": [{"y": 0, "color": "#8a94a6",
+                                            "label": "0 分界 · 下方净负Gamma"}]}))
+
+    # 偏度 / 平值 IV 逐指数趋势（中线口径，5 个指数同一套，替代原来只沪深300 的 op_skew）
+    for _s in OPT_IDS:
+        _sk2 = _s.replace(".", "_")
+        if _n_valid(series.get(("midline.iv_skew", _s))) >= 3:
+            gex_charts.append((
+                "skw_" + _sk2, ("midline.iv_skew", _s),
+                "%s 25D偏度" % security_name(_s), "#e0a33e", " pt", 2, None,
+                {"height": 210,
+                 "hlines": [{"y": 0, "color": "#8a94a6",
+                             "label": "0 · 上方=认沽保护更贵"}]}))
+        if _n_valid(series.get(("midline.atm_iv", _s))) >= 3:
+            gex_charts.append((
+                "ivt_" + _sk2, ("midline.atm_iv", _s),
+                "%s 平值IV" % security_name(_s), "#4a9eff", "%", 2, None,
+                {"height": 210}))
+
+    charts = gex_charts + [
         ("op_vix", ("option.vix", "000300.SH"), "沪深300 VIX", "#4a9eff", "", 2),
-        ("op_skew", ("option.iv_skew", "000300.SH"), "沪深300 25D偏度",
-         "#e0a33e", "", 2),
         ("op_pcr", ("option.pcr_oi", "000300.SH"), "沪深300 持仓PCR",
          "#9b7bff", "", 2),
         ("op_pct", ("vol.iv_pctile", "000300.SH"), "沪深300 IV分位",
@@ -3093,16 +3389,50 @@ def render_option_section(latest: Dict, series: Dict,
     charts = _live
 
     return ('<section class="idx-card sec" id="option">'
-            '<header><h3>期权 · 波动率 <em>IV · 偏度 · PCR · 波动率曲面</em></h3>'
+            '<header><h3>期权 · 波动率 <em>逐指数 GEX · IV · 偏度 · PCR</em></h3>'
             '<div class="obs">日频</div></header>'
             '<div class="idx-body">'
-            '<div class="blk"><h4>各标的期权指标</h4>%s'
-            '<p class="note">PCR &gt; 1 通常对应认沽占比高、避险情绪偏重；'
-            '25D 偏度越大说明虚值认沽越贵。曲面状态由任务自己的'
-            '<code>analyze_surface_risk()</code> 判定，页面只翻译不重算。'
-            '表中 — = 该标的无对应期权品种（如中证2000）。</p></div>'
+            '<div class="blk"><h4>逐指数 GEX 对比</h4>'
+            '<div class="gex-grid">%s</div>'
+            '<p class="note">一张卡=一个指数：上半是它的期权标的价格与 GEX Flip '
+            '的位置关系，下半是同一标的的 IV / 偏度 / PCR。'
+            '<b>标的价格</b>按 Flip ÷ (1+距Flip%%) 反推，和任务侧 spot_price 一致；'
+            '中证1000 是 MO 股指期权、价格单位是指数点，其余是 ETF 价格（元）；'
+            '它的 Net GEX 名义额和 ETF 期权不是一个量级，只比方向和距 Flip，别横向比大小。'
+            'Net GEX 为正=做市商净多头 Gamma、波动被压制；'
+            '现价贴近 Flip（±1.2%% 内）时对冲方向易翻转。'
+            'PCR &gt; 1 说明认沽占比高；25D 偏度越大说明虚值认沽越贵。'
+            '数据缺失的指数不出卡（上证50 的 50ETF 期权已不在任务标的池，停在 2026-10-13）。'
+            '</p></div>'
+            '<div class="blk"><h4>GEX 趋势 · 逐指数</h4>'
+            '<div class="gex-trend-grid">%s</div>'
+            '<p class="note">每条线都是指标仓里的逐日历史，最少一个月：'
+            '<b>Net GEX</b> 自 2026-07 起、<b>Flip</b> 自 2026-10-30 起（更早的'
+            '任务版本没算 Flip，已从历史 JSON 回灌，能补的都在）。'
+            '上图价格线与 Flip 线同一坐标系：价格在 Flip 上方＝做市商净正 Gamma、'
+            '波动倾向被压制；跌破 Flip 意味着对冲盘从高抛低吸转成追涨杀跌，'
+            '同一根阳线会被放大。下图 Net GEX 转负时，波动放大风险明显上升。'
+            '图上的黄虚线带是告警阈值：现价距 Flip 进入 ±%.1f%% 内（任务侧 '
+            'FLIP_ALERT_THRESHOLD）就报"做市商对冲方向易翻转"；'
+            'Net GEX 图零轴以下为净负 Gamma 区。'
+            '各指数期权品种不同（中证1000 是 MO、其余是 ETF 期权），'
+            'Net GEX 名义额只看方向和拐点，别横向比大小。</p></div>'
+            '<div class="blk"><h4>偏度 · IV 趋势 · 逐指数</h4>'
+            '<div class="gex-trend-grid">%s</div>'
+            '<p class="note">偏度＝<b>虚值认沽 IV − 虚值认购 IV</b>（25D，单位 IV 百分点）：'
+            '数值抬升说明下跌保护变贵、市场在为下跌付溢价；回落到 0 附近说明'
+            '两边定价对称、恐慌定价在退。看三件事：'
+            '<b>① 方向</b>（是否连续抬升，单日跳动不算）、'
+            '<b>② 分位</b>（近 50 日分位 &gt;80%% 属高位，回落才代表风险释放）、'
+            '<b>③ 和 IV 的配合</b>（偏度抬升＋IV 抬升＝真恐慌；'
+            '偏度抬升但 IV 没动＝只是局部对冲需求）。'
+            '上图偏度、下图平值 IV，同一标的同一横轴，直接对着看。'
+            '口径统一走中线任务（midline.iv_skew / midline.atm_iv），'
+            '5 个指数都是当天数据；中证1000 走 MO 股指期权，偏度数值和 ETF 期权'
+            '可比方向、别硬比大小。</p></div>'
             '<div class="blk"><h4>波动率曲面</h4><div class="kvs">%s</div></div>'
-            '%s</div></section>' % (tab, surf_html, ch_html)), charts
+            '%s</div></section>' % (gex_cards, gex_trend, GEX_FLIP_ALERT,
+                                    skew_trend, surf_html, ch_html)), charts
 
 
 def render_risk_section(latest: Dict, series: Dict,
@@ -3916,8 +4246,12 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
 
     for cid, key, nm, color, unit, dec in bond_charts:
         scripts.append(chart_payload(cid, series.get(key), nm, color, unit=unit, dec=dec))
-    for cid, key, nm, color, unit, dec in (opt_charts + risk_charts):
-        scripts.append(chart_payload(cid, series.get(key), nm, color, unit=unit, dec=dec))
+    for _c in (opt_charts + risk_charts):
+        cid, key, nm, color, unit, dec = _c[:6]
+        _ex = _c[6] if len(_c) > 6 else None
+        _ax = _c[7] if len(_c) > 7 else None
+        scripts.append(chart_payload(cid, series.get(key), nm, color,
+                                     unit=unit, dec=dec, extra=_ex, axis=_ax))
 
     # ── 管理面板：板块显隐清单 ──
     adm_rows = []
