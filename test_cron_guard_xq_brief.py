@@ -50,10 +50,15 @@ def _write_log(ws, lines, mtime):
     return p
 
 
+# 一次运行的真实行数（2026-12-08 核对 current main）：
+#   push moergen / push yali / [publish] dash_publish=... / publish dash ok=...
+# 第 3 行是 precious-task #369 新增的对账行，会让「最后 N 行」的固定窗口漏掉第 1 行，
+# 所以看门狗改成按运行分隔（err_run_min），这里的样本必须跟生产一样是 4 行。
 OK_RUN = [
     '[2026-12-09 15:41:07] push moergen code=0 ',
     '[2026-12-09 15:41:09] push yali code=0 ',
-    '[2026-12-09 15:41:10] publish dash ok=True status=ok ',
+    '[2026-12-09 15:41:10] [publish] dash_publish=/opt/x/dash_publish.py',
+    '[2026-12-09 15:41:11] publish dash ok=True status=ok ',
 ]
 
 
@@ -65,6 +70,7 @@ def test_entry_follows_xq_brief(tmp_path, monkeypatch):
     assert job['slots'] == [('weekday', '15:40')]
     assert job['err_scan'] is True, 'xq_brief 失败也写日志，只盯 mtime 会漏报'
     assert job.get('err_re')
+    assert job.get('err_run_min'), '一轮 4 行，不能再用固定行数窗口（会被新加的行撑破）'
 
 
 def test_clean_run_is_ok(tmp_path, monkeypatch):
@@ -117,8 +123,54 @@ def test_first_card_failed_second_ok_is_crit(tmp_path, monkeypatch):
     assert 'moergen' in rec['error'] and 'code=err' in rec['error']
 
 
+def test_first_line_failed_with_publish_line_is_crit(tmp_path, monkeypatch):
+    """生产日志是 4 行（多一条 [publish] dash_publish）：第 1 行失败不能被挤掉。
+
+    issue #294：err_window=3 时窗口只留后 3 行，默尔根 的 build/push 失败行
+    （第 1 行）永远不在扫描范围 → 「一份失败、另一份成功」又回到漏报。
+    """
+    mod = _load_guard(tmp_path, monkeypatch)
+    _write_log(tmp_path, [
+        '[2026-12-09 15:41:07] push moergen code=err HTTP Error 400: Bad Request',
+        '[2026-12-09 15:41:09] push yali code=0 ',
+        '[2026-12-09 15:41:10] [publish] dash_publish=/opt/x/dash_publish.py',
+        '[2026-12-09 15:41:11] publish dash ok=True status=200 ',
+    ], '2026-12-09 15:41')
+    rec = mod.check_one(_job(mod), dt.datetime(2026, 12, 9, 17, 45))
+    assert rec['stale'] is True and rec['level'] == 'crit', rec
+    assert 'moergen' in rec['error'] and 'code=err' in rec['error']
+
+
+def test_build_err_first_line_with_publish_line_is_crit(tmp_path, monkeypatch):
+    """默尔根 build 失败（该组合不 push）也会把首行挤掉：同样必须报。"""
+    mod = _load_guard(tmp_path, monkeypatch)
+    _write_log(tmp_path, [
+        '[2026-12-09 15:41:03] build moergen err KeyError: last_snapshot.json',
+        '[2026-12-09 15:41:09] push yali code=0 ',
+        '[2026-12-09 15:41:10] [publish] dash_publish=/opt/x/dash_publish.py',
+        '[2026-12-09 15:41:11] publish dash ok=True status=200 ',
+    ], '2026-12-09 15:41')
+    rec = mod.check_one(_job(mod), dt.datetime(2026, 12, 9, 17, 45))
+    assert rec['stale'] is True and rec['level'] == 'crit', rec
+    assert 'build moergen err' in rec['error']
+
+
+def test_publish_error_line_is_reported(tmp_path, monkeypatch):
+    """publish 抛异常（缺 token / 网络）：只写 `[publish] ERROR ...`，没有 ok= 行。"""
+    mod = _load_guard(tmp_path, monkeypatch)
+    _write_log(tmp_path, [
+        '[2026-12-09 15:41:07] push moergen code=0 ',
+        '[2026-12-09 15:41:09] push yali code=0 ',
+        '[2026-12-09 15:41:10] [publish] dash_publish=/opt/x/dash_publish.py',
+        '[2026-12-09 15:41:11] [publish] ERROR RuntimeError: DASH_TOKEN 未配置',
+    ], '2026-12-09 15:41')
+    rec = mod.check_one(_job(mod), dt.datetime(2026, 12, 9, 17, 45))
+    assert rec['stale'] is True and rec['level'] == 'crit', rec
+    assert 'DASH_TOKEN 未配置' in rec['error'], rec['error']   # 报的是异常正文，不必带行首标记
+
+
 def test_old_failure_not_resurrected_by_next_clean_run(tmp_path, monkeypatch):
-    """窗口只看最后三行：上一次的失败被新一次成功运行盖掉后，不该继续报。"""
+    """上一次的失败被新一次成功运行盖掉后，不该继续报（跨运行按时间戳切开）。"""
     mod = _load_guard(tmp_path, monkeypatch)
     _write_log(tmp_path, [
         '[2026-12-08 15:41:07] push moergen code=err HTTP Error 400: Bad Request',

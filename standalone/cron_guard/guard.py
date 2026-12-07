@@ -89,12 +89,15 @@ SIGN = '📎 来自钉钉OpenClaw'
 # ============================================================
 # 雪球精简简报的失败行（xq_brief.py 的 log() 成功/失败都写，所以只能按行文判推送结果）：
 #   build <组合> err ... / push <组合> code=<非0> ... / publish dash ok=False ... / write case artifacts err ...
+#   / [publish] ERROR ...（publish 抛异常：缺 token、网络、写库失败）
 # 成功行长 `push <组合> code=0 ` 与 `publish dash ok=True ...`，不会被这条正则命中。
 # ⚠️ 2026-12-07 实测：feishu_push 异常时 log() 写的是 `code=err`（不是数字），
 #    原先只写 code=(?!0)\d+ 会漏掉它 —— 两个组合都没推出去、publish 又成功时
 #    看门狗会误判 ✅（当天 14:52 的真实日志就是 code=err）。所以 'err' 必须显式匹配。
+# ⚠️ 2026-12-08：publish 抛异常时 xq_brief 写的是 `[publish] ERROR <异常>`（随后 return 2），
+#    这一轮不会再有 `publish dash ok=` 行，旧正则对它完全瞎 —— 必须显式加进来。
 _XQ_ERR_RE = (r'build \S+ err|push \S+ code=(?:err|(?!0(?:\s|$))\S+)'
-              r'|publish dash ok=False|write case artifacts err')
+              r'|publish dash ok=False|write case artifacts err|\[publish\] ERROR')
 
 JOBS = [
     # ---- 债券 / 流动性（这次的重点）----
@@ -133,13 +136,18 @@ JOBS = [
     #    改盯 xq_brief.log 时**不能只看 mtime**：xq_brief.py 的 log() 成功失败都写这份日志
     #    （`push <组合> code=<非0>` / `build ... err` / `publish dash ok=False`），
     #    失败也照样刷新 mtime。所以必须同时开 err_scan，否则「跑了但一份都没推出去」会被掩盖。
-    #    另：一次运行固定写 2 份推送 + 1 次入库三行，所以用 err_window=3 只看最后三行，
-    #    不按「最后一次 code=0 之后」定位 —— 否则 默尔根 推失败、雅丽 推成功时会被后一条挡住。
+    #    另：一次运行不只一个「结论行」，所以不能按「最后一次 code=0 之后」定位 ——
+    #    否则 默尔根 推失败、雅丽 推成功时会被后一条挡住。用 err_run_min=10 从日志尾部
+    #    按行首时间戳截出「最后一次运行」（两次运行的间隔是 1 个工作日，远大于 10 分钟）。
+    #    ⚠️ 2026-12-08 修正：原先用 err_window=3 假设「一轮固定 3 行」，但 precious-task #369
+    #    给 xq_brief 加了 `[publish] dash_publish=...` 一行，一轮实际 4 行 → 窗口把第 1 行
+    #    （默尔根 build/push 失败）永久挤出扫描范围，「一份失败、另一份成功」又回到漏报。
+    #    行数窗口不可靠，故改为按运行分隔；err_window=3 仅作「日志无时间戳」时的回退。
     dict(name='雪球日报', log='.cache/xq_brief.log',
          sched='工作日 15:40', max_age_h=96,
          slots=[('weekday', '15:40')], err_scan=True,
-         err_re=_XQ_ERR_RE, err_window=3,
-         note='日志里出现 push code=<非0/err> / build err / publish dash ok=False 即没推出去'),
+         err_re=_XQ_ERR_RE, err_window=3, err_run_min=10,
+         note='日志里出现 push code=<非0/err> / build err / publish dash ok=False / [publish] ERROR 即没推出去'),
     dict(name='TDA 60因子日报', log='.cache/tda_60_daily_cron.log',
          sched='工作日 20:05', max_age_h=96, slots=[('weekday', '20:05')], note=''),
     # ⚠️ 2026-12-01 事故：20:25 跑完但「[saved] 之后 Traceback 退出」→ 一条没推出去，
@@ -249,8 +257,36 @@ SUCCESS_MARKS = ('[saved]', 'feishu push: 0 success', 'card send: 0 success',
 ERR_MARKS = ('Traceback (most recent call last)', 'RuntimeError', 'MemoryError')
 
 
+_LOG_TS_RE = re.compile(r'^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]')
+
+
+def last_run_lines(txt: str, gap_min: int) -> list:
+    """从日志尾部截出「最后一次运行」的所有行。
+
+    以行首 `[YYYY-MM-DD HH:MM:SS]` 为界：从尾部往前收行，遇到与上一行时间戳
+    相差超过 gap_min 分钟就停。一次运行几秒内写完，同一天两次运行也会被切开。
+    日志里没有任何行首时间戳时返回 []，由调用方退回「最后 N 行」的旧窗口。
+    """
+    lines = [ln for ln in txt.splitlines() if ln.strip()]
+    out, prev = [], None
+    for ln in reversed(lines):
+        m = _LOG_TS_RE.match(ln)
+        ts = None
+        if m:
+            try:
+                ts = dt.datetime.strptime(m.group(1), '%Y-%m-%d %H:%M:%S')
+            except ValueError:
+                ts = None
+        if ts is not None:
+            if prev is not None and (prev - ts).total_seconds() > gap_min * 60:
+                break
+            prev = ts
+        out.append(ln)
+    return list(reversed(out))
+
+
 def tail_error(path: str, limit: int = 400_000, ok_marks=(), err_marks=(),
-               err_re: str = '', err_window: int = 0) -> str:
+               err_re: str = '', err_window: int = 0, err_run_min: int = 0) -> str:
     """日志尾部「最后一次成功标记之后是否还有报错」→ 有则返回错误那一行。
 
     ok_marks / err_marks：按任务追加的判定词（如 tp.run 打印的 'ok': True/False），
@@ -260,6 +296,9 @@ def tail_error(path: str, limit: int = 400_000, ok_marks=(), err_marks=(),
     err_window：只看日志最后 N 个非空行，且**不看成功标记位置**。
     给「一次运行里有多份推送」的任务用：前一份失败、后一份成功时，按位置判定会被
     后面那条 code=0 挡住（雪球日报 默尔根 失败 + 雅丽 成功就是这种）。
+    err_run_min：按「一次运行」截窗口（比固定行数可靠）—— 从尾部按行首时间戳收行，
+    相邻时间戳跳开超过 err_run_min 分钟即视为上一次运行。运行里行数变化（上游加一行
+    日志）不会再让窗口漏掉第一行；日志无时间戳时自动退回 err_window 的行数窗口。
     """
     try:
         size = os.path.getsize(path)
@@ -272,9 +311,12 @@ def tail_error(path: str, limit: int = 400_000, ok_marks=(), err_marks=(),
     ok_all = tuple(SUCCESS_MARKS) + tuple(ok_marks)
     err_all = tuple(err_marks) + tuple(ERR_MARKS)
     if err_window and err_window > 0:
-        # 窗口模式：一次运行的行数固定（雪球 = 2 份推送 + 1 次入库），只看最后这几行，
-        # 这样「第一份失败、第二份成功」也能报出来；跨运行的旧错误不会被重复扫到。
-        keep = [ln for ln in txt.splitlines() if ln.strip()][-err_window:]
+        # 窗口模式：只看「最后一次运行」的行，这样「第一份失败、第二份成功」也能报出来，
+        # 跨运行的旧错误不会被重复扫到。优先按行首时间戳切运行（行数会随上游日志增减而变，
+        # 固定行数会被新加的一行撑破）；没有时间戳时才退回最后 N 行。
+        keep = last_run_lines(txt, err_run_min) if err_run_min and err_run_min > 0 else []
+        if not keep:
+            keep = [ln for ln in txt.splitlines() if ln.strip()][-err_window:]
         txt = '\n'.join(keep)
     last_ok = max((txt.rfind(m) for m in ok_all), default=-1) if not err_window else -1
     best = -1
@@ -338,7 +380,8 @@ def check_one(job: dict, t0: dt.datetime) -> dict:
         err = tail_error(p, ok_marks=job.get('ok_marks', ()),
                          err_marks=job.get('err_marks', ()),
                          err_re=job.get('err_re', ''),
-                         err_window=job.get('err_window', 0))
+                         err_window=job.get('err_window', 0),
+                         err_run_min=job.get('err_run_min', 0))
         if err:
             rec.update(stale=True, level='crit',
                        error=f'上次运行报错退出（可能没推送）：{err}')
