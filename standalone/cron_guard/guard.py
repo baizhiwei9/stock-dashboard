@@ -122,11 +122,13 @@ JOBS = [
     #    改盯 xq_brief.log 时**不能只看 mtime**：xq_brief.py 的 log() 成功失败都写这份日志
     #    （`push <组合> code=<非0>` / `build ... err` / `publish dash ok=False`），
     #    失败也照样刷新 mtime。所以必须同时开 err_scan，否则「跑了但一份都没推出去」会被掩盖。
+    #    另：一次运行固定写 2 份推送 + 1 次入库三行，所以用 err_window=3 只看最后三行，
+    #    不按「最后一次 code=0 之后」定位 —— 否则 默尔根 推失败、雅丽 推成功时会被后一条挡住。
     dict(name='雪球日报', log='.cache/xq_brief.log',
          sched='工作日 15:40', max_age_h=96,
          slots=[('weekday', '15:40')], err_scan=True,
-         ok_marks=('code=0',), err_re=_XQ_ERR_RE,
-         note='日志里出现 push code=<非0> / build err / publish dash ok=False 即没推出去'),
+         err_re=_XQ_ERR_RE, err_window=3,
+         note='日志里出现 push code=<非0/err> / build err / publish dash ok=False 即没推出去'),
     dict(name='TDA 60因子日报', log='.cache/tda_60_daily_cron.log',
          sched='工作日 20:05', max_age_h=96, slots=[('weekday', '20:05')], note=''),
     # ⚠️ 2026-12-01 事故：20:25 跑完但「[saved] 之后 Traceback 退出」→ 一条没推出去，
@@ -237,13 +239,16 @@ ERR_MARKS = ('Traceback (most recent call last)', 'RuntimeError', 'MemoryError')
 
 
 def tail_error(path: str, limit: int = 400_000, ok_marks=(), err_marks=(),
-               err_re: str = '') -> str:
+               err_re: str = '', err_window: int = 0) -> str:
     """日志尾部「最后一次成功标记之后是否还有报错」→ 有则返回错误那一行。
 
     ok_marks / err_marks：按任务追加的判定词（如 tp.run 打印的 'ok': True/False），
     避免把不通用的标记写进全局 SUCCESS_MARKS / ERR_MARKS 而误伤其它任务。
     err_re：per-job 正则判据，给「码值非 0」这类固定子串表达不了的失败形态用；
     命中位置在最后一次成功标记之后就报，报错文案取命中行的正文。
+    err_window：只看日志最后 N 个非空行，且**不看成功标记位置**。
+    给「一次运行里有多份推送」的任务用：前一份失败、后一份成功时，按位置判定会被
+    后面那条 code=0 挡住（雪球日报 默尔根 失败 + 雅丽 成功就是这种）。
     """
     try:
         size = os.path.getsize(path)
@@ -255,7 +260,12 @@ def tail_error(path: str, limit: int = 400_000, ok_marks=(), err_marks=(),
         return ''
     ok_all = tuple(SUCCESS_MARKS) + tuple(ok_marks)
     err_all = tuple(err_marks) + tuple(ERR_MARKS)
-    last_ok = max((txt.rfind(m) for m in ok_all), default=-1)
+    if err_window and err_window > 0:
+        # 窗口模式：一次运行的行数固定（雪球 = 2 份推送 + 1 次入库），只看最后这几行，
+        # 这样「第一份失败、第二份成功」也能报出来；跨运行的旧错误不会被重复扫到。
+        keep = [ln for ln in txt.splitlines() if ln.strip()][-err_window:]
+        txt = '\n'.join(keep)
+    last_ok = max((txt.rfind(m) for m in ok_all), default=-1) if not err_window else -1
     best = -1
     msg = ''
     for m in err_all:
@@ -316,7 +326,8 @@ def check_one(job: dict, t0: dt.datetime) -> dict:
     if job.get('err_scan'):
         err = tail_error(p, ok_marks=job.get('ok_marks', ()),
                          err_marks=job.get('err_marks', ()),
-                         err_re=job.get('err_re', ''))
+                         err_re=job.get('err_re', ''),
+                         err_window=job.get('err_window', 0))
         if err:
             rec.update(stale=True, level='crit',
                        error=f'上次运行报错退出（可能没推送）：{err}')
