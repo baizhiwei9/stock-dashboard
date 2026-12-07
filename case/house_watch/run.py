@@ -89,6 +89,18 @@ def fetch_index(verbose=False):
         return {"ok": False, "error": "%s: %s" % (type(exc).__name__, exc)}
 
 
+def fetch_fj_price(verbose=False):
+    """房天下月度价格序列：新房成交均价近 6 期 / 二手挂牌参考均价近 12 期。
+
+    没有这一步，图1 的「价格」栏就是空白——``compare_block`` 只读库不抓数，
+    新部署机或库空时价格腿永远是空的（2026-12-07 实测踩到）。
+    """
+    try:
+        return house.fetch_fj_price(verbose=verbose)
+    except Exception as exc:                    # noqa: BLE001 - 价格抓不到不废整轮
+        return {"ok": False, "error": "%s: %s" % (type(exc).__name__, exc)}
+
+
 def fetch_creprice(cities=("北京", "上海")):
     """挂牌均价 + 挂牌数量，并与历史合并成月度累积表。"""
     got = creprice_source.fetch(cities=cities)
@@ -227,11 +239,12 @@ def _weekly_area(code, weeks=12):
 
 
 def _price_series(city, kind):
-    """房天下月度价格（kind: new 新房成交均价 / old 二手挂牌参考均价）。"""
-    try:
-        ser = house.fj_price_series(city, kind=kind)
-    except Exception:
-        return []
+    """房天下月度价格（kind: new 新房成交均价 / old 二手挂牌参考均价）。
+
+    异常不再静默吞掉：以前 ``except: return []`` 会让价格腿凭空消失、图上只写
+    「没有价格数据」，事后分不清是库空还是取数出错（2026-12-07 实测踩到）。
+    """
+    ser = house.fj_price_series(city, kind=kind)
     return [{"month": m, "price": v, "mom": mom, "yoy": yoy}
             for m, v, mom, yoy in (ser or [])]
 
@@ -272,8 +285,14 @@ def compare_block():
                             "不拿日频凑周；新房面积仅 %d 期累计口径" % len(bj_stat))
 
     for city in ("北京", "上海"):
-        new, old = _price_series(city, "new"), _price_series(city, "old")
+        try:
+            new, old = _price_series(city, "new"), _price_series(city, "old")
+        except Exception as exc:                    # noqa: BLE001 - 记清楚原因，不静默
+            blk["notes"].append("%s 价格腿取数异常（%s: %s）" % (city, type(exc).__name__, exc))
+            continue
         if not (new or old):
+            blk["notes"].append("%s 价格腿为空：库内 fj_price.json 没有该城数据"
+                                "（先跑 python -m data_hub.house fetch-fj-price）" % city)
             continue
         blk["price"][city] = {
             "new": new, "old": old,
@@ -291,6 +310,7 @@ def build_snapshot(threshold=10.0, with_index=True, with_creprice=True, verbose=
     if with_index:
         steps["index"] = fetch_index(verbose=verbose)
     if with_creprice:
+        steps["fj_price"] = fetch_fj_price(verbose=verbose)   # 价格序列：缺它图1 价格栏只能空白
         got, hist = fetch_creprice()
         steps["creprice"] = got
     else:
