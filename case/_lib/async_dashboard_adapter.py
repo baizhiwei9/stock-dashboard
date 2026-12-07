@@ -913,6 +913,19 @@ def _native_rows_to_pr237(rows: List[Dict[str, Any]], key: str) -> Dict[str, Any
     return {"domain": key, "source": "case/%s" % key, "rows": out_rows}
 
 
+def _dash_base() -> str:
+    """主 Server 基址：去掉尾部 `/` 与多余的 `/api` 尾缀。
+
+    center.url 配的是「https://host/api」，而 DashboardClient 自己会拼
+    `/api/v1/publish`；直接透传会拼成 `/api/api/v1/publish` → HTTP 404
+    （2026-12-07 实测：/api/v1/publish 存在，/api/api/v1/publish 返回「没有这个接口」）。
+    """
+    url = (_cfg("ASYNC_DASHBOARD_URL") or "").strip().rstrip("/")
+    if url.endswith("/api"):
+        url = url[:-4].rstrip("/")
+    return url
+
+
 def forward_after_publish(key: str, rows: List[Dict[str, Any]], timeout: float = 5.0) -> Dict[str, Any]:
     """publish.py 落库成功后调用：写进 Async Dashboard，永不抛异常。
 
@@ -930,7 +943,7 @@ def forward_after_publish(key: str, rows: List[Dict[str, Any]], timeout: float =
         payload = _native_rows_to_pr237(rows, key)
         if not payload.get("rows"):
             return {"skipped": "no rows"}
-        url = _cfg("ASYNC_DASHBOARD_URL")
+        url = _dash_base()
         if url:
             _load_framework()
             from async_dashboard.client import DashboardClient
@@ -974,7 +987,7 @@ def build_dashboard(*, storage: str = "", role: str = "", server_id: str = "",
         storage=be,
         role=role or _cfg("ASYNC_DASHBOARD_ROLE", "distributed"),
         server_id=server_id or _cfg("ASYNC_DASHBOARD_SERVER", socket.gethostname()),
-        upstream=upstream or _cfg("ASYNC_DASHBOARD_URL"),
+        upstream=upstream or _dash_base(),
         token=token or _dash_token(),
         machine=_cfg("ASYNC_DASHBOARD_MACHINE", socket.gethostname()),
         client_id=_cfg("ASYNC_DASHBOARD_CLIENT_ID"),
