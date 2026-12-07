@@ -938,17 +938,31 @@ def build_bond():
 
 # 数据由 standalone/etf_fund_watch/run.sh 每轮写入（交易时段 6 个时点）。
 # 看板只读库、不重算，避免和任务侧口径分叉。
-ETF_FUND_DB_CANDIDATES = [
-    os.environ.get("ETF_FUND_DB") or "",
-    os.path.join(os.environ.get("STOCK_DASHBOARD_ROOT") or "",
-                 "case/etf_fund_watch/data/etf_fund_watch.db"),
-    "/root/work/stock-dashboard/case/etf_fund_watch/data/etf_fund_watch.db",
-]
+def _etf_fund_db_candidates():
+    """ETF 库候选链：显式 ETF_FUND_DB → STOCK_DASHBOARD_ROOT → ~/stock-dashboard → 部署目录。
+
+    口径（2026-12-08 修正，原 chain 见 issue #291）：
+    - 空串一律不入链：``os.path.join("", "case/...")`` 得到的是**相对路径**，
+      CWD 恰好是仓根时会被 ``os.path.exists`` 误命中；
+    - ``~/stock-dashboard`` 一档与 precious-task ``standalone/_lib/env.sh`` 的
+      SD 根解析口径一致（换机把仓放家目录、又没 export STOCK_DASHBOARD_ROOT 时命中）；
+    - 末项 ``/root/work/stock-dashboard`` 是 DEPLOY.md 记录的部署目录，属历史点兜底。
+    """
+    rel = os.path.join("case", "etf_fund_watch", "data", "etf_fund_watch.db")
+    env_db = (os.environ.get("ETF_FUND_DB") or "").strip()
+    sd_root = (os.environ.get("STOCK_DASHBOARD_ROOT") or "").strip()
+    cands = [
+        env_db,
+        os.path.join(sd_root, rel) if sd_root else "",
+        os.path.expanduser(os.path.join("~", "stock-dashboard", rel)),
+        os.path.join("/root/work/stock-dashboard", rel),   # legacy-fallback-ok（部署目录兜底）
+    ]
+    return [p for p in cands if p]
 
 
 def _etf_fund_db():
-    for p in ETF_FUND_DB_CANDIDATES:
-        if p and os.path.exists(p):
+    for p in _etf_fund_db_candidates():
+        if os.path.exists(p):
             return p
     return ""
 
