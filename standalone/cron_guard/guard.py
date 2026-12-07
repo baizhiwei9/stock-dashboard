@@ -90,7 +90,10 @@ SIGN = '📎 来自钉钉OpenClaw'
 # 雪球精简简报的失败行（xq_brief.py 的 log() 成功/失败都写，所以只能按行文判推送结果）：
 #   build <组合> err ... / push <组合> code=<非0> ... / publish dash ok=False ... / write case artifacts err ...
 # 成功行长 `push <组合> code=0 ` 与 `publish dash ok=True ...`，不会被这条正则命中。
-_XQ_ERR_RE = (r'build \S+ err|push \S+ code=(?!0(?:\s|$))\d+'
+# ⚠️ 2026-12-07 实测：feishu_push 异常时 log() 写的是 `code=err`（不是数字），
+#    原先只写 code=(?!0)\d+ 会漏掉它 —— 两个组合都没推出去、publish 又成功时
+#    看门狗会误判 ✅（当天 14:52 的真实日志就是 code=err）。所以 'err' 必须显式匹配。
+_XQ_ERR_RE = (r'build \S+ err|push \S+ code=(?:err|(?!0(?:\s|$))\S+)'
               r'|publish dash ok=False|write case artifacts err')
 
 JOBS = [
