@@ -106,12 +106,12 @@ JOBS = [
     # ---- 期权 / 行情 ----
     dict(name='期权日报', log='.cache/option_daily_cron.log',
          sched='工作日 22:00', max_age_h=96, slots=[('weekday', '22:00')], note=''),
-    # ⚠️ 雪球真正的干活日志是 xq_daily.log（xq_daily.sh 里的 $LOG），
-    #    xq_daily_cron.log 只收 cron 层的 stderr（曾出过一次 segfault），
-    #    监控前者才反映「任务是否真的跑完」。
-    dict(name='雪球日报', log='.cache/xq_daily.log',
-         sched='工作日 07:50 / 19:50', max_age_h=96,
-         slots=[('weekday', '07:50'), ('weekday', '19:50')], note=''),
+    # ⚠️ 2026-12-07 起雪球日报换精简版（precious-task case/xq_brief，工作日 15:40 一天一条），
+    #    旧的 xq_daily.sh 早/晚两班已在 crontab 注释停用，xq_daily.log 会一直停在 15:10 的 check 写入。
+    #    所以监控要跟着换成 xq_brief.log + 15:40 单时段，否则每天 19:50 后必然误报「错过 19:50」。
+    dict(name='雪球日报', log='.cache/xq_brief.log',
+         sched='工作日 15:40', max_age_h=96,
+         slots=[('weekday', '15:40')], note=''),
     dict(name='TDA 60因子日报', log='.cache/tda_60_daily_cron.log',
          sched='工作日 20:05', max_age_h=96, slots=[('weekday', '20:05')], note=''),
     # ⚠️ 2026-12-01 事故：20:25 跑完但「[saved] 之后 Traceback 退出」→ 一条没推出去，
