@@ -410,12 +410,20 @@ def run(probe: bool = False, email_on: bool = False, publish_on: bool = False) -
         raise RuntimeError("行情都拿到了但一只也没解析成功（codes=%s）" % codes)
     _save_json(os.path.join(CACHE_DIR, "avg20.json"), avg_cache)
 
+    # 缺数必须出声。之前 missed 只塞进 payload，日志里一个字都没有，卡片上
+    # 少几只也看不出来——真实踩过：看板只显示 6 只，被当成「池子没加沪深300」。
+    # 缺一只就让倍数分子分母同时少一块，判定会偏，所以缺任何一只都要留痕。
+    if missed:
+        print("[warn] 行情缺失 %d/%d 只：%s"
+              % (len(missed), len(POOL), ",".join(missed)))
+
     j = judge(rows, progress)
     ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     save(rows, j, progress, ts, source)
 
     payload = {"ts": ts, "progress": round(progress, 4), "judge": j,
                "source": source, "stale": stale, "missed": missed,
+               "n_pool": len(POOL), "n_rows": len(rows),
                "rows": [{k: v for k, v in r.items() if k != "core"} for r in rows]}
     with open(os.path.join(OUT_DIR, "latest.json"), "w", encoding="utf-8") as fp:
         json.dump(payload, fp, ensure_ascii=False, indent=1, default=str)
