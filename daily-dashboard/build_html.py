@@ -1295,6 +1295,32 @@ def _client_meta():
             for r in rows}
 
 
+# ---------------------------------------------------------------- 落盘状态
+# 任务脚本自己核对落盘结果写 out/persist_status.json（house 库 / 指标仓 / 主站回执），
+# 看板只读不算：数不是这里算出来的，就不该在这里猜。
+PERSIST_JSON = os.environ.get("PERSIST_STATUS_JSON") or os.path.abspath(os.path.join(
+    HERE, "..", "..", "precious-task", "case", "realestate_daily", "out", "persist_status.json"))
+
+
+def _persist_banner(dm):
+    """地产日报的落盘状态：红色一行放在明细表上方，工作日没飞书也看得见。"""
+    if dm != "realestate_daily":
+        return ""
+    try:
+        with open(PERSIST_JSON, encoding="utf-8") as f:
+            doc = json.load(f)
+    except Exception:                                       # noqa: BLE001
+        doc = {}
+    if not doc:
+        return ('<p style="color:#f85149;font-weight:700;margin:0 0 8px">'
+                '数据落盘：未生成（缺 %s）</p>' % esc(os.path.basename(PERSIST_JSON)))
+    st_txt = str(doc.get("text") or "").strip() or "无状态文本"
+    tail = "" if doc.get("all_ok") else "  ⚠ 有缺口"
+    return ('<p style="color:#f85149;font-weight:700;margin:0 0 8px">'
+            '数据落盘（%s，脚本核对）：%s%s</p>'
+            % (esc(str(doc.get("date") or "—")), esc(st_txt), esc(tail)))
+
+
 def build_ext():
     kp, ch, tb = [], [], []
     meta = _client_meta()
@@ -1389,6 +1415,7 @@ def build_ext():
         tb.append(block("%s 明细（%s，共 %d 条%s）"
                         % (cn, mx or "—", nrow,
                            "，%s客户端，今日 %d 次" % (tag, cnt2) if cnt2 else "，%s客户端" % tag),
+                        _persist_banner(dm) +
                         table("按指标中文名排序，最多 40 行（指标格子里：大字是中文名，"
                               "灰色小字是原始机器名，再下面一句是这个字段什么意思；"
                               "带 * = 还没登记中文名）",

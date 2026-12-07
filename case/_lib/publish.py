@@ -343,6 +343,20 @@ def publish_one(key: str, dry: bool, writer_spec: Optional[str],
         msg += "（Async Dashboard 失败：%s）" % str(fw_res.get("error"))[:80]
     if fwd and fwd.get("ok"):
         msg += "，已推送总服务器 %s 行" % fwd.get("rows")
+    # 落盘/同步回执留档：任务脚本与看板据此在页面上标出「进了库、也同步到了主站」，
+    # 不再只活在日志里（2026-12-07 用户要求在当前页面可见）。
+    try:
+        _p = os.path.join(task_dir(key), "out", "sync.json")
+        os.makedirs(os.path.dirname(_p), exist_ok=True)
+        _write_json(_p, {
+            "key": key, "rows": len(rows), "written": written,
+            "async_dashboard": {k: fw_res.get(k) for k in
+                                ("ok", "via", "synced", "pending", "error")},
+            "hub": ({k: (fwd or {}).get(k) for k in ("ok", "written", "rows")}
+                    if fwd else {}),
+            "msg": msg})
+    except Exception:                                           # noqa: BLE001
+        pass
     return {"key": key, "ok": True, "msg": msg,
             "forwarded": (fwd or {}).get("rows")}
 
