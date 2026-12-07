@@ -98,9 +98,11 @@ _XQ_ERR_RE = (r'build \S+ err|push \S+ code=(?:err|(?!0(?:\s|$))\S+)'
 
 JOBS = [
     # ---- 债券 / 流动性（这次的重点）----
+    # 2026-12-07 对齐 crontab：只有 08:30（CN，liq-credit-weekly-cn.sh）和 11:00（US，-us.sh），
+    # 从来没有 08:00 这一班（旧文案记错了）。两份写同一日志，靠 11:00 那次兜底。
     dict(name='流动性·信用风险周报', log='.cache/liq_credit_weekly.log',
-         sched='周日 08:00/08:30/11:00', max_age_h=200, slots=[('sun', '11:00')], tol_h=3,
-         note='⚠️ 08:00/08:30 落在周日 04:00–09:00 停摆窗口内，靠 11:00 那次兵底'),
+         sched='周日 08:30(CN)/11:00(US)', max_age_h=200, slots=[('sun', '11:00')], tol_h=3,
+         note='⚠️ 08:30 落在周日 04:00–09:00 停摆窗口内，靠 11:00 那次兵底'),
     dict(name='中美信用压力周报', log='.cache/credit_monitor_cron.log',
          sched='周日 10:00', max_age_h=200, slots=[('sun', '10:00')],
          note='检查 bin/credit_monitor.py 与 market.db 取数'),
@@ -109,13 +111,22 @@ JOBS = [
     dict(name='银行理财/中债MA20监测', log='.cache/wealth_monitor_daily.log',
          sched='工作日 20:15', max_age_h=96, slots=[('weekday', '20:15')],
          note='含中债新综合 MA20 方向转斜预警，挂了等于债券预警全瞎'),
+    # 2026-12-07 对齐 crontab（三个脚本共用一份日志）：
+    #   liquidity 16:15 工作日（旧文案写 12:16，错）
+    #   fred+ust  08:25 周二~周六（不是"工作日"）
+    #   macro     10:20 每月 1 号和 15 号
+    # 之前没有 slots，只剩 96h 兜底 —— 日更任务挂 3 天才会报（2026-11-14 事故就是这种）。
+    # 现在按 16:15 这个每个工作日都跑的班次卡；周二~六 08:25 那次写日志只会让日志更新，
+    # 不会掩盖 16:15 漏跑（16:15 之后日志仍停在前一次 → 超 2h 就报）。
     dict(name='market.db 流动性采集', log='.cache/marketdb_cron.log',
-         sched='工作日 12:16 / 08:25 / 每月1·15号10:20', max_age_h=96,
-         note='OMO/SHIBOR/回购/LPR/中债曲线全靠它'),
+         sched='工作日 16:15（+ 周二~六 08:25 fred/ust、1·15号 10:20 macro）',
+         max_age_h=96, slots=[('weekday', '16:15')], tol_h=2,
+         note='OMO/SHIBOR/回购/LPR/中债曲线全靠它；日志 状态=partial 说明有子组失败（当前 l3 缺文件）'),
 
     # ---- 期权 / 行情 ----
     dict(name='期权日报', log='.cache/option_daily_cron.log',
-         sched='工作日 22:00', max_age_h=96, slots=[('weekday', '22:00')], note=''),
+         sched='工作日 22:20', max_age_h=96, slots=[('weekday', '22:20')],
+         tol_h=2, note='crontab 是 20 22 * * 1-5，旧文案写 22:00 偏早 20 分钟'),
     # ⚠️ 2026-12-07 起雪球日报换精简版（precious-task case/xq_brief，工作日 15:40 一天一条）：
     #    旧的 xq_watch 早晚报已停用（case/xq_watch/task.json `enabled=false`），
     #    xq_daily.log 只被 15:10 的 check 刷新，再盯它必然每晚误报「错过 19:50」。
