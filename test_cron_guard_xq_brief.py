@@ -87,6 +87,48 @@ def test_all_push_failed_is_crit(tmp_path, monkeypatch):
     assert 'code=19001' in rec['error']
 
 
+def test_push_code_err_string_is_crit(tmp_path, monkeypatch):
+    """feishu_push 异常时写的是 `code=err`（不是数字）：两个都失败也必须报。"""
+    mod = _load_guard(tmp_path, monkeypatch)
+    _write_log(tmp_path, [
+        '[2026-12-09 15:41:07] push moergen code=err HTTP Error 400: Bad Request',
+        '[2026-12-09 15:41:09] push yali code=err HTTP Error 400: Bad Request',
+        '[2026-12-09 15:41:10] publish dash ok=True status=200 ',
+    ], '2026-12-09 15:41')
+    rec = mod.check_one(_job(mod), dt.datetime(2026, 12, 9, 17, 45))
+    assert rec['stale'] is True and rec['level'] == 'crit', rec
+    assert 'code=err' in rec['error']
+
+
+def test_first_card_failed_second_ok_is_crit(tmp_path, monkeypatch):
+    """默尔根 推失败、雅丽 推成功：后面那条 code=0 不能把前面的失败挡掉。
+
+    一次运行按 PORTFOLIOS 顺序写 push 行，所以「第一份失败、第二份成功」时
+    失败行在前面 —— 按「最后一次成功标记之后」定位会整段漏掉。
+    """
+    mod = _load_guard(tmp_path, monkeypatch)
+    _write_log(tmp_path, [
+        '[2026-12-09 15:41:07] push moergen code=err HTTP Error 400: Bad Request',
+        '[2026-12-09 15:41:09] push yali code=0 ',
+        '[2026-12-09 15:41:10] publish dash ok=True status=200 ',
+    ], '2026-12-09 15:41')
+    rec = mod.check_one(_job(mod), dt.datetime(2026, 12, 9, 17, 45))
+    assert rec['stale'] is True and rec['level'] == 'crit', rec
+    assert 'moergen' in rec['error'] and 'code=err' in rec['error']
+
+
+def test_old_failure_not_resurrected_by_next_clean_run(tmp_path, monkeypatch):
+    """窗口只看最后三行：上一次的失败被新一次成功运行盖掉后，不该继续报。"""
+    mod = _load_guard(tmp_path, monkeypatch)
+    _write_log(tmp_path, [
+        '[2026-12-08 15:41:07] push moergen code=err HTTP Error 400: Bad Request',
+        '[2026-12-08 15:41:09] push yali code=err HTTP Error 400: Bad Request',
+        '[2026-12-08 15:41:10] publish dash ok=True status=200 ',
+    ] + OK_RUN, '2026-12-09 15:41')
+    rec = mod.check_one(_job(mod), dt.datetime(2026, 12, 9, 17, 45))
+    assert rec['stale'] is False, rec['error']
+
+
 def test_build_error_is_reported(tmp_path, monkeypatch):
     """取数/生成阶段就炸了：日志只有 build err，也得报。"""
     mod = _load_guard(tmp_path, monkeypatch)
