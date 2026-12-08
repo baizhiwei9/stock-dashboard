@@ -54,6 +54,30 @@ VWAP_WINDOW = 12
 OVERBOUGHT = (80.0, 100.0)          # K ≥80 或 J ≥100 视为超买
 OVERSOLD = (20.0, 0.0)
 
+#: 挂牌数量口径护栏（2026-12-08）。中国房价行情移动端给的「挂牌数量」不是**在售存量**，
+#: 量级比京沪真实二手房挂牌存量（十万套级）小 20~30 倍（实测 2026-10 北京 5,869、
+#: 上海 6,514），月间波动主要来自采样而非市场。低于下限一律判「数据不全」，
+#: 只展示不告警，避免 3,922 套 / -33.17% 这种假信号进告警。
+LISTINGS_MIN = {"北京": 50000, "上海": 50000}
+LISTINGS_MIN_DEFAULT = 50000
+
+
+def listings_floor(label):
+    """该城市挂牌数量的合理下限（套）。"""
+    return LISTINGS_MIN.get(label, LISTINGS_MIN_DEFAULT)
+
+
+def listings_suspect(label, value):
+    """挂牌数量是否不可信 → ``(suspect, 原因)``。"""
+    if value is None:
+        return True, "无值"
+    floor = listings_floor(label)
+    if value < floor:
+        return True, ("%s 套低于 %s 套下限，疑样本不全/口径不符（该源非在售存量）"
+                      % (format(value, ","), format(floor, ",")))
+    return False, ""
+
+
 
 def _load_json(path, default):
     try:
@@ -115,8 +139,12 @@ def fetch_creprice(cities=("北京", "上海")):
 
 # ────────────────────────────── 判定
 def change_items(city, label, basis, threshold, weekly, creprice_hist):
-    """三类变化告警：周度面积/套数、月度挂牌价、月度挂牌量。"""
-    out = []
+    """三类变化告警：周度面积/套数、月度挂牌价、月度挂牌量。
+
+    返回 ``(alerts, notes)``：挂牌数量低于口径下限时**不进告警**，只写 notes 说明，
+    数值仍在快照里展示（``suspect=True``）。
+    """
+    out, notes = [], []
     full = [w for w in weekly if not w.get("partial") and (w.get("days") or 0) >= 6]
     if len(full) >= 2:
         cur, prev = full[-1], full[-2]
@@ -150,13 +178,20 @@ def change_items(city, label, basis, threshold, weekly, creprice_hist):
         if len(lst) >= 2:
             ch = ind.pct(lst[-1][1], lst[-2][1])
             if ch is not None and abs(ch) > threshold:
-                out.append({"kind": "change", "code": "listings", "city": city,
-                            "label": label, "metric": "挂牌数量", "unit": "套",
-                            "latest": lst[-1][1], "prev": lst[-2][1], "change_pct": ch,
-                            "period": "月 %s" % lst[-1][0],
-                            "basis": "中国房价行情 月度挂牌套数",
-                            "basis_detail": "上期 %s" % lst[-2][0]})
-    return out
+                bad_cur, why_cur = listings_suspect(label, lst[-1][1])
+                bad_prev, why_prev = listings_suspect(label, lst[-2][1])
+                if bad_cur or bad_prev:
+                    notes.append("%s 挂牌数量 %s 套（%s）变化 %+.2f%% 未告警：%s"
+                                 % (label, format(lst[-1][1], ","), lst[-1][0], ch,
+                                    why_cur or why_prev))
+                else:
+                    out.append({"kind": "change", "code": "listings", "city": city,
+                                "label": label, "metric": "挂牌数量", "unit": "套",
+                                "latest": lst[-1][1], "prev": lst[-2][1], "change_pct": ch,
+                                "period": "月 %s" % lst[-1][0],
+                                "basis": "中国房价行情 月度挂牌套数",
+                                "basis_detail": "上期 %s" % lst[-2][0]})
+    return out, notes
 
 
 def signal_items(city, label, months, level, bands, k, d, j, dif, dea, hist):
@@ -317,7 +352,8 @@ def build_snapshot(threshold=10.0, with_index=True, with_creprice=True, verbose=
         hist = _load_json(os.path.join(DATA, "creprice.json"), {})
 
     snap = {"asof": asof, "threshold": threshold, "window": VWAP_WINDOW,
-            "cities": {}, "alerts": [], "signals": [], "notes": [], "steps": {}}
+            "cities": {}, "alerts": [], "signals": [], "notes": [],
+            "suppressed": [], "steps": {}}
 
     for code in WATCH:
         label, basis = CITY_MAP[code]
@@ -339,7 +375,8 @@ def build_snapshot(threshold=10.0, with_index=True, with_creprice=True, verbose=
         k, d, j = ind.kdj(level)
         dif, dea, hist_h = ind.macd(level)
         listing = [{"month": m, "listings": (cream[m] or {}).get("listings"),
-                    "price_yuan": (cream[m] or {}).get("price_yuan")}
+                    "price_yuan": (cream[m] or {}).get("price_yuan"),
+                    "suspect": listings_suspect(label, (cream[m] or {}).get("listings"))[0]}
                    for m in sorted(cream) if (cream[m] or {}).get("listings")]
 
         snap["cities"][code] = {
@@ -363,7 +400,9 @@ def build_snapshot(threshold=10.0, with_index=True, with_creprice=True, verbose=
                         "partial": w.get("partial")} for w in weekly],
             "listing": listing,
         }
-        snap["alerts"].extend(change_items(code, label, basis, threshold, weekly, hist))
+        chg, chg_notes = change_items(code, label, basis, threshold, weekly, hist)
+        snap["alerts"].extend(chg)
+        snap["suppressed"].extend(chg_notes)
         snap["signals"].extend(signal_items(code, label, months, level, bands,
                                             k, d, j, dif, dea, hist_h))
     snap["compare"] = compare_block()
@@ -394,7 +433,9 @@ def render_report(snap):
                           format(w.get("deals") or 0, ",")))
         if c.get("listing"):
             l = c["listing"][-1]
-            lines.append("- 挂牌数量：%s 套（%s）" % (format(l["listings"], ","), l["month"]))
+            lines.append("- 挂牌数量：%s 套（%s）%s"
+                         % (format(l["listings"], ","), l["month"],
+                            "　⚠️ 数据不全，不参与告警" if l.get("suspect") else ""))
         lines.append("")
     chg = [a for a in snap["alerts"]]
     lines.append("## 变化告警（>%g%%）" % snap["threshold"])
@@ -403,6 +444,11 @@ def render_report(snap):
                  "n/a" if a.get("latest") is None else format(a["latest"], ","),
                  a["change_pct"], a["period"]) for a in chg] or ["- 无"]
     lines.append("")
+    sup = snap.get("suppressed") or []
+    if sup:
+        lines.append("## 未告警（数据不全）")
+        lines += ["- %s" % x for x in sup]
+        lines.append("")
     lines.append("## 技术信号")
     lines += ["- %s %s：%s" % (s["label"], s["period"], s["text"])
               for s in snap["signals"]] or ["- 无"]
@@ -452,7 +498,8 @@ def render_report(snap):
     lines.append("## 口径")
     lines.append("- 成交=网签（北京不含商业、上海含商业车位，京沪不可横比）；网签无成交金额，推不出成交单价。")
     lines.append("- 价格=挂牌均价（要价口径）；红点为实测月，更早为 70 城指数形态回溯，非逐月实测。")
-    lines.append("- 挂牌数量=中国房价行情移动端月度挂牌套数。")
+    lines.append("- 挂牌数量=中国房价行情移动端月度挂牌套数；该源非在售存量（量级小 20~30 倍），"
+                 "低于 5 万套判数据不全，只展示不告警。")
     return "\n".join(lines)
 
 
