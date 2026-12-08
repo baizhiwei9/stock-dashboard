@@ -352,7 +352,8 @@ def build_snapshot(threshold=10.0, with_index=True, with_creprice=True, verbose=
         hist = _load_json(os.path.join(DATA, "creprice.json"), {})
 
     snap = {"asof": asof, "threshold": threshold, "window": VWAP_WINDOW,
-            "cities": {}, "alerts": [], "signals": [], "notes": [], "steps": {}}
+            "cities": {}, "alerts": [], "signals": [], "notes": [],
+            "suppressed": [], "steps": {}}
 
     for code in WATCH:
         label, basis = CITY_MAP[code]
@@ -401,7 +402,7 @@ def build_snapshot(threshold=10.0, with_index=True, with_creprice=True, verbose=
         }
         chg, chg_notes = change_items(code, label, basis, threshold, weekly, hist)
         snap["alerts"].extend(chg)
-        snap["notes"].extend(chg_notes)
+        snap["suppressed"].extend(chg_notes)
         snap["signals"].extend(signal_items(code, label, months, level, bands,
                                             k, d, j, dif, dea, hist_h))
     snap["compare"] = compare_block()
@@ -443,6 +444,11 @@ def render_report(snap):
                  "n/a" if a.get("latest") is None else format(a["latest"], ","),
                  a["change_pct"], a["period"]) for a in chg] or ["- 无"]
     lines.append("")
+    sup = snap.get("suppressed") or []
+    if sup:
+        lines.append("## 未告警（数据不全）")
+        lines += ["- %s" % x for x in sup]
+        lines.append("")
     lines.append("## 技术信号")
     lines += ["- %s %s：%s" % (s["label"], s["period"], s["text"])
               for s in snap["signals"]] or ["- 无"]
@@ -492,7 +498,8 @@ def render_report(snap):
     lines.append("## 口径")
     lines.append("- 成交=网签（北京不含商业、上海含商业车位，京沪不可横比）；网签无成交金额，推不出成交单价。")
     lines.append("- 价格=挂牌均价（要价口径）；红点为实测月，更早为 70 城指数形态回溯，非逐月实测。")
-    lines.append("- 挂牌数量=中国房价行情移动端月度挂牌套数。")
+    lines.append("- 挂牌数量=中国房价行情移动端月度挂牌套数；该源非在售存量（量级小 20~30 倍），"
+                 "低于 5 万套判数据不全，只展示不告警。")
     return "\n".join(lines)
 
 
