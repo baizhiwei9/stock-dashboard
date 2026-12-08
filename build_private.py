@@ -1451,8 +1451,39 @@ def _pick_summary(picks: List[Dict], n: int = 6) -> str:
 # 每天跑完的 payload；库里还没落当天时，用任务输出的 ``yangkangping_*.json``
 # 兜底。页面只读、不重算，口径与任务 emit 一致。
 # ════════════════════════════════════════════════════════════════
-TB_DB = (os.environ.get("TOP_BOTTOM_DB")
-         or os.path.expanduser("~/.local/share/cozedb/vix_history.db"))
+def _resolve_daily_db() -> str:
+    """顶底任务库：统一库优先，旧部署回退 ``vix_history.db``。
+
+    2026-12-08：这里原来默认写死 ``~/.local/share/cozedb/vix_history.db``。
+    统一库（``~/.local/share/datahub/datahub.db``）上线后该文件停止更新
+    （``topbottom_daily`` 停在 12-02，统一库已到 12-07），页面读到的是
+    过期数据，而任务其实写进了统一库。
+
+    解析顺序与 ``data_hub/core/dbpath.py`` 一致；仓库外的构建机不一定装了
+    data_hub，所以这里只做路径判断，不 import 它。
+    """
+    for key in ("DB_PATH", "DB_Path", "DATAHUB_DB_PATH"):
+        raw = (os.environ.get(key) or "").strip()
+        if not raw:
+            continue
+        path = os.path.expanduser(raw)
+        if os.path.isdir(path):
+            path = os.path.join(path, "datahub.db")
+        return path
+    home = (os.environ.get("DATAHUB_HOME") or "").strip()
+    base = os.path.expanduser(home) if home else os.path.join(
+        os.path.expanduser("~"), ".local", "share", "datahub")
+    unified = os.path.join(base, "datahub.db")
+    if os.path.exists(unified):
+        return unified
+    return os.path.expanduser("~/.local/share/cozedb/vix_history.db")
+
+
+TB_DB = (os.environ.get("TOP_BOTTOM_DB") or _resolve_daily_db())
+#: 旧库（统一库上线前的单库文件）。只用来补统一库缺失的历史日——
+#: 统一库从 12-07 才开始写 topbottom_daily，旧库里还有 11-20~12-02 的序列，
+#: 不带上它页面历史会凭空少两周。
+TB_LEGACY_DB = os.path.expanduser("~/.local/share/cozedb/vix_history.db")
 TB_JSON_DIR = (os.environ.get("YANGKANGPING_OUT_DIR")
                or "/Coze/Drive/蓁宝/所有对话/主对话/output")
 
@@ -1498,6 +1529,15 @@ def _tb_date(x) -> str:
     return "%s-%s-%s" % (d[:4], d[4:6], d[6:8])
 
 
+def _tb_db_candidates() -> List[str]:
+    """按优先级返回要读的顶底库：当前库在前，旧库在后（先到先得，不覆盖）。"""
+    out = []
+    for path in (TB_DB, TB_LEGACY_DB):
+        if path and os.path.isfile(path) and path not in out:
+            out.append(path)
+    return out
+
+
 def _tb_load() -> List[Dict]:
     """按交易日合并任务库与 JSON 输出（库优先，JSON 只补库中没有的日子）。"""
     out: Dict[str, Dict] = {}
@@ -1540,11 +1580,11 @@ def _tb_load() -> List[Dict]:
             "level_emoji": str(ts.get("level_emoji") or ""),
         }
 
-    # 1) 任务库 topbottom_daily
-    if os.path.isfile(TB_DB):
+    # 1) 任务库 topbottom_daily（统一库优先，旧库只补统一库没有的历史日）
+    for _db in _tb_db_candidates():
         try:
             import sqlite3
-            con = sqlite3.connect("file:%s?mode=ro" % TB_DB, uri=True, timeout=5)
+            con = sqlite3.connect("file:%s?mode=ro" % _db, uri=True, timeout=5)
             con.row_factory = sqlite3.Row
             for r in con.execute(
                     "SELECT trade_date,bottom_score,top_score,redline_triggered,"
@@ -1564,7 +1604,8 @@ def _tb_load() -> List[Dict]:
                     _add(row.get("trade_date"), {}, row)
             con.close()
         except Exception as e:            # noqa: BLE001 库不可读不拖垮整页
-            print("[build_private] topbottom 读库失败: %s" % e, file=sys.stderr)
+            print("[build_private] topbottom 读库失败(%s): %s" % (_db, e),
+                  file=sys.stderr)
 
     # 2) 任务 JSON 输出兜底（库里还没落的日子，例如当天 14:40 才写库）
     try:
