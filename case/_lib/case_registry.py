@@ -182,7 +182,13 @@ def _validate_pipeline(p, task: Optional[Dict] = None) -> List[str]:
         # 分支会把 task.cmd 挂到 fetch 阶段跑一遍。house_watch 正是这么写的
         # （pipeline 只有 artifacts.report），却被判成配置错误停跑
         # （2026-12-05 11:22 告警）。有 cmd 就不该拦。
-        if isinstance(p.get("artifacts"), dict) and (task is None or task.get("cmd")):
+        # 2026-12-08：enabled=false 的「展示壳」任务同样豁免 —— 它们不调度，
+        # 产物由别的任务写进自己的 out/（fiscal_two_books_weekly /
+        # macro_inner_weekly / waixu_weekly 是四维周报拆出来的子报告，
+        # 没有 cmd，只有 artifacts）。这类任务被判配置错误后会在 task_health
+        # 里挂一条假失败，掩盖真正的故障。
+        if isinstance(p.get("artifacts"), dict) and (
+                task is None or task.get("cmd") or task.get("enabled") is False):
             return errs
         return errs + ["pipeline.stages 必须是非空数组"]
     for i, st in enumerate(stages):
