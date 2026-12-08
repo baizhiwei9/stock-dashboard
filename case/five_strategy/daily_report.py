@@ -737,12 +737,19 @@ def create_tcn_sequences(df, feature_cols, seq_len=40):
     return np.array(X_list), np.array(y_list)
 
 
-def train_tcn_model(X_train, y_train, epochs=30, batch_size=32, lr=0.001, input_dim=23):
-    """训练 TCN 模型"""
+def train_tcn_model(X_train, y_train, epochs=30, batch_size=32, lr=0.001, input_dim=23,
+                    ckpt=None, resume=True):
+    """训练 TCN；ckpt 为 pkl 断点，存在则接着训，训完回写"""
     device = torch.device('cpu')
     dataset = TCNDataset(X_train, y_train)
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
     model = TCNModel(input_dim=input_dim).to(device)
+    start_ep = 0
+    if ckpt and resume and os.path.isfile(ckpt):
+        blob = torch.load(ckpt, map_location='cpu', weights_only=False)
+        model.load_state_dict(blob["model"])
+        start_ep = int(blob.get("epochs_done", 0))
+        print(f"    TCN 续训：已训 {start_ep} epoch")
     criterion = nn.BCELoss()
     optimizer = optim.Adam(model.parameters(), lr=lr, weight_decay=1e-5)
     scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, patience=5, factor=0.5)
@@ -760,6 +767,10 @@ def train_tcn_model(X_train, y_train, epochs=30, batch_size=32, lr=0.001, input_
             optimizer.step()
             total_loss += loss.item()
         scheduler.step(total_loss / len(loader))
+    if ckpt:
+        os.makedirs(os.path.dirname(ckpt), exist_ok=True)
+        torch.save({"model": model.state_dict(), "epochs_done": start_ep + epochs,
+                    "input_dim": input_dim, "rounds": 1}, ckpt)
     return model
 
 
@@ -832,12 +843,19 @@ def create_lstm_sequences(df, feature_cols, seq_len=40):
     return np.array(X_list), np.array(y_list)
 
 
-def train_lstm_model(X_train, y_train, epochs=40, batch_size=32, lr=0.001, input_dim=23):
-    """训练 LSTM 模型"""
+def train_lstm_model(X_train, y_train, epochs=40, batch_size=32, lr=0.001, input_dim=23,
+                     ckpt=None, resume=True):
+    """训练 LSTM；ckpt 为 pkl 断点，存在则接着训，训完回写"""
     device = torch.device('cpu')
     dataset = LSTMDataset(X_train, y_train)
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
     model = LSTMModel(input_dim=input_dim, hidden_dim=32, num_layers=2, dropout=0.2).to(device)
+    start_ep = 0
+    if ckpt and resume and os.path.isfile(ckpt):
+        blob = torch.load(ckpt, map_location='cpu', weights_only=False)
+        model.load_state_dict(blob["model"])
+        start_ep = int(blob.get("epochs_done", 0))
+        print(f"    LSTM 续训：已训 {start_ep} epoch")
     criterion = nn.BCELoss()
     optimizer = optim.Adam(model.parameters(), lr=lr, weight_decay=1e-5)
     scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, patience=8, factor=0.5)
@@ -874,6 +892,10 @@ def train_lstm_model(X_train, y_train, epochs=40, batch_size=32, lr=0.001, input
 
     if best_state is not None:
         model.load_state_dict(best_state)
+    if ckpt:
+        os.makedirs(os.path.dirname(ckpt), exist_ok=True)
+        torch.save({"model": model.state_dict(), "epochs_done": start_ep + epochs,
+                    "input_dim": input_dim, "rounds": 1}, ckpt)
     return model
 
 
@@ -900,7 +922,7 @@ def build_lstm_xgb_meta_features(lstm_proba, embedding, df_latest_row, feature_c
     return lstm_features + latest_features
 
 
-def train_lstm_xgboost(df, feature_cols, seq_len=40):
+def train_lstm_xgboost(df, feature_cols, seq_len=40, ckpt=None, resume=True):
     """训练 LSTM+XGBoost 组合模型"""
     # Step 1: 准备 LSTM 训练数据
     X_lstm, y_lstm = create_lstm_sequences(df, feature_cols, seq_len)
@@ -908,7 +930,8 @@ def train_lstm_xgboost(df, feature_cols, seq_len=40):
         return None, None
 
     # Step 2: 训练 LSTM
-    lstm_model = train_lstm_model(X_lstm, y_lstm, epochs=40, input_dim=len(feature_cols))
+    lstm_model = train_lstm_model(X_lstm, y_lstm, epochs=40, input_dim=len(feature_cols),
+                                  ckpt=ckpt, resume=resume)
 
     # Step 3: 用 LSTM 生成元特征，训练 XGBoost 修正
     lstm_model.eval()
@@ -1400,10 +1423,14 @@ def run_single_symbol(index_name, index_code, category='index', shibor_df=None, 
     else:
         tcn_feat_cols = TCN_FEATURE_COLS
 
+    _ak_root = os.path.join(os.path.expanduser("~"), ".aklib", "models", "five_strategy")
+    _asof = str(latest_date)[:10].replace("-", "")
+    _ckpt = lambda kind: os.path.join(_ak_root, kind, str(index_code), _asof, "state.pkl")
     if len(df_tcn) >= tcn_seq_len + 50:
         X_train_tcn, y_train_tcn = create_tcn_sequences(df_tcn, tcn_feat_cols, tcn_seq_len)
         if len(X_train_tcn) > 50:
-            tcn_model = train_tcn_model(X_train_tcn, y_train_tcn, epochs=30, input_dim=len(tcn_feat_cols))
+            tcn_model = train_tcn_model(X_train_tcn, y_train_tcn, epochs=30,
+                                        input_dim=len(tcn_feat_cols), ckpt=_ckpt("tcn"))
             seq = df_tcn[tcn_feat_cols].iloc[-tcn_seq_len:].values.T.reshape(1, len(tcn_feat_cols), tcn_seq_len)
             tcn_proba = predict_tcn_signal(tcn_model, seq)
             tcn_signal, tcn_signal_str = tcn_generate_signal(tcn_proba)
@@ -1417,7 +1444,8 @@ def run_single_symbol(index_name, index_code, category='index', shibor_df=None, 
     lstm_seq_len = 40
     try:
         if len(df_tcn) >= lstm_seq_len + 50:
-            lstm_model, meta_model = train_lstm_xgboost(df_tcn, tcn_feat_cols, lstm_seq_len)
+            lstm_model, meta_model = train_lstm_xgboost(df_tcn, tcn_feat_cols, lstm_seq_len,
+                                                        ckpt=_ckpt("lstm"))
             if lstm_model is not None:
                 lstm_xgb_proba, lstm_raw_proba = predict_lstm_xgboost(
                     lstm_model, meta_model, df_tcn, tcn_feat_cols, lstm_seq_len)
