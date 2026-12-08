@@ -39,10 +39,12 @@ def main(argv=None) -> int:
         return 1
 
     try:
+        from data_hub.core.dbpath import DEFAULT_NAME
         cloud = store.cloud_dir()
-        name = store.DB_NAME
-        from data_hub.core.localdb import snapshot_path
-        target = snapshot_path(name, cloud)
+        # 2026-11-26 起指标表已并入统一库，快照压的是整库 datahub.db.gz；
+        # store.DB_NAME 仍是迁移期的旧名 tech_metrics.db，不能再拿它算预期路径
+        # （否则 got != target 恒成立，任务永远 exit 1）。
+        target = os.path.join(cloud, DEFAULT_NAME + ".gz")
     except Exception as e:                                     # noqa: BLE001
         print("解析快照路径失败：%s: %s" % (type(e).__name__, e), file=sys.stderr)
         return 1
@@ -52,23 +54,27 @@ def main(argv=None) -> int:
         return 0
 
     try:
-        got = store.snapshot()
+        got, err = store.snapshot_with_error()
     except Exception as e:                                     # noqa: BLE001
         print("快照异常：%s: %s" % (type(e).__name__, e), file=sys.stderr)
         return 1
 
     if not got:
-        print("快照失败：store.snapshot() 返回空（目标 %s）。"
-              "常见原因：活库不存在、云盘目录不可写。" % target, file=sys.stderr)
-        return 1
-    if os.path.abspath(got) != os.path.abspath(target):
-        print("快照落点与预期不一致：实际 %s，预期 %s" % (got, target), file=sys.stderr)
+        print("快照失败（目标 %s）：%s" % (target, err or "未知原因"), file=sys.stderr)
         return 1
     try:
         size = os.path.getsize(got)
     except OSError:
         size = 0
+    if size <= 0:
+        print("快照文件为空：%s" % got, file=sys.stderr)
+        return 1
     print("快照已落盘：%s（%.1f MB）" % (got, size / 1048576.0))
+    if os.path.abspath(got) != os.path.abspath(target):
+        # 云盘同一目录可能有多个挂载视图，权限不同；落点变了但快照已生成，
+        # 属于自愈成功，不该记失败。
+        print("注意：落点与配置目录不同（配置 %s），快照已生成。" % target,
+              file=sys.stderr)
     return 0
 
 

@@ -282,7 +282,7 @@
     {
       "key": "tech_snapshot",
       "title": "指标仓云盘快照",
-      "desc": "把 tech 指标仓压成云盘 gzip 快照（换机/换会话恢复用）。落点由 data_hub.tech.store.cloud_dir() 决定，现在是 <DataHub>/output/tech_metrics.db.gz。放在 build 之前，页面才能显示当天快照的大小/时间。",
+      "desc": "把 tech 指标仓压成云盘 gzip 快照（换机/换会话恢复用）。落点由 data_hub.tech.store.cloud_dir() 决定，现在是 <cloud_dir>/datahub.db.gz（2026-11-26 起指标表并入统一库，压的是整库；旧的 tech_metrics.db.gz 不再更新）。云盘目录不可写时自动回落到镜像挂载（/opt/coze/.fuse_drive/…）。放在 build 之前，页面才能显示当天快照的大小/时间。",
       "domains": [],
       "sched": {
         "mode": "daily",
