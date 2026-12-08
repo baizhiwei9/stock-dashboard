@@ -39,9 +39,10 @@ class _StubModule(types.ModuleType):
 
 def _install_store_stub(db_name: str, cloud: str, snapshot_ret=None,
                         snapshot_raises: Exception = None):
-    """塞入 data_hub / data_hub.tech / store / core.localdb，返回还原用的旧值。"""
+    """塞入 data_hub / data_hub.tech / store / core.localdb / core.dbpath，返回还原用的旧值。"""
     keys = ("data_hub", "data_hub.tech", "data_hub.tech.store",
-            "data_hub.core", "data_hub.core.localdb")
+            "data_hub.core", "data_hub.core.localdb",
+            "data_hub.core.dbpath")
     saved = {k: sys.modules.get(k) for k in keys}
 
     store = types.ModuleType("data_hub.tech.store")
@@ -53,14 +54,30 @@ def _install_store_stub(db_name: str, cloud: str, snapshot_ret=None,
             raise snapshot_raises
         return snapshot_ret
 
+    def _snap_with_error():
+        if snapshot_raises is not None:
+            raise snapshot_raises
+        return snapshot_ret, (None if snapshot_ret else "库不可用（桩）")
+
     store.snapshot = _snap
+    # push_snapshot 走的是 store.snapshot_with_error()，桩必须提供同名接口
+    store.snapshot_with_error = _snap_with_error
 
     localdb = types.ModuleType("data_hub.core.localdb")
     localdb.snapshot_path = lambda name, cloud_dir: os.path.join(
         cloud_dir, os.path.basename(name) + ".gz")
 
+    # push_snapshot 会 `from data_hub.core.dbpath import DEFAULT_NAME`，桩必须把
+    # 这个子模块一起塞进 sys.modules，并给 core 一个 __path__；否则在 CI 的空骨架
+    # （DATA_HUB_PATH 只有一个空 data_hub 目录）里会报
+    # "'data_hub.core' is not a package"，push_snapshot 直接 exit 1。
+    dbpath = types.ModuleType("data_hub.core.dbpath")
+    dbpath.DEFAULT_NAME = db_name
+
     core = _StubModule("data_hub.core")
+    core.__path__ = []
     core.localdb = localdb
+    core.dbpath = dbpath
     tech = _StubModule("data_hub.tech")
     tech.store = store
     pkg = _StubModule("data_hub")
@@ -69,7 +86,8 @@ def _install_store_stub(db_name: str, cloud: str, snapshot_ret=None,
 
     sys.modules.update({"data_hub": pkg, "data_hub.tech": tech,
                         "data_hub.tech.store": store,
-                        "data_hub.core": core, "data_hub.core.localdb": localdb})
+                        "data_hub.core": core, "data_hub.core.localdb": localdb,
+                        "data_hub.core.dbpath": dbpath})
     return saved
 
 
@@ -200,8 +218,12 @@ def test_push_snapshot_exits_zero_and_checks_path():
     assert rc == 0, rc
 
 
-def test_push_snapshot_rejects_unexpected_path():
-    """store.snapshot() 落到别处说明口径已经不一致，不能当成功。"""
+def test_push_snapshot_accepts_other_landing_dir(capsys):
+    """落点与配置目录不同但快照已生成 → 自愈成功：rc 0 + 明确提示落点差异。
+
+    口径变更（随「快照预期路径改用统一库名」）：云盘同一目录可能有多个挂载视图，
+    落点变了不代表失败；只有「拿不到路径 / 文件为空」才 exit 1。
+    """
     tmp = tempfile.mkdtemp()
     other = os.path.join(tmp, "somewhere_else.db.gz")
     with open(other, "wb") as f:
@@ -209,10 +231,12 @@ def test_push_snapshot_rejects_unexpected_path():
     saved = _install_store_stub("tech_metrics.db", tmp, snapshot_ret=other)
     try:
         rc = push_snapshot.main([])
+        err = capsys.readouterr().err
     finally:
         _restore(saved)
         shutil.rmtree(tmp, ignore_errors=True)
-    assert rc == 1, rc
+    assert rc == 0, rc
+    assert "落点与配置目录不同" in err, err
 
 
 def test_push_snapshot_print_only():
