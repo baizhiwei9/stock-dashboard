@@ -105,6 +105,9 @@ FLOW_KEYS = ["flow.alert_count", "flow.warn_count",
 
 # ── 库指标板块（2026-12-01 用户要求：库里已有、页面从没展示的，按 tab 补上）──
 # 一律走 metric_points 最新观测；观测日落后按频率标红（stale_obs_html 统一判定）。
+# 社融分项 2026-12 起由 precious realestate_daily 以 sec=CN.MACRO 写入（#412/#418），
+# 这里必须与写端同 sec，否则 read_latest 把新行过滤掉、格子永远停在迁移前的旧值（#423）。
+MACRO_SEC = "CN.MACRO"
 _A = ["000016.SH", "000300.SH", "000688.SH", "000852.SH", "000905.SH",
       "399006.SZ", "HSTECH.HI"]
 _M = ["000016.SH", "000300.SH", "000852.SH", "000905.SH", "399006.SZ"]
@@ -147,10 +150,10 @@ LIB_TAB_DEF = [
         ("macro.rev.yoy", [""]), ("macro.ar.days", [""]),
         ("macro.inv.days", [""]), ("macro.inv.real", [""]),
         ("macro.inv.yoy", [""]),
-        ("macro.tsf_inc", [""]), ("macro.tsf.rmb_loan", [""]),
-        ("macro.tsf.entrust_loan", [""]), ("macro.tsf.trust_loan", [""]),
-        ("macro.tsf.undiscounted", [""]), ("macro.tsf.corp_bond", [""]),
-        ("macro.tsf.equity", [""]),
+        ("macro.tsf_inc", [MACRO_SEC]), ("macro.tsf.rmb_loan", [MACRO_SEC]),
+        ("macro.tsf.entrust_loan", [MACRO_SEC]), ("macro.tsf.trust_loan", [MACRO_SEC]),
+        ("macro.tsf.undiscounted", [MACRO_SEC]), ("macro.tsf.corp_bond", [MACRO_SEC]),
+        ("macro.tsf.equity", [MACRO_SEC]),
         ("inv.cn.g", [""]), ("inv.cn.slope_demand", [""]),
         ("inv.cn.slope_inv", [""]), ("inv.us.g", [""]),
         ("inv.us.slope_demand", [""]), ("inv.us.slope_inv", [""]),
@@ -187,7 +190,6 @@ ERP_SEC = "000300.SH"         # 沪深300：股债性价比口径
 
 BOND_SEC = "CN.BOND"
 
-MACRO_SEC = "CN.MACRO"
 GLOBAL_SEC = "GLOBAL.MACRO"
 NOWCAST_SEC = "US.NOWCAST"
 
