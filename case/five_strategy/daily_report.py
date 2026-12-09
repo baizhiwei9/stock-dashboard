@@ -737,19 +737,97 @@ def create_tcn_sequences(df, feature_cols, seq_len=40):
     return np.array(X_list), np.array(y_list)
 
 
+# ── 训练断点：根目录 / 原子写 / 坏文件兜底 ──────────────────────────
+def _aklib_models_root() -> str:
+    """训练产物根目录：``aklib.ml.assets`` 优先，其次 ``$AKLIB_HOME``，最后 ``~/.aklib``。
+
+    以前写死 ``~/.aklib``：换 HOME（容器、换用户）断点就丢，也没走 AKLIB_HOME 契约。
+    本仓可能在没装 aklib 的构建机上跑，import 失败一路回退到环境变量。
+    """
+    try:
+        from aklib.ml import assets as _assets
+        _home = getattr(_assets, "home", None)
+        base = _home() if callable(_home) else None
+        if base:
+            return os.path.join(str(base), "models", "five_strategy")
+    except Exception:                                      # noqa: BLE001
+        pass
+    base = os.environ.get("AKLIB_HOME") or os.path.expanduser("~/.aklib")
+    return os.path.join(base, "models", "five_strategy")
+
+
+def _save_ckpt_atomic(ckpt: str, blob: dict) -> None:
+    """断点原子写：先落同目录 tmp 再 ``os.replace`` 覆盖。
+
+    直接 ``torch.save`` 写目标文件时，进程被杀/磁盘满会留下半截 pkl，
+    下一次续训 ``torch.load`` 就炸 —— 一个缓存文件能把整份日报打掉。
+    """
+    d = os.path.dirname(ckpt)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    tmp = "%s.tmp.%d" % (ckpt, os.getpid())
+    try:
+        torch.save(blob, tmp)
+        os.replace(tmp, ckpt)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
+def _load_ckpt_blob(ckpt: str, model, tag: str):
+    """读断点并灌进 ``model``；坏文件删掉并返回 ``None``（调用方从零训练）。
+
+    半截 pkl、维度不符（特征列 23 维换成增强版）都会让 ``torch.load`` 或
+    ``load_state_dict`` 抛错；这里兜住，不让缓存文件把整份日报打中止。
+    """
+    try:
+        blob = torch.load(ckpt, map_location='cpu', weights_only=False)
+        model.load_state_dict(blob["model"])
+        return blob
+    except Exception as e:                                 # noqa: BLE001
+        print(f"    WARN {tag} 断点不可用（{type(e).__name__}: {e}），删除后从零训练")
+        try:
+            os.remove(ckpt)
+        except OSError:
+            pass
+        return None
+
+
+def _ckpt_progress(blob, tag: str, asof=None):
+    """从断点 blob 取 (已训 epoch, 续写轮次, 断点行情日)，并把 asof 差异只记日志。
+
+    asof 不同**不**拒绝续训（跨交易日接着训是有意为之），只留一行痕迹。
+    """
+    start_ep = int(blob.get("epochs_done", 0) or 0)
+    rounds = int(blob.get("rounds", 0) or 0) + 1
+    ckpt_asof = blob.get("asof")
+    print(f"    {tag} 续训：已训 {start_ep} epoch，第 {rounds} 次续写"
+          f"（断点行情日 {ckpt_asof or '未记录'}）")
+    if asof and ckpt_asof and str(ckpt_asof) != str(asof):
+        print(f"    {tag} 断点行情日 {ckpt_asof} 与本次 {asof} 不同，照常续训（仅记录）")
+    return start_ep, rounds, ckpt_asof
+
+
 def train_tcn_model(X_train, y_train, epochs=30, batch_size=32, lr=0.001, input_dim=23,
-                    ckpt=None, resume=True):
-    """训练 TCN；ckpt 为 pkl 断点，存在则接着训，训完回写"""
+                    ckpt=None, resume=True, asof=None):
+    """训练 TCN；ckpt 为 pkl 断点，存在则接着训，训完原子回写。
+
+    ``asof``（本次行情日）写进断点做新鲜度校验，断点路径已固定为 ``latest/state.pkl``。
+    """
     device = torch.device('cpu')
     dataset = TCNDataset(X_train, y_train)
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
     model = TCNModel(input_dim=input_dim).to(device)
-    start_ep = 0
+    start_ep, rounds = 0, 0
     if ckpt and resume and os.path.isfile(ckpt):
-        blob = torch.load(ckpt, map_location='cpu', weights_only=False)
-        model.load_state_dict(blob["model"])
-        start_ep = int(blob.get("epochs_done", 0))
-        print(f"    TCN 续训：已训 {start_ep} epoch")
+        blob = _load_ckpt_blob(ckpt, model, "TCN")
+        if blob is None:
+            model = TCNModel(input_dim=input_dim).to(device)   # 维度不符时可能灌了一半，重来
+        else:
+            start_ep, rounds, _ = _ckpt_progress(blob, "TCN", asof)
     criterion = nn.BCELoss()
     optimizer = optim.Adam(model.parameters(), lr=lr, weight_decay=1e-5)
     scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, patience=5, factor=0.5)
@@ -768,9 +846,10 @@ def train_tcn_model(X_train, y_train, epochs=30, batch_size=32, lr=0.001, input_
             total_loss += loss.item()
         scheduler.step(total_loss / len(loader))
     if ckpt:
-        os.makedirs(os.path.dirname(ckpt), exist_ok=True)
-        torch.save({"model": model.state_dict(), "epochs_done": start_ep + epochs,
-                    "input_dim": input_dim, "rounds": 1}, ckpt)
+        _save_ckpt_atomic(ckpt, {"model": model.state_dict(),
+                                 "epochs_done": start_ep + epochs,
+                                 "input_dim": input_dim, "asof": asof,
+                                 "rounds": rounds or 1})
     return model
 
 
@@ -844,18 +923,20 @@ def create_lstm_sequences(df, feature_cols, seq_len=40):
 
 
 def train_lstm_model(X_train, y_train, epochs=40, batch_size=32, lr=0.001, input_dim=23,
-                     ckpt=None, resume=True):
-    """训练 LSTM；ckpt 为 pkl 断点，存在则接着训，训完回写"""
+                     ckpt=None, resume=True, asof=None):
+    """训练 LSTM；ckpt 为 pkl 断点，存在则接着训，训完原子回写（坏断点兜底同 TCN）"""
     device = torch.device('cpu')
     dataset = LSTMDataset(X_train, y_train)
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
     model = LSTMModel(input_dim=input_dim, hidden_dim=32, num_layers=2, dropout=0.2).to(device)
-    start_ep = 0
+    start_ep, rounds = 0, 0
     if ckpt and resume and os.path.isfile(ckpt):
-        blob = torch.load(ckpt, map_location='cpu', weights_only=False)
-        model.load_state_dict(blob["model"])
-        start_ep = int(blob.get("epochs_done", 0))
-        print(f"    LSTM 续训：已训 {start_ep} epoch")
+        blob = _load_ckpt_blob(ckpt, model, "LSTM")
+        if blob is None:
+            model = LSTMModel(input_dim=input_dim, hidden_dim=32, num_layers=2,
+                              dropout=0.2).to(device)
+        else:
+            start_ep, rounds, _ = _ckpt_progress(blob, "LSTM", asof)
     criterion = nn.BCELoss()
     optimizer = optim.Adam(model.parameters(), lr=lr, weight_decay=1e-5)
     scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, patience=8, factor=0.5)
@@ -893,9 +974,10 @@ def train_lstm_model(X_train, y_train, epochs=40, batch_size=32, lr=0.001, input
     if best_state is not None:
         model.load_state_dict(best_state)
     if ckpt:
-        os.makedirs(os.path.dirname(ckpt), exist_ok=True)
-        torch.save({"model": model.state_dict(), "epochs_done": start_ep + epochs,
-                    "input_dim": input_dim, "rounds": 1}, ckpt)
+        _save_ckpt_atomic(ckpt, {"model": model.state_dict(),
+                                 "epochs_done": start_ep + epochs,
+                                 "input_dim": input_dim, "asof": asof,
+                                 "rounds": rounds or 1})
     return model
 
 
@@ -922,7 +1004,7 @@ def build_lstm_xgb_meta_features(lstm_proba, embedding, df_latest_row, feature_c
     return lstm_features + latest_features
 
 
-def train_lstm_xgboost(df, feature_cols, seq_len=40, ckpt=None, resume=True):
+def train_lstm_xgboost(df, feature_cols, seq_len=40, ckpt=None, resume=True, asof=None):
     """训练 LSTM+XGBoost 组合模型"""
     # Step 1: 准备 LSTM 训练数据
     X_lstm, y_lstm = create_lstm_sequences(df, feature_cols, seq_len)
@@ -931,7 +1013,7 @@ def train_lstm_xgboost(df, feature_cols, seq_len=40, ckpt=None, resume=True):
 
     # Step 2: 训练 LSTM
     lstm_model = train_lstm_model(X_lstm, y_lstm, epochs=40, input_dim=len(feature_cols),
-                                  ckpt=ckpt, resume=resume)
+                                  ckpt=ckpt, resume=resume, asof=asof)
 
     # Step 3: 用 LSTM 生成元特征，训练 XGBoost 修正
     lstm_model.eval()
@@ -1423,14 +1505,19 @@ def run_single_symbol(index_name, index_code, category='index', shibor_df=None, 
     else:
         tcn_feat_cols = TCN_FEATURE_COLS
 
-    _ak_root = os.path.join(os.path.expanduser("~"), ".aklib", "models", "five_strategy")
-    _asof = str(latest_date)[:10].replace("-", "")
-    _ckpt = lambda kind: os.path.join(_ak_root, kind, str(index_code), _asof, "state.pkl")
+    _ak_root = _aklib_models_root()
+    _asof = str(latest_date)[:10]
+    # 断点路径固定 latest/state.pkl：以前把行情日写进路径（.../<YYYYMMDD>/state.pkl），
+    # 每个交易日换一条路径 → os.path.isfile(ckpt) 恒为 False，跨日续训永不生效，
+    # 且每交易日每指数新增两个 pkl 没人清。asof 改为写进 blob 做新鲜度校验
+    # （见 _ckpt_progress），旧 asof 目录不主动删。
+    _ckpt = lambda kind: os.path.join(_ak_root, kind, str(index_code), "latest", "state.pkl")
     if len(df_tcn) >= tcn_seq_len + 50:
         X_train_tcn, y_train_tcn = create_tcn_sequences(df_tcn, tcn_feat_cols, tcn_seq_len)
         if len(X_train_tcn) > 50:
             tcn_model = train_tcn_model(X_train_tcn, y_train_tcn, epochs=30,
-                                        input_dim=len(tcn_feat_cols), ckpt=_ckpt("tcn"))
+                                        input_dim=len(tcn_feat_cols), ckpt=_ckpt("tcn"),
+                                        asof=_asof)
             seq = df_tcn[tcn_feat_cols].iloc[-tcn_seq_len:].values.T.reshape(1, len(tcn_feat_cols), tcn_seq_len)
             tcn_proba = predict_tcn_signal(tcn_model, seq)
             tcn_signal, tcn_signal_str = tcn_generate_signal(tcn_proba)
@@ -1445,7 +1532,7 @@ def run_single_symbol(index_name, index_code, category='index', shibor_df=None, 
     try:
         if len(df_tcn) >= lstm_seq_len + 50:
             lstm_model, meta_model = train_lstm_xgboost(df_tcn, tcn_feat_cols, lstm_seq_len,
-                                                        ckpt=_ckpt("lstm"))
+                                                        ckpt=_ckpt("lstm"), asof=_asof)
             if lstm_model is not None:
                 lstm_xgb_proba, lstm_raw_proba = predict_lstm_xgboost(
                     lstm_model, meta_model, df_tcn, tcn_feat_cols, lstm_seq_len)

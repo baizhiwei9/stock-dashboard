@@ -1069,17 +1069,25 @@ def _domain_cov(items) -> List[Tuple[str, str, int, int, Optional[str]]]:
 def _cloud_snapshot_path() -> str:
     """云盘快照的真实路径。
 
-    文件名由 ``data_hub.tech.store.DB_NAME`` 决定（``localdb.snapshot_path`` 就是
-    ``<cloud_dir>/<basename(DB_NAME)>.gz``），目录由 ``store.cloud_dir()`` 决定
-    （默认 ``<DataHub>/output``，可用 TECH_METRICS_CLOUD_DIR 覆盖）。
-    这里一律**问库要**，不写死文件名/目录 —— 上一版写死 ``output/tech_metrics.db.gz``
-    与 ``datahub.db.gz`` 都各错过一次。
+    文件名与 ``case/_tools/push_snapshot.py`` 同源取 ``data_hub.core.dbpath.DEFAULT_NAME``
+    （2026-11-26 起指标表并入统一库，快照压的是整库 ``datahub.db.gz``；``store.DB_NAME``
+    仍是迁移期的旧名 ``tech_metrics.db``，拿它算预期路径会指到迁移前的旧文件/「未生成」）。
+    ``dbpath`` 不可 import 时才回退 ``store.DB_NAME``。
+
+    目录由 ``store.cloud_dir()`` 决定（默认 ``<DataHub>/output``，可用
+    TECH_METRICS_CLOUD_DIR 覆盖）。这里一律**问库要**，不写死文件名/目录。
     """
     try:
         from data_hub.tech import store as _store
         cloud = _store.cloud_dir()
-        name = _store.DB_NAME
     except Exception:                                         # noqa: BLE001
+        return ""
+    try:
+        from data_hub.core.dbpath import DEFAULT_NAME as _unified_name
+    except Exception:                                         # noqa: BLE001
+        _unified_name = ""
+    name = _unified_name or getattr(_store, "DB_NAME", "") or ""
+    if not name:
         return ""
     try:
         from data_hub.core.localdb import snapshot_path as _snap_path
