@@ -251,29 +251,19 @@ def load_all(asof: Optional[str] = None) -> Tuple[Dict, Dict, Optional[str]]:
     # V5.2 每日风险综合评分落库标的是 CN.STOCK（虚拟空串取不到）
     latest.update(read_latest(["risk.daily_composite"], ["CN.STOCK"], asof=asof))
 
-    # 股债性价比（ERP）：沪深300 口径，卡片挂在股票栏
-    latest.update(read_latest(ERP_KEYS, [ERP_SEC], asof=asof))
+    # 公开版：ERP / 环流告警 / 利率档位 / 地产 re.* 与宏观、流动性、两融、债券
+    # 时序全部已迁至 precious，本仓不再读（2026-12-09 feat/public-only-sections）。
 
-    # 环流日报告警汇总：任务侧已判完阈值，这里只转录展示
-    latest.update(read_latest(FLOW_KEYS, [""], asof=asof))
-
-    # 土狗框架 + 降准降息预期档位（rate_board 写入 RATE.BOARD）——页面直接从库读
-    latest.update(read_latest(["rate.cn.tugou_neutral", "rate.cn.tugou_discount",
-                               "rate.cn.tugou_kill_spread", "rate.cn.tugou_state",
-                               # 2026-12-01：regime_* 之前没进 latest → 「降准降息预期」
-                               # 那格恒显示 —（chg5 靠 _hist_last 兜到了，text 没兜到）
-                               "rate.cn.regime_label", "rate.cn.regime_level",
-                               "rate.cn.regime_chg5"],
-                              ["RATE.BOARD"], asof=asof))
-
-    # 地产：报告文件常缺，库里 re.* 有值就直接读库渲染
-    latest.update(read_latest(["re.tugou_state", "re.cycle_stage", "re.consumption",
-                               "re.double_kill", "re.neutral_rate", "re.discount_rate",
-                               "re.kill_spread", "re.bj_alert"], ["CN.REALESTATE"], asof=asof))
-
-    # 库指标板块：按 tab 定义逐键装载（页面缺失的公开指标全部走这里）
+    # 库指标板块：只装公开 tab（白名单），避免私有域键被带入
+    _PUBLIC_TABS = ("lib_stock", "lib_futures", "lib_option")
+    _PUBLIC_PREFIX = ("tech.", "momentum.", "cot.", "opt.", "option.",
+                      "vol.", "chanlun.", "rmt.", "dfa.", "trend.", "crowd.")
     for _tid, _tt, _sub, _items in LIB_TAB_DEF:
+        if _tid not in _PUBLIC_TABS:
+            continue
         for _k, _sids in _items:
+            if not _k.startswith(_PUBLIC_PREFIX):
+                continue
             try:
                 latest.update(read_latest([_k], _sids, asof=asof))
             except Exception:                                # noqa: BLE001
@@ -286,20 +276,7 @@ def load_all(asof: Optional[str] = None) -> Tuple[Dict, Dict, Optional[str]]:
                   "crowd.index_z"):
             series[(k, sid)] = read_series(k, sid)
 
-    # 宏观/流动性时序
-    for k in ("macro.m2_yoy", "macro.m1m2_scissor", "macro.tsf_inc"):
-        series[(k, MACRO_SEC)] = read_series(k, MACRO_SEC)
-    for k in ("macro.dxy", "macro.cnh"):
-        series[(k, GLOBAL_SEC)] = read_series(k, GLOBAL_SEC)
-    for k in ("liquidity.dr001", "liquidity.dr007", "liquidity.spread_cn_us"):
-        series[(k, LIQ_SEC)] = read_series(k, LIQ_SEC)
-    series[("margin.rzrqye", MARGIN_SEC)] = read_series("margin.rzrqye", MARGIN_SEC)
-    for k in ("bond.govt_10y", "bond.spread_10y1y", "bond.corp_spread_3y",
-              "bond.cd_aaa_1y"):
-        series[(k, BOND_SEC)] = read_series(k, BOND_SEC)
-
-    # 中线 GEX 逐指数时序（2026-12-07：主人要 Flip / GEX 每个指数的趋势图，
-    # 至少一个月。Flip 从 2026-10-30 才落库，已从历史 JSON 回灌补齐）
+# 中线 GEX 逐指数时序（上游 2026-12-07 新增，公开期权口径）
     for _s in OPT_IDS:
         for _k in ("midline.gex_net_yi", "midline.gex_flip",
                    "midline.gex_dist_flip_pct"):
@@ -311,10 +288,7 @@ def load_all(asof: Optional[str] = None) -> Tuple[Dict, Dict, Optional[str]]:
             series[("midline.gex_flip", _s)],
             series[("midline.gex_dist_flip_pct", _s)])
 
-    # 偏度 / 平值 IV 逐指数时序（2026-12-08：主人要「某个指数的偏度也能看趋势」）
-    # 原来偏度只有沪深300 一条 option.iv_skew：15 个点、滞后 3 天、量纲还是小数，
-    # 换个指数就没图。中线任务按指数落 midline.iv_skew / midline.atm_iv，
-    # 5 个指数 50+ 天、当天到位、量纲统一（IV 百分点），所以这里切中线口径。
+    # 偏度 / 平值 IV 逐指数时序（上游 2026-12-08 新增，公开期权口径）
     for _s in OPT_IDS:
         for _k in ("midline.iv_skew", "midline.atm_iv", "midline.cboe_skew"):
             try:
@@ -322,13 +296,9 @@ def load_all(asof: Optional[str] = None) -> Tuple[Dict, Dict, Optional[str]]:
             except Exception:                              # noqa: BLE001
                 series[(_k, _s)] = []
 
-    # 期权 / 风险 图表时序
+    # 期权 / 波动率图表时序（公开行情口径）
     for k, s in (("option.vix", "000300.SH"), ("option.iv_skew", "000300.SH"),
-                 ("option.pcr_oi", "000300.SH"), ("vol.iv_pctile", "000300.SH"),
-                 ("risk.score_all_a", ALLA_SEC), ("risk.cdi", ALLA_SEC),
-                 ("risk.struct_score", ALLA_SEC),
-                 ("risk.release_composite", RISK_HS3_SEC),
-                 ("stock.erp_300", ERP_SEC)):
+                 ("option.pcr_oi", "000300.SH"), ("vol.iv_pctile", "000300.SH")):
         try:
             series[(k, s)] = read_series(k, s)
         except Exception:                                 # noqa: BLE001
@@ -4174,27 +4144,15 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
 
     # ── 分区内容 ──
     futures_sec = render_futures_section()
-    re_sec = render_realestate_section()
-    if not (re_sec or "").strip():
-        # 报告文件不在（任务未产出/未挂目录）→ 用库里 re.* 渲染，保证板块有数
-        # 2026-12-01：re.tugou_state（土狗状态机）同样修不了、不再占格
-        _RE_ITEMS = [("re.cycle_stage", ["CN.REALESTATE"]),
-                     ("re.consumption", ["CN.REALESTATE"]),
-                     ("re.double_kill", ["CN.REALESTATE"]),
-                     ("re.neutral_rate", ["CN.REALESTATE"]),
-                     ("re.discount_rate", ["CN.REALESTATE"]),
-                     ("re.kill_spread", ["CN.REALESTATE"]),
-                     ("re.bj_alert", ["CN.REALESTATE"])]
-        re_sec = render_lib_section("realestate", "地产 · 周期", "付鹏周期 · 京沪告警", latest, _RE_ITEMS)
+    # 公开版：宏观/流动性/债券/地产/风险板块已迁至 precious，本仓不渲染、不取数
+    re_sec = ""
+    macro_sec = liq_sec = rate_sec = bond_sec = ""
+    macro_charts: list = []
+    liq_charts: list = []
+    bond_charts: list = []
     lib_secs = {tid: render_lib_section(tid, tt, sub, latest, items)
-                for tid, tt, sub, items in LIB_TAB_DEF}
-    macro_sec, macro_charts = render_macro_section(latest, series, obs)
-    liq_sec, liq_charts = render_liquidity_section(latest, series, obs)
-    rate_sec, rate_charts = render_rate_section(latest, series, obs)
-    if rate_sec:
-        liq_sec = (liq_sec or "") + rate_sec
-        liq_charts = list(liq_charts or []) + list(rate_charts or [])
-    bond_sec, bond_charts = render_bond_section(latest, series, obs)
+                for tid, tt, sub, items in LIB_TAB_DEF
+                if tid in ("lib_stock", "lib_futures", "lib_option")}
     mod_sec = render_modules_panel(os.path.join(HERE, "modules.json"), st)
     health_sec = render_health_section()
 
@@ -4250,9 +4208,9 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
         # 元组长度不固定（部分板块多带阈值/注释字段），统一取前 6 个
         cid, key, nm, color, unit, dec = _c[:6]
         scripts.append(chart_payload(cid, series.get(key), nm, color, unit=unit, dec=dec))
-    # 期权 / 风险 两个 Tab（主人 2026-11-25 批准扩的标签）
+    # 期权 Tab 保留；风险板块已迁 precious（2026-12-09）
     opt_sec, opt_charts = render_option_section(latest, series, obs)
-    risk_sec, risk_charts = render_risk_section(latest, series, obs)
+    risk_sec, risk_charts = "", []
 
     for cid, key, nm, color, unit, dec in bond_charts:
         scripts.append(chart_payload(cid, series.get(key), nm, color, unit=unit, dec=dec))
@@ -4294,13 +4252,7 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
     # 导航只给「真渲染出来」的板块出链接（空板块不显示，链接也别留）
     _NAV = [("stock", "股票 · 宽基"), ("lib_stock", "股票 · 库指标"),
             ("futures", "期货 · 基差"), ("lib_futures", "期货 · 库指标"),
-            ("realestate", "地产"), ("macro", "宏观"),
-            ("lib_macro", "宏观 · 库指标"),
-            ("liquidity", "流动性"), ("lib_liquidity", "流动性 · 库指标"),
-            ("liquidity_rate", "利率"),
-            ("bond", "债券 · 理财"), ("lib_us", "美股"),
             ("option", "期权 · 波动率"), ("lib_option", "期权 · 库指标"),
-            ("risk", "风险 · 结构"),
             ("health", "任务健康"), ("modules", "模块管理")]
     _has = {
         "stock": bool((erp_html or "").strip() or (etf_html or "").strip()
@@ -4347,7 +4299,7 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Stock Dashboard · 股票 / 期货 / 宏观 / 流动性 / 债券理财</title>
+<title>Stock Dashboard · 股票 / 期货 / 期权</title>
 <style>{CSS}
 </style>
 </head>
@@ -4355,7 +4307,7 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
 <div class="wrap">
 
 <header class="top">
-  <h1>Stock Dashboard<small>股票 · 期货 · 宏观 · 流动性 · 债券理财</small></h1>
+  <h1>Stock Dashboard<small>股票 · 期货 · 期权</small></h1>
   <button id="admBtn" class="adm-btn" title="管理板块显示">⚙ 管理</button>
   <div class="top-meta">
     <div><b>{obs or "—"}</b><span>数据日（上一交易日）</span></div>
