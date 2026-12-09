@@ -4,9 +4,10 @@
 
     python3 test_tech_snapshot.py
 
-覆盖 4 条：
-  1 build._cloud_snapshot_path()  文件名/目录一律问 store 要，不写死
-                                  （写死 tech_metrics.db.gz 与 datahub.db.gz 都各错过一次）
+覆盖 5 条：
+  1 build._cloud_snapshot_path()  文件名/目录一律问库要，不写死
+                                  （文件名取统一库名 dbpath.DEFAULT_NAME，
+                                  store.DB_NAME 只剩迁移期旧名，不再用作预期路径）
   2 build._snapshot_note()        快照不存在时如实说「未生成」，不暗示文件已存在
   3 case/_tools/push_snapshot.py  store.snapshot() 返回空时 exit 1
                                   （`python -m ...store --snapshot` 只打印 None 就 exit 0）
@@ -38,8 +39,14 @@ class _StubModule(types.ModuleType):
 
 
 def _install_store_stub(db_name: str, cloud: str, snapshot_ret=None,
-                        snapshot_raises: Exception = None):
-    """塞入 data_hub / data_hub.tech / store / core.localdb / core.dbpath，返回还原用的旧值。"""
+                        snapshot_raises: Exception = None, default_name: str = None):
+    """塞入 data_hub / data_hub.tech / store / core.localdb / core.dbpath，返回还原用的旧值。
+
+    ``db_name`` = ``store.DB_NAME``（迁移期旧名，真实库里仍是 tech_metrics.db）；
+    ``default_name`` = ``dbpath.DEFAULT_NAME``（统一库名）。两者分开传，才能测出
+    「页面按旧名拼路径」这个缺陷。``default_name`` 省略时与 ``db_name`` 相同，
+    老用例不受影响。
+    """
     keys = ("data_hub", "data_hub.tech", "data_hub.tech.store",
             "data_hub.core", "data_hub.core.localdb",
             "data_hub.core.dbpath")
@@ -72,7 +79,7 @@ def _install_store_stub(db_name: str, cloud: str, snapshot_ret=None,
     # （DATA_HUB_PATH 只有一个空 data_hub 目录）里会报
     # "'data_hub.core' is not a package"，push_snapshot 直接 exit 1。
     dbpath = types.ModuleType("data_hub.core.dbpath")
-    dbpath.DEFAULT_NAME = db_name
+    dbpath.DEFAULT_NAME = default_name or db_name
 
     core = _StubModule("data_hub.core")
     core.__path__ = []
@@ -116,7 +123,7 @@ def _fresh_build():
 
 # ---------------------------------------------------------- 1 快照路径
 def test_snapshot_path_follows_store_not_hardcoded():
-    """文件名/目录都来自 store：换 DB_NAME 或 cloud_dir，路径跟着变。"""
+    """文件名/目录都问库要：换统一库名或 cloud_dir，路径跟着变。"""
     saved = _install_store_stub("tech_metrics.db", "/tmp/xx/output")
     try:
         build = _fresh_build()
@@ -125,7 +132,7 @@ def test_snapshot_path_follows_store_not_hardcoded():
         sys.modules.pop("build", None)
         _restore(saved)
 
-    # 库里若改成别的 DB_NAME，页面必须跟着改，而不是继续写死 tech_metrics
+    # 库里若改成别的名字，页面必须跟着改，而不是继续写死某个名字
     saved = _install_store_stub("datahub.db", "/tmp/yy/out")
     try:
         build = _fresh_build()
@@ -133,6 +140,33 @@ def test_snapshot_path_follows_store_not_hardcoded():
     finally:
         sys.modules.pop("build", None)
         _restore(saved)
+
+
+def test_snapshot_path_uses_unified_name_not_store_db_name():
+    """#302：快照实际写 datahub.db.gz（push_snapshot 按 DEFAULT_NAME），
+    页面不能拿 store.DB_NAME（迁移期旧名 tech_metrics.db）拼预期路径。"""
+    saved = _install_store_stub("tech_metrics.db", "/tmp/mig/output",
+                                default_name="datahub.db")
+    try:
+        build = _fresh_build()
+        got = build._cloud_snapshot_path()
+    finally:
+        sys.modules.pop("build", None)
+        _restore(saved)
+    assert got == "/tmp/mig/output/datahub.db.gz", got
+
+
+def test_snapshot_path_falls_back_to_store_db_name():
+    """dbpath 不可 import（老骨架环境）时回退 store.DB_NAME，不变成空路径。"""
+    saved = _install_store_stub("tech_metrics.db", "/tmp/fb/output")
+    sys.modules.pop("data_hub.core.dbpath", None)
+    try:
+        build = _fresh_build()
+        got = build._cloud_snapshot_path()
+    finally:
+        sys.modules.pop("build", None)
+        _restore(saved)
+    assert got == "/tmp/fb/output/tech_metrics.db.gz", got
 
 
 def test_snapshot_path_empty_when_store_broken():

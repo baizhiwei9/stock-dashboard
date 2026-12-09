@@ -1451,6 +1451,14 @@ def _pick_summary(picks: List[Dict], n: int = 6) -> str:
 # 每天跑完的 payload；库里还没落当天时，用任务输出的 ``yangkangping_*.json``
 # 兜底。页面只读、不重算，口径与任务 emit 一致。
 # ════════════════════════════════════════════════════════════════
+def _local_unified_db() -> str:
+    """本机统一库默认路径（与 ``data_hub.core.dbpath.default_db_path`` 同口径）。"""
+    home = (os.environ.get("DATAHUB_HOME") or "").strip()
+    base = os.path.expanduser(home) if home else os.path.join(
+        os.path.expanduser("~"), ".local", "share", "datahub")
+    return os.path.join(base, "datahub.db")
+
+
 def _resolve_daily_db() -> str:
     """顶底任务库：统一库优先，旧部署回退 ``vix_history.db``。
 
@@ -1459,21 +1467,42 @@ def _resolve_daily_db() -> str:
     （``topbottom_daily`` 停在 12-02，统一库已到 12-07），页面读到的是
     过期数据，而任务其实写进了统一库。
 
-    解析顺序与 ``data_hub/core/dbpath.py`` 一致；仓库外的构建机不一定装了
-    data_hub，所以这里只做路径判断，不 import 它。
+    解析顺序：能 import ``data_hub.core.dbpath`` 就直接用它的 ``DB_PATH``（唯一真源）；
+    构建机上没装 data_hub 时按同一套规则自己补三条 —— ``abspath``、目录以 ``/``
+    结尾也当目录、FUSE 介质重定向（照 ``_redirect_off_fuse`` 改回本地统一库）。
     """
+    try:
+        from data_hub.core.dbpath import DB_PATH as _DB_PATH
+        if _DB_PATH:
+            return _DB_PATH
+    except Exception:                                      # noqa: BLE001
+        pass
+
+    default_name = "datahub.db"
     for key in ("DB_PATH", "DB_Path", "DATAHUB_DB_PATH"):
         raw = (os.environ.get(key) or "").strip()
         if not raw:
             continue
-        path = os.path.expanduser(raw)
-        if os.path.isdir(path):
-            path = os.path.join(path, "datahub.db")
-        return path
-    home = (os.environ.get("DATAHUB_HOME") or "").strip()
-    base = os.path.expanduser(home) if home else os.path.join(
-        os.path.expanduser("~"), ".local", "share", "datahub")
-    unified = os.path.join(base, "datahub.db")
+        # 目录判定要在 abspath 之前做：abspath 会把尾斜杠吃掉，而目录可能还没创建
+        dir_hint = raw.rstrip(os.sep) != raw
+        path = os.path.abspath(os.path.expanduser(raw))
+        if os.path.isdir(path) or dir_hint:
+            path = os.path.join(path, default_name)
+        # 库不能落在 FUSE 云盘上（SQLite 的 WAL/-shm mmap 会触发不可捕获的 SIGBUS）。
+        # 判定函数在 data_hub.core.lock；没有 data_hub 时无法判定 → 明确跳过并注释，
+        # 此时 DB_PATH 通常是本机本地盘路径，不重定向。
+        try:
+            from data_hub.core.lock import is_fuse_path as _is_fuse
+        except Exception:                                  # noqa: BLE001
+            _is_fuse = None
+        if _is_fuse is not None:
+            try:
+                if _is_fuse(path):
+                    path = _local_unified_db()
+            except Exception:                              # noqa: BLE001
+                pass
+        return os.path.abspath(path)
+    unified = _local_unified_db()
     if os.path.exists(unified):
         return unified
     return os.path.expanduser("~/.local/share/cozedb/vix_history.db")
