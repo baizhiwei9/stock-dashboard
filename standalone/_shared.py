@@ -134,6 +134,115 @@ def feishu_hook() -> str:
     return ""
 
 
+_MACHINE_ALIAS = {"DH4300PLUS": "NAS"}
+
+
+def machine_name() -> str:
+    """消息头里的机器名。
+
+    硬规矩（2026-12-07 大佬定）：与 server/看板同步一律叫 ``NAS``，
+    内核 hostname 是 DH4300PLUS，直接上报会被 403。
+    """
+    for key in ("STANDALONE_MACHINE", "ASYNC_DASHBOARD_MACHINE", "DASHBOARD_MACHINE"):
+        v = os.environ.get(key, "").strip()
+        if v:
+            return v
+    v = (config().get("MACHINE") or "").strip()
+    if v:
+        return v
+    h = (socket.gethostname() or "").strip()
+    return _MACHINE_ALIAS.get(h, h or "unknown")
+
+
+def _notify_cfg() -> dict:
+    """读 ~/.config/dumate/notify.json（不存在返回 {}）。"""
+    p = os.path.expanduser("~/.config/dumate/notify.json")
+    if not os.path.exists(p):
+        return {}
+    try:
+        return json.load(open(p, encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def feishu_private_chat() -> str:
+    """系统告警的收件人（飞书私聊 chat_id，不是群）。
+
+    顺序：env CRON_GUARD_FEISHU_CHAT / FEISHU_PRIVATE_CHAT → config.env
+    → notify.json feishu.default_chat → feishu.open_id
+    """
+    for key in ("CRON_GUARD_FEISHU_CHAT", "FEISHU_PRIVATE_CHAT"):
+        v = os.environ.get(key, "").strip()
+        if v:
+            return v
+    v = (config().get("FEISHU_PRIVATE_CHAT") or config().get("ALERT_FEISHU_CHAT") or "").strip()
+    if v:
+        return v
+    f = _notify_cfg().get("feishu") or {}
+    return (f.get("default_chat") or f.get("open_id") or "").strip()
+
+
+_TK = {"token": "", "exp": 0.0}
+
+
+def _tenant_token(app_id: str, app_secret: str) -> str:
+    """取 tenant_access_token（进程内缓存 25 分钟）。"""
+    import time
+    now = time.time()
+    if _TK["token"] and now < _TK["exp"]:
+        return _TK["token"]
+    req = urllib.request.Request(
+        "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
+        data=json.dumps({"app_id": app_id, "app_secret": app_secret}).encode("utf-8"),
+        headers={"Content-Type": "application/json"})
+    r = json.loads(urllib.request.urlopen(req, timeout=15).read().decode("utf-8", "replace"))
+    if r.get("code") != 0 or not r.get("tenant_access_token"):
+        raise RuntimeError("token: %s" % (r.get("msg") or r))
+    _TK["token"] = r["tenant_access_token"]
+    _TK["exp"] = now + 25 * 60
+    return _TK["token"]
+
+
+def send_feishu_private(title: str, text: str, template: str = "red",
+                        timeout: int = 20) -> tuple:
+    """发一条卡片到**飞书私聊**（自建应用 im/v1/messages）。
+
+    ⚠️ 系统报警不许发群（2026-12-08 硬规矩 E）。自定义机器人 webhook
+    **不看 receive_id、只会发进它绑定的群**，所以这里不走 webhook。
+    凭据取 notify.json 的 feishu.app_id/app_secret + default_chat。
+    返回 (ok, 说明)。
+    """
+    f = _notify_cfg().get("feishu") or {}
+    app_id = (os.environ.get("FEISHU_APP_ID") or f.get("app_id") or "").strip()
+    app_secret = (os.environ.get("FEISHU_APP_SECRET") or f.get("app_secret") or "").strip()
+    chat = feishu_private_chat()
+    if not (app_id and app_secret):
+        return False, "飞书未发送：缺 app_id/app_secret（私聊不发 webhook）"
+    if not chat:
+        return False, "飞书未发送：缺私聊 chat_id（feishu.default_chat）"
+    rid_type = "open_id" if chat.startswith("ou_") else "chat_id"
+    card = {
+        "config": {"wide_screen_mode": True},
+        "header": {"title": {"tag": "plain_text", "content": title}, "template": template},
+        "elements": [{"tag": "div", "text": {"tag": "lark_md", "content": text[:12000]}}],
+    }
+    body = {"receive_id": chat, "msg_type": "interactive",
+            "content": json.dumps(card, ensure_ascii=False)}
+    try:
+        tok = _tenant_token(app_id, app_secret)
+        req = urllib.request.Request(
+            "https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=%s" % rid_type,
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json",
+                     "Authorization": "Bearer " + tok})
+        r = json.loads(urllib.request.urlopen(req, timeout=timeout).read().decode("utf-8", "replace"))
+        if r.get("code") == 0:
+            return True, "飞书私聊已发（%s）" % ((r.get("data") or {}).get("message_id") or "ok")
+        return False, "飞书私聊失败：%s" % (r.get("msg") or r)
+    except Exception as exc:
+        return False, "飞书私聊失败：%s: %s" % (type(exc).__name__, exc)
+
+
 # ──────────────────────────── 交易日历 ────────────────────────────
 _CAL_CACHE = "trade_cal.json"
 
