@@ -95,9 +95,6 @@ RISK_VIRT_KEYS = ["risk.daily_composite", "risk.gsratio_cross",
                   "style.drift_z", "style.drift_state", "style.drift_advice",
                   "midline.gex_alert", "midline.kurt_alert"]
 
-# 股债性价比（ERP）：沪深300 口径
-ERP_KEYS = ["stock.erp_300", "stock.ey_300", "stock.pe_300", "stock.erp_300_pct"]
-
 # 环流日报 · 告警汇总（a_circulation 转录，security 用空串虚拟标的）
 # 这几个 key 必须进白名单，否则 load_all() 静默不装载，看板拿不到值。
 FLOW_KEYS = ["flow.alert_count", "flow.warn_count",
@@ -186,8 +183,6 @@ LIB_TAB_DEF = [
 ALLA_SEC = "881001.WI"        # 万得全 A：全市场口径
 RISK_IDX_SEC = "000852.SH"    # 中证1000：多数结构指标落这个标的
 RISK_HS3_SEC = "000300.SH"    # 沪深300：风险释放走这个标的
-ERP_SEC = "000300.SH"         # 沪深300：股债性价比口径
-
 BOND_SEC = "CN.BOND"
 
 GLOBAL_SEC = "GLOBAL.MACRO"
@@ -1478,7 +1473,7 @@ table.mod-tab.fut td:nth-child(2){font-variant-numeric:tabular-nums}
 .al-item .dt{color:var(--tx2);font-size:12px}
 .al-empty{padding:12px 16px;color:var(--tx3);font-size:12.5px}
 
-/* ══ 股债性价比（股票栏专属）══ */
+/* ══ 跨栏整宽卡（etf-fund 宽基ETF资金跟踪）══ */
 .erp-card{grid-column:1/-1}
 .erp-card .idx-body{padding:0}
 .erp-card .kvs{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
@@ -2084,60 +2079,6 @@ def render_lib_section(tab_id: str, title: str, sub: str,
             '</div></section>'
             % (tab_id, html.escape(title), html.escape(sub), "".join(rows)))
 
-
-def render_erp_card(latest: Dict, series: Dict, obs: Optional[str]):
-    """股债性价比卡（股票栏专属，按用户要求不放宏观栏）。
-
-    股债利差 = 沪深300 盈利收益率 EY − 10Y 国债收益率 BY。
-    值越高 = 股票相对债券越便宜。分位越高 = 当前越偏股票便宜。
-
-    返回 (html, chart_script)；无数据时 chart_script 为空串。
-    """
-    SID = "000300.SH"
-    erp = v(latest, "stock.erp_300", SID)
-    ey = v(latest, "stock.ey_300", SID)
-    pe = v(latest, "stock.pe_300", SID)
-    pct = v(latest, "stock.erp_300_pct", SID)
-
-    head = ('<header><div class="ttl"><h3>股债性价比</h3>'
-            '<code>%s</code><span class="sm pair">EY − 10Y国债</span></div>'
-            '<div class="bds">%s</div></header>' % (SID, ""))
-    if erp is None:
-        return "", ""        # 无数据 → 整张卡不渲染
-
-    # 分位分档：越高越偏股票便宜（绿），越低越偏债券贵（红）
-    if pct is None:
-        zone, zcls = "—", "flat"
-    elif pct >= 80:
-        zone, zcls = "股票很便宜", "down"
-    elif pct >= 60:
-        zone, zcls = "偏股票", "down"
-    elif pct > 40:
-        zone, zcls = "中性", "flat"
-    elif pct > 20:
-        zone, zcls = "偏债券", "up"
-    else:
-        zone, zcls = "股票偏贵", "up"
-
-    kvs = []
-    kvs.append(kv("股债利差",
-                  '<span class="%s">%.2f</span> <span class="sm">pp</span>'
-                  % (zcls, erp)))
-    kvs.append(kv("盈利收益率 EY", num(ey, 2, "%")))
-    kvs.append(kv("沪深300 PE", num(pe, 2, "倍")))
-    kvs.append(kv("历史分位",
-                  '%s <span class="sm %s">%s</span>'
-                  % (num(pct, 1, "%"), zcls, zone)))
-
-    rows = series.get(("stock.erp_300", SID)) or []
-    blk = ('<div class="blk"><div class="kvs">%s</div>%s</div>'
-           % ("".join(kvs),
-              chart_block("t_erp_300", rows)))
-    script = chart_payload("t_erp_300", rows, "股债利差", "#e0a33e",
-                           unit="pp", dec=2)
-    body = '<div class="idx-body">%s</div>' % blk
-    return ('<section class="idx-card erp-card" data-sec="erp" data-def="1">'
-            '%s%s</section>' % (head, body)), script
 
 def render_etf_fund_card():
     """宽基ETF资金跟踪卡（股票栏）：盘中每轮落库的快照 + 判定 + 数据时间戳。
@@ -4244,9 +4185,6 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
         _api = {}
     adm_port = int(_api.get("port") or 8767)
 
-    erp_html, erp_script = render_erp_card(latest, series, obs)
-    if erp_script:
-        scripts.append(erp_script)
     etf_html = render_etf_fund_card()
 
     # 导航只给「真渲染出来」的板块出链接（空板块不显示，链接也别留）
@@ -4255,8 +4193,8 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
             ("option", "期权 · 波动率"), ("lib_option", "期权 · 库指标"),
             ("health", "任务健康"), ("modules", "模块管理")]
     _has = {
-        "stock": bool((erp_html or "").strip() or (etf_html or "").strip()
-                      or cards or reg_in.get("stock")),
+        "stock": bool((etf_html or "").strip() or cards
+                      or reg_in.get("stock")),
         "futures": bool((futures_sec or "").strip() or reg_in.get("futures")),
         "realestate": bool((re_sec or "").strip() or reg_in.get("realestate")),
         "macro": bool((macro_sec or "").strip() or reg_in.get("macro")),
@@ -4331,7 +4269,7 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
 <div class="layout">
   <div class="grid-idx">
 
-    {wrap("stock", erp_html + etf_html + "".join(cards), reg_in['stock'], obs)}
+    {wrap("stock", etf_html + "".join(cards), reg_in['stock'], obs)}
 
     {wrap("lib_stock", lib_secs.get("lib_stock", ""), "", None)}
 
