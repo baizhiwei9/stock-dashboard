@@ -2433,17 +2433,14 @@ def _re_chart_png() -> str:
     """四指标合图（datahub `chart-four` 的产物）本地路径；找不到返回空串。
 
     本仓是纯展示模块：不自己出图、不联网，只按候选路径找现成的 PNG。
-    图由 `python -m data_hub.house chart-four` 生成，默认落在 house 域 data 目录
-    （`datahub-multi-tier/data_hub/house/data/four_panel.png`，该目录不入库）。
+    图由地产任务生成（`python -m ak_data.house chart-four`，地产域已迁私有 ak-data）；
+    本仓只按 HOUSE_CHART_PNG / HOUSE_DATA_DIR 环境变量找现成 PNG，不自己出图。
     找不到就不显示这一块，绝不阻断整页构建。
     """
     hd = (os.environ.get("HOUSE_DATA_DIR") or "").strip()
     cands = [
         (os.environ.get("HOUSE_CHART_PNG") or "").strip(),
         os.path.join(hd, "four_panel.png") if hd else "",
-        os.path.abspath(os.path.join(HERE, "..", "datahub-multi-tier",
-                                     "data_hub", "house", "data", "four_panel.png")),
-        os.path.abspath(os.path.join(HERE, "case", "house_watch", "data", "four_panel.png")),
     ]
     for p in cands:
         if p and os.path.isfile(p) and os.path.getsize(p) > 10240:
