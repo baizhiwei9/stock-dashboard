@@ -76,8 +76,10 @@ ACK = os.path.join(CACHE, 'cron_guard_ack.json')
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import _shared as S  # noqa: E402
 
-HOOK = S.feishu_hook()
-SIGN = '📎 来自钉钉OpenClaw'
+# 2026-12-10：系统报警**只发飞书私聊**（硬规矩 E），且消息头带机器名+任务名（硬规矩 D）。
+# 自定义机器人 webhook 不看 receive_id，只会进它绑定的群，所以这里不再用 webhook。
+def source_head() -> str:
+    return f"📎 来自 {S.machine_name()} · 定时任务看门狗（cron_guard）"
 
 # ============================================================
 # 受监控任务表
@@ -432,7 +434,8 @@ def in_quiet(t0: dt.datetime) -> bool:
 def build_card(stale: list, t0: dt.datetime) -> tuple:
     n_crit = sum(1 for r in stale if r['level'] == 'crit')
     title = f"{'🔴' if n_crit else '🟠'} 定时任务停摆告警 · {t0:%m-%d %H:%M}"
-    lines = [f"**{len(stale)} 个任务日志超期未更新**（其中 {n_crit} 个严重）", '']
+    lines = [source_head(), '',
+             f"**{len(stale)} 个任务日志超期未更新**（其中 {n_crit} 个严重）", '']
     for r in sorted(stale, key=lambda x: -(x['age_h'] or 1e9)):
         icon = '🔴' if r['level'] == 'crit' else '🟠'
         age = r['age_h'] if r['age_h'] is not None else -1
@@ -444,6 +447,7 @@ def build_card(stale: list, t0: dt.datetime) -> tuple:
             lines.append(f"　⚠️ {r['error']}")
         if r['note']:
             lines.append(f"　💡 {r['note']}")
+        lines.append(f"　日志：{r['log']}")
         lines.append('')
     lines.append('<font color="grey">阈值与任务表见 stock-dashboard/standalone/cron_guard/；'
                  '同一任务每天只报一次。</font>')
@@ -459,22 +463,8 @@ def _tol_text(r: dict) -> str:
 
 
 def push_feishu(title: str, text: str) -> tuple:
-    import urllib.request
-    body = {'msg_type': 'interactive', 'card': {
-        'config': {'wide_screen_mode': True},
-        'header': {'title': {'tag': 'plain_text', 'content': title}, 'template': 'red'},
-        'elements': [
-            {'tag': 'markdown', 'content': SIGN},
-            {'tag': 'div', 'text': {'tag': 'lark_md', 'content': text[:12000]}},
-        ]}}
-    req = urllib.request.Request(
-        HOOK, data=json.dumps(body).encode('utf-8'),
-        headers={'Content-Type': 'application/json'})
-    try:
-        r = urllib.request.urlopen(req, timeout=20).read().decode('utf-8', 'replace')
-        return True, r
-    except Exception as e:
-        return False, f'{type(e).__name__}: {e}'
+    """推飞书**私聊**（系统报警不发群，硬规矩 E）。返回 (ok, 说明)。"""
+    return S.send_feishu_private(title, text)
 
 
 def main() -> int:
