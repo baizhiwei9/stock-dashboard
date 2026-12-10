@@ -9,53 +9,6 @@
   },
   "modules": [
     {
-      "key": "macro",
-      "title": "宏观与美元环流",
-      "desc": "M2 / GDP / CPI / PPI / 社融 / M1-M2剪刀差 + 美元指数 / 离岸在岸人民币",
-      "domains": [
-        "macro"
-      ],
-      "sched": {
-        "mode": "daily",
-        "at": "21:00",
-        "weekdays": [
-          1,
-          2,
-          3,
-          4,
-          5
-        ]
-      },
-      "cwd": "{{DATAHUB_ROOT}}",
-      "cmd": "PYTHONPATH={{DATAHUB_ROOT}} python3 -m data_hub.tech.health_run --name \"宏观与美元环流\" --timeout 2400 -- python3 -u -m data_hub.tech.producers.macro_daily --days 500",
-      "timeout": 2400,
-      "enabled": true
-    },
-    {
-      "key": "liquidity",
-      "title": "流动性与两融",
-      "desc": "DR001 / DR007 / SHIBOR3M / OMO净投放 / GC001 / 国债10Y·2Y / 中美利差 + 两融余额·维持担保比例",
-      "domains": [
-        "liquidity",
-        "margin"
-      ],
-      "sched": {
-        "mode": "daily",
-        "at": "21:20",
-        "weekdays": [
-          1,
-          2,
-          3,
-          4,
-          5
-        ]
-      },
-      "cwd": "{{DATAHUB_ROOT}}",
-      "cmd": "PYTHONPATH={{DATAHUB_ROOT}} python3 -m data_hub.tech.health_run --name \"流动性与两融\" --timeout 2400 -- python3 -u -m data_hub.tech.producers.liquidity_daily --days 500",
-      "timeout": 2400,
-      "enabled": true
-    },
-    {
       "key": "rmt",
       "title": "RMT 随机矩阵",
       "desc": "全成分股收益率矩阵 → 吸收率 AR5 / 特征值比 λ1λ2 / 最优熵 oe / 秩相关 RC",
@@ -168,29 +121,6 @@
       },
       "cwd": "{{DATAHUB_ROOT}}",
       "cmd": "PYTHONPATH={{DATAHUB_ROOT}} python3 -m data_hub.tech.health_run --name \"期权定价(IV/偏度/PCR/VIX)\" --timeout 1800 -- python3 -u -m data_hub.tech.producers.option_daily --days 3",
-      "timeout": 1800,
-      "enabled": true
-    },
-    {
-      "key": "bond",
-      "title": "债券与理财",
-      "desc": "中债国债 8 期限曲线 / 期限利差与曲线形态 / 企业债AAA·同业存单AAA 信用利差 / 货币基金 7 日年化（类理财收益锚）",
-      "domains": [
-        "bond"
-      ],
-      "sched": {
-        "mode": "daily",
-        "at": "18:40",
-        "weekdays": [
-          1,
-          2,
-          3,
-          4,
-          5
-        ]
-      },
-      "cwd": "{{DATAHUB_ROOT}}",
-      "cmd": "PYTHONPATH={{DATAHUB_ROOT}} python3 -m data_hub.tech.health_run --name \"债券与理财\" --timeout 1800 -- python3 -u -m data_hub.tech.producers.bond_daily --days 12",
       "timeout": 1800,
       "enabled": true
     },
