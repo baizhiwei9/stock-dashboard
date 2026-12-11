@@ -99,8 +99,19 @@ def _write_json(path: str, obj) -> None:
     os.replace(tmp, path)
 
 
+def _has_pipeline(tdir: str) -> bool:
+    return os.path.isfile(os.path.join(tdir, "pipeline.py"))
+
+
 def load_task(key: str) -> Optional[Dict]:
-    """按 key 找任务：先 case/，再 CASE_EXTRA_DIRS 里的私有目录。"""
+    """按 key 找任务：原先 case/ 优先，但迁移遗留的旧副本不能遮住新实现。
+
+    2026-12-11 house_watch 连续失败：生产 case/ 还留着迁移前的旧副本，
+    它没有 pipeline.py；真正已迁到 CASE_EXTRA_DIRS 的新任务有 pipeline.py。
+    case/ 优先会让旧副本抢先命中，emit 只能拿到 0 条 points。
+    这里只在「本地 case/ 副本没有 pipeline.py、外部迁移副本有 pipeline.py」
+    时改选外部副本；其它重复仍保持 case/ 优先，避免改变既有约定。
+    """
     dirs = [CASE_DIR]
     try:
         import case_registry as CR
@@ -108,14 +119,24 @@ def load_task(key: str) -> Optional[Dict]:
     except Exception:                                     # noqa: BLE001
         extra = (os.environ.get("CASE_EXTRA_DIRS") or "").replace(";", ":")
         dirs += [x.strip() for x in extra.split(":") if x.strip() and os.path.isdir(x.strip())]
+
+    found: List[Dict] = []
     for base in dirs:
         tdir = os.path.join(base, key)
         t = _read_json(os.path.join(tdir, "task.json"), None)
         if isinstance(t, dict):
             t["_dir"] = tdir
             t["source"] = "case" if base == CASE_DIR else "case-external"
-            return t
-    return None
+            found.append(t)
+    if not found:
+        return None
+    first = found[0]
+    if first.get("source") == "case" and not _has_pipeline(first["_dir"]):
+        for candidate in found[1:]:
+            if (candidate.get("source") == "case-external"
+                    and _has_pipeline(candidate["_dir"])):
+                return candidate
+    return first
 
 
 def load_pipeline(task: Dict):
