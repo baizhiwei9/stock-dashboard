@@ -193,7 +193,7 @@ python3 case/_lib/publish.py --task clearance_cycle    # msg 末尾出现「已�
 ```
 
 任务编排的**唯一执行入口**是本仓的 `case/_lib/runner.py`（fetch → check → render → emit →
-dispatch 五阶段）。私有仓 `precious-task` 的 README 里引用的就是**这个文件**，它自己并没有
+push（可选）→ dispatch）。私有仓 `precious-task` 的 README 里引用的就是**这个文件**，它自己并没有
 一份 `case/_lib/runner.py`；换机时只需拷本仓，不要把 runner 当成私有仓的资产。
 
 任务按标签归类，`section` 同时决定面板 Tab 与投递行为。当前 `case/` 下共 56 个 `task.json`，

@@ -237,6 +237,7 @@
                   "check",
                   "render",
                   "emit",
+                  "push",
                   "dispatch"
                 ]
               },

@@ -32,7 +32,7 @@
 ```
 <task-dir>/                 # 目录名必须等于 task.json 的 key
 ├── task.json               # 唯一必需文件，见第三节
-├── pipeline.py             # 可选：五阶段钩子（与 stages.cmd 二选一）
+├── pipeline.py             # 可选：阶段钩子（与 stages.cmd 二选一）
 ├── data/                   # 取数产物（运行时生成，不入库）
 ├── out/                    # 报告、latest.json、check.json、status.json、alerts.json（不入库）
 └── logs/                   # 运行日志（不入库）
@@ -65,7 +65,7 @@ export CASE_EXTRA_DIRS=/srv/private-tasks/case:/srv/another/case
 
 | 字段 | 说明 |
 |---|---|
-| `pipeline` | 推荐。声明五阶段，由 `runner.py` 驱动 |
+| `pipeline` | 推荐。声明阶段（`push` 可选），由 `runner.py` 驱动 |
 | `cmd` | 兼容旧任务。没有 pipeline 时直接跑这条命令，框架不介入阶段与检查 |
 
 ### 展示与依赖
@@ -152,7 +152,7 @@ export CASE_EXTRA_DIRS=/srv/private-tasks/case:/srv/another/case
 
 | 字段 | 说明 |
 |---|---|
-| `name` | 五阶段之一：`fetch` / `check` / `render` / `emit` / `dispatch`，顺序即执行顺序 |
+| `name` | 阶段之一：`fetch` / `check` / `render` / `emit` / `push` / `dispatch`，顺序即执行顺序；`push` 可选 |
 | `cmd` | 该阶段的命令，工作目录是任务目录 |
 | `builtin` | 用框架内置实现：`artifacts`（通用校验）、`emit`（写 latest.json 并落库） |
 | `hook` | `true` 表示用任务目录 `pipeline.py` 里的同名函数 |
@@ -164,7 +164,7 @@ export CASE_EXTRA_DIRS=/srv/private-tasks/case:/srv/another/case
 
 ---
 
-## 四、五阶段契约
+## 四、阶段契约
 
 | 阶段 | 必须做的事 | 产物 | 失败后果 |
 |---|---|---|---|
@@ -172,7 +172,8 @@ export CASE_EXTRA_DIRS=/srv/private-tasks/case:/srv/another/case
 | `check` | 校验产物 | `out/check.json` | 报警；`on_fail=stop` 时中断 |
 | `render` | 出报告 | `out/report.*` | 中断，报警 |
 | `emit` | 写指标模板并落库 | `out/latest.json` | 中断，报警 |
-| `dispatch` | 调任务自己的推送 | 无 | 一般设 `optional`，只报警 |
+| `push` | 可选：发对外消息（飞书等），与 dispatch 分开 | 无 | 一般设 `optional`，只报警 |
+| `dispatch` | 收尾：调任务自己的推送 / 写看板 | 无 | 一般设 `optional`，只报警 |
 
 **退出码**：`0` 成功；非 0 视为该阶段失败。框架整体退出码：`0` 全通过、`1` 阶段失败、`3` 检查不通过。
 

@@ -8,7 +8,8 @@
     check     检查        → 结果落 out/check.json，不通过就报警
     render    出报告      → 产物落 out/（报告文件）
     emit      出指标      → 写模板路径 out/latest.json，再落 DataHub 指标仓
-    dispatch  分发        → 调任务自己的推送（报告 / 邮件），框架不代发
+    push      推送        → 可选：调任务自己的对外消息推送（飞书等）
+    dispatch  分发        → 收尾：调任务自己的推送 / 写看板，框架不代发
 
 为什么这样改：面板只读指标仓，所以"数据从哪来、什么时候算、算不出来怎么报警、报告落在哪"
 必须由框架统一管；任务只保留自己的业务逻辑（怎么取、怎么算、怎么发），挂到对应阶段上。
@@ -25,6 +26,7 @@
          {"name": "check",    "builtin": "artifacts"},
          {"name": "render",   "cmd": "python3 -u render.py"},
          {"name": "emit",     "builtin": "emit"},
+         {"name": "push",     "cmd": "python3 -u push.py", "optional": true},
          {"name": "dispatch", "cmd": "python3 -u dispatch.py", "optional": true}
        ]
      }
@@ -35,6 +37,7 @@
      def check(ctx):    return checks.artifacts(ctx.task, ctx.started)  # 或自定义
      def render(ctx):   ...
      def emit(ctx):     ctx.emit([{...}, ...])                          # 或返回 list
+     def push(ctx):     ctx.sh("python3 -u run_daily.py --push-only")   # 可选
      def dispatch(ctx): ctx.sh("python3 -u run_daily.py --send")
 
   同名阶段优先用 pipeline.py 的钩子，没有钩子再看 stages 里的声明。
@@ -66,9 +69,9 @@ from typing import Any, Dict, List, Optional
 HERE = os.path.dirname(os.path.abspath(__file__))
 CASE_DIR = os.path.dirname(HERE)
 ROOT = os.path.dirname(CASE_DIR)
-STAGES = ("fetch", "check", "render", "emit", "dispatch")
+STAGES = ("fetch", "check", "render", "emit", "push", "dispatch")
 STAGE_CN = {"fetch": "取数", "check": "检查", "render": "出报告",
-            "emit": "出指标", "dispatch": "分发"}
+            "emit": "出指标", "push": "推送", "dispatch": "分发"}
 
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
@@ -293,7 +296,7 @@ def _stage_spec(task: Dict, name: str) -> Dict:
             return st
     # legacy 任务：task.json 只有 cmd、没有 pipeline.stages（如 `bash run.sh`、
     # `python3 -u run.py`）。这类任务的取数/计算/出报告全在那条 cmd 里，
-    # 旧逻辑会让五个阶段全「未配置，跳过」→ 任务空转，check 再报「data/ 空」，
+    # 旧逻辑会让各阶段全「未配置，跳过」→ 任务空转，check 再报「data/ 空」，
     # 看着像数据源坏了。把 cmd 挂到 fetch 阶段执行，让 runner 单跑 = 真跑一遍。
     if name == "fetch" and task.get("cmd") and not (pipe.get("stages") or []):
         return {"name": "fetch", "cmd": task["cmd"],
@@ -417,7 +420,7 @@ def run_stage(name: str, ctx: Ctx, hook, spec: Dict, verify: bool) -> Dict:
         return {"name": name, "ok": ok, "rc": int(prc or 0), "sec": round(time.time() - t0, 1),
                 "detail": detail, "result": out}
 
-    # fetch / render / dispatch：钩子优先，其次 stages 里的 cmd
+    # fetch / render / push / dispatch：钩子优先，其次 stages 里的 cmd
     if ctx.dry and callable(hook):
         ctx.log("  dry-run 不执行 %s 钩子" % name)
         return {"name": name, "ok": True, "rc": 0, "sec": 0.0, "detail": "dry-run 跳过",
@@ -840,7 +843,7 @@ def main(argv: List[str]) -> int:
                       for it in final_check["items"] if not it["ok"]], "error")
 
     # 防「空转」：声明了 pipeline 却没有任何阶段真正执行（既无 pipeline.py 钩子、
-    # 也无 stages[].cmd），旧逻辑是五阶段全「未配置，跳过」并记 ok —— 任务空转还报成功。
+    # 也无 stages[].cmd），旧逻辑是各阶段全「未配置，跳过」并记 ok —— 任务空转还报成功。
     # 这里把它判成硬失败，宁可报错也不要静默通过（dry-run 只打印阶段，不参与）。
     ran_stage = any(r.get("name") in STAGES and not r.get("skipped") for r in results)
     fetch_skipped = any(r.get("name") == "fetch" and r.get("skipped")

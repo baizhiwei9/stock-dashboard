@@ -39,7 +39,8 @@ UNSORTED = "unsorted"
 KEY_RE = re.compile(r"^[a-z0-9_]{2,40}$")
 AT_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 # 框架生命周期：有 pipeline 的任务由 case/_lib/runner.py 按这几个阶段驱动
-PIPELINE_STAGES = ("fetch", "check", "render", "emit", "dispatch")
+# push 是可选的独立推送阶段（如先落库再发飞书），排在 dispatch 收尾之前。
+PIPELINE_STAGES = ("fetch", "check", "render", "emit", "push", "dispatch")
 VISIBILITIES = ("public", "private")
 # 别名过渡期：老任务写的是 internal，语义等同 private。等 precious-task 里
 # 17 个 task.json 全部改成 private 之后再删掉这张表（见 case/_seed/visibility.md）。

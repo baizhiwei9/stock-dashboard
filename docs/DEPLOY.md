@@ -14,7 +14,7 @@
 ## 0. 一句话架构
 
 - **看板本体**（`build.py`）只读 DataHub 的 `data_hub.tech` 指标仓生成 `index.html`，不直连数据源。
-- **所有任务**在 `case/<task>/` 里（五阶段：取数 → 检查 → 出报告 → 出指标 → 分发），由 `scheduler.py` 按 `task.json` 定时驱动。
+- **所有任务**在 `case/<task>/` 里（阶段：取数 → 检查 → 出报告 → 出指标 → 推送（可选）→ 分发），由 `scheduler.py` 按 `task.json` 定时驱动。
 - **`scheduler.py` 是唯一的调度器**，也是唯一需要常驻的进程；它同时提供 HTTP 控制台（默认 `:8767`）。
 
 ---
@@ -198,7 +198,7 @@ python3 scheduler.py health        # 0=健康 / 1=未运行 / 2=僵死
 先手动跑一个任务验证链路，再等它自己定时跑：
 
 ```bash
-python3 scheduler.py run tech_consensus              # 立刻跑一次（走 runner 五阶段）
+python3 scheduler.py run tech_consensus              # 立刻跑一次（走 runner 阶段链路）
 python3 case/_lib/runner.py --task tech_consensus --dry-run   # 只看阶段链路，不执行
 ```
 
