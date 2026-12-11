@@ -4,7 +4,7 @@
 取数、计算、检查、报警、出报告、发送全部落在 `case/<task>/` 里，由 `scheduler.py`
 （TaskManager）按各自 `task.json` 的 `sched` 定时驱动。
 
-一句话：**任务不再"自己跑完自己发"，而是按框架的五个阶段走：取数 → 检查 → 出报告 → 出指标 → 分发。**
+一句话：**任务不再"自己跑完自己发"，而是按框架的阶段走：取数 → 检查 → 出报告 → 出指标 → 推送（可选）→ 分发。**
 
 ---
 
@@ -69,7 +69,7 @@ case/
 ├── _schema/task.schema.json    task.json 契约（含 pipeline）
 ├── _seed/tasks.json            迁移清单：key/name/cron/section/root/entry/skip/needs_llm
 ├── _lib/
-│   ├── runner.py               五阶段驱动（唯一执行入口）
+│   ├── runner.py               阶段驱动（唯一执行入口，push 可选）
 │   ├── checks.py               通用校验：产物 / 新鲜度 / quality 占比
 │   ├── alert.py                报警：out/alerts.json + 可选 webhook
 │   ├── assets.py               中文字体运行时准备（字体不入库）
@@ -85,7 +85,7 @@ case/
 │   └── fix_imports.py          把漏掉的本地 .py 模块补回任务目录
 └── <task-key>/
     ├── task.json               元数据 + 调度 + pipeline
-    ├── pipeline.py             五阶段钩子
+    ├── pipeline.py             阶段钩子
     ├── data/                   取数产物（运行时生成，不入库）
     ├── out/                    报告、latest.json、check.json、status.json、alerts.json（不入库）
     └── logs/                   运行日志（不入库）
@@ -125,7 +125,7 @@ case/
 # export PYLIBS_DIR=/path/to/pylibs   # 可选：不设就走系统 site-packages
 export PYTHONPATH=/path/to/datahub-repo:$PWD
 
-python3 case/_lib/runner.py --task tech_consensus              # 完整五阶段
+python3 case/_lib/runner.py --task tech_consensus              # 完整阶段链路
 python3 case/_lib/runner.py --task tech_consensus --dry-run     # 只打印阶段，不执行
 python3 case/_lib/runner.py --task tech_consensus --only fetch,check
 python3 case/_lib/runner.py --task tech_consensus --no-publish  # 只写模板不落库
@@ -178,7 +178,7 @@ python3 case/_tools/make_pipeline.py --only tech_consensus --force
 | `requires` | | 外部依赖名（如 `pylibs`），靠环境变量找 |
 | `timeout` / `enabled` | | 超时秒数（>=60 整数，默认 1800）/ 是否参与调度（布尔） |
 
-`pipeline.stages[]` 每项：`name`（五阶段之一）、`cmd` 或 `builtin`（`artifacts`/`emit`）
+`pipeline.stages[]` 每项：`name`（阶段之一，`push` 可选）、`cmd` 或 `builtin`（`artifacts`/`emit`）
 或 `hook: true`（用任务目录 `pipeline.py` 的同名函数）、`timeout`、`optional`（失败只报警）、`as_of`。
 
 ---
