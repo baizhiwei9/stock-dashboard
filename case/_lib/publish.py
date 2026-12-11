@@ -89,20 +89,20 @@ def _write_json(path: str, obj) -> None:
 
 
 def task_dir(key: str) -> str:
-    """任务目录：先 case/，再 CASE_EXTRA_DIRS（私有仓 precious-task 挂在这）。
+    """任务目录：与 runner.load_task 走同一个 resolve_task_dir。
 
     2026-12-01：原先只拼 CASE_DIR → 私有任务（CASE_EXTRA_DIRS 挂进来）永远
     「缺少 case/<key>/out/latest.json」，指标一行都落不了库，页面全空白。
-    与 runner.load_task 用同一套找法（case_registry.task_dirs）。
+    2026-12-11：迁移遗留副本与 runner 的选目录规则必须一致，否则 emit 写新
+    目录、publish 读旧目录，退出 0 但落的是旧数据。
     """
     try:
         if HERE not in sys.path:
             sys.path.insert(0, HERE)
         import case_registry as CR
-        for base in CR.task_dirs(None):
-            d = os.path.join(base, key)
-            if os.path.isfile(os.path.join(d, "task.json")):
-                return d
+        d = CR.resolve_task_dir(key)
+        if d:
+            return d
     except Exception:
         pass
     return os.path.join(CASE_DIR, key)
@@ -391,14 +391,24 @@ def all_keys() -> List[str]:
     挂进来的私有任务（task_dir 认得出，all_keys 认不出，私有页指标一行都落不了库）。
     """
     out: List[str] = []
-    roots = [CASE_DIR]
     try:
         if HERE not in sys.path:
             sys.path.insert(0, HERE)
         import case_registry as CR
-        roots = CR.task_dirs(None)
+        seen = set()
+        for key, _d, _src in CR.iter_task_candidates(None):
+            if key not in seen:
+                seen.add(key)
+                out.append(key)
+        return out
     except Exception:
         pass
+    roots = [CASE_DIR]
+    extra = (os.environ.get("CASE_EXTRA_DIRS") or "").replace(";", ":")
+    for p in extra.split(":"):
+        p = p.strip()
+        if p and os.path.isdir(p) and p not in roots:
+            roots.append(p)
     seen = set()
     for root in roots:
         try:

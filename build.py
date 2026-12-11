@@ -2245,22 +2245,19 @@ def render_futures_section() -> str:
     return ""
 
 def _case_task_dir(key: str) -> str:
-    """按调度器同款顺序定位任务目录：主仓 case/ 在前，CASE_EXTRA_DIRS 追加在后。
+    """定位任务目录：走 case_registry.resolve_task_dir（与 runner/publish 同口径）。
 
     realestate_daily 这类私有任务已迁到 precious-task，不在本仓 case/ 下；
-    顺序与 case_registry.task_dirs() 保持一致，避免两边看到的不是同一个任务。
+    迁移遗留副本没有 pipeline.py 时让位给新实现，避免看板读旧副本。
     """
-    roots = [os.path.join(HERE, "case")]
-    extra = (os.environ.get("CASE_EXTRA_DIRS") or "").replace(";", ":")
-    for p in extra.split(":"):
-        p = p.strip()
-        if p and os.path.isdir(p) and p not in roots:
-            roots.append(p)
-    for root in roots:
-        d = os.path.join(root, key)
-        if os.path.isfile(os.path.join(d, "task.json")):
-            return d
-    return ""
+    lib = os.path.join(HERE, "case", "_lib")
+    try:
+        if lib not in sys.path:
+            sys.path.insert(0, lib)
+        import case_registry
+        return case_registry.resolve_task_dir(key)
+    except Exception:                                      # noqa: BLE001
+        return ""
 
 
 def _re_report_path() -> str:
