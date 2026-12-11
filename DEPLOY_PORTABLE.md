@@ -211,6 +211,7 @@ $LARKSUITE_CLI_CONFIG_DIR/
 | `rmt` | 22:10 | RMT 随机矩阵 |
 | `chanlun` | 22:25 | 缠论结构 + 趋势动量 |
 | `dfa` | 22:28 | DFA / Hurst |
+| `crowd` | 22:32 | 拥挤度日报 |
 | `option` | 18:10 | 期权定价 IV/偏度/PCR/VIX |
 | `risk` | 21:50 | 风险与机会标签 |
 | `task_tags` | 22:20 | 任务结论转录 |

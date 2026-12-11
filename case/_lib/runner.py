@@ -103,40 +103,36 @@ def _has_pipeline(tdir: str) -> bool:
     return os.path.isfile(os.path.join(tdir, "pipeline.py"))
 
 
+def resolve_task_dir(key: str) -> str:
+    """唯一选目录口径（委托 case_registry.resolve_task_dir）。"""
+    try:
+        import case_registry as CR
+        return CR.resolve_task_dir(key)
+    except Exception:                                     # noqa: BLE001
+        d = os.path.join(CASE_DIR, key)
+        return d if os.path.isfile(os.path.join(d, "task.json")) else ""
+
+
 def load_task(key: str) -> Optional[Dict]:
-    """按 key 找任务：原先 case/ 优先，但迁移遗留的旧副本不能遮住新实现。
+    """按 key 找任务：选目录统一走 resolve_task_dir（case/ 优先，旧副本让位）。
 
     2026-12-11 house_watch 连续失败：生产 case/ 还留着迁移前的旧副本，
     它没有 pipeline.py；真正已迁到 CASE_EXTRA_DIRS 的新任务有 pipeline.py。
-    case/ 优先会让旧副本抢先命中，emit 只能拿到 0 条 points。
-    这里只在「本地 case/ 副本没有 pipeline.py、外部迁移副本有 pipeline.py」
-    时改选外部副本；其它重复仍保持 case/ 优先，避免改变既有约定。
+    emit 与 publish 必须选中同一目录，否则写新读旧、静默落旧数据。
     """
-    dirs = [CASE_DIR]
-    try:
-        import case_registry as CR
-        dirs = CR.task_dirs(None)
-    except Exception:                                     # noqa: BLE001
-        extra = (os.environ.get("CASE_EXTRA_DIRS") or "").replace(";", ":")
-        dirs += [x.strip() for x in extra.split(":") if x.strip() and os.path.isdir(x.strip())]
-
-    found: List[Dict] = []
-    for base in dirs:
-        tdir = os.path.join(base, key)
-        t = _read_json(os.path.join(tdir, "task.json"), None)
-        if isinstance(t, dict):
-            t["_dir"] = tdir
-            t["source"] = "case" if base == CASE_DIR else "case-external"
-            found.append(t)
-    if not found:
+    tdir = resolve_task_dir(key)
+    if not tdir:
         return None
-    first = found[0]
-    if first.get("source") == "case" and not _has_pipeline(first["_dir"]):
-        for candidate in found[1:]:
-            if (candidate.get("source") == "case-external"
-                    and _has_pipeline(candidate["_dir"])):
-                return candidate
-    return first
+    t = _read_json(os.path.join(tdir, "task.json"), None)
+    if not isinstance(t, dict):
+        return None
+    t["_dir"] = tdir
+    try:
+        local = os.path.commonpath([os.path.abspath(tdir), os.path.abspath(CASE_DIR)])
+        t["source"] = "case" if local == os.path.abspath(CASE_DIR) else "case-external"
+    except ValueError:
+        t["source"] = "case-external"
+    return t
 
 
 def load_pipeline(task: Dict):
@@ -609,8 +605,14 @@ def _akdata_candidates(task_dir: str = "") -> List[str]:
         if v:
             out.append(os.path.abspath(os.path.expanduser(v)))
     if task_dir:
-        repo = os.path.dirname(os.path.dirname(os.path.abspath(task_dir)))
-        out.append(os.path.join(os.path.dirname(repo), "ak-data"))
+        # 任务目录找上一层收敛，<root>/<key> 与 <root>/<group>/<key> 都要能
+        # 落到 checkout 根：先按两层目录的兄弟目录找，group 布局再上跳一层。
+        p = os.path.abspath(task_dir)
+        for _ in range(2):
+            p = os.path.dirname(p)
+        out.append(os.path.join(os.path.dirname(p), "ak-data"))
+        if os.path.basename(p) == "case":
+            out.append(os.path.join(os.path.dirname(os.path.dirname(p)), "ak-data"))
     out.append(os.path.join(os.path.dirname(ROOT), "ak-data"))
     seen, uniq = set(), []
     for p in out:
@@ -621,15 +623,33 @@ def _akdata_candidates(task_dir: str = "") -> List[str]:
     return uniq
 
 
+def _explicit_akdata_root() -> str:
+    """显式设置的 AK_DATA_ROOT 等环境变量（已展开，未校验存在性）。"""
+    for key in ("AK_DATA_ROOT", "AKDATA_ROOT", "AKLIB_AKDATA", "AK_DATA_PATH"):
+        v = (os.environ.get(key) or "").strip()
+        if v:
+            return os.path.abspath(os.path.expanduser(v))
+    return ""
+
+
 def _ensure_akdata_on_path(task_dir: str = "") -> str:
     """确保 ak_data 可 import；返回来源（仓库根或 ``installed``），失败返回空串。
 
-    找到源码根时同时前置 ``sys.path`` 与子进程 ``PYTHONPATH``：pipeline 钩子在
-    进程内 import，阶段命令则是子进程，两边都要吃得到。
+    显式环境变量永远优先：先探测 installed 会让 ``AK_DATA_ROOT`` 被静默忽略，
+    跑的是 site-packages 里的旧包而不是声明的 checkout。找到源码根时同时前置
+    ``sys.path`` 与子进程 ``PYTHONPATH``：pipeline 钩子在进程内 import，阶段
+    命令则是子进程，两边都要吃得到。
     """
-    if _akdata_installed():
+    explicit = _explicit_akdata_root()
+    if explicit:
+        if not os.path.isdir(os.path.join(explicit, "ak_data")):
+            return ""
+        bases = [explicit]
+    elif _akdata_installed():
         return "installed"
-    for base in _akdata_candidates(task_dir):
+    else:
+        bases = _akdata_candidates(task_dir)
+    for base in bases:
         if not os.path.isdir(os.path.join(base, "ak_data")):
             continue
         if base not in sys.path:
@@ -656,7 +676,25 @@ def _apply_requires(task: Dict, log) -> List[str]:
     其余取值 —— 尚未约定解析方式，只记日志不阻断，避免把新声明误判成缺陷。
     """
     req_problems: List[str] = []
-    for req in task.get("requires") or []:
+    reqs = task.get("requires") or []
+    if isinstance(reqs, str):
+        # 写成 "ak_data" 时逐字符迭代会全部落到「未识别」，闸门静默失效。
+        # 这里按单项处理，并记一条问题让调用方/日志能看到配置写错了。
+        reqs = [reqs]
+        msg = "requires 应为数组（当前是字符串 %r），按单项 %r 处理" % (reqs[0], reqs[0])
+        req_problems.append(msg)
+        log(msg)
+    elif not isinstance(reqs, (list, tuple)):
+        msg = "requires 必须是字符串数组，实际 %r" % type(reqs).__name__
+        req_problems.append(msg)
+        log(msg)
+        reqs = []
+    for req in reqs:
+        if not isinstance(req, str):
+            msg = "requires 含非字符串项：%r" % (req,)
+            req_problems.append(msg)
+            log(msg)
+            continue
         if req == "pylibs":
             # 公共库软降级：设了且目录存在就前置进 sys.path；没设/不存在回退系统
             # site-packages。这里不硬报错——真缺包时 import 会自然抛

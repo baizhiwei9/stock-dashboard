@@ -47,9 +47,9 @@ import akshare as ak
 # 1.20.42 实测：macro_china_shibor_all→macro_china_shibor；bond_buy_back_hist_em→bond_repo_hist_em；
 #             futures_zh_hist_sina / get_cffex_rank_table 已下线（用 futures_zh_daily_sina 兜底、rank 直接跳过）。
 def _shibor_all_df():
-    """Shibor 全期限表（含 '日期','O/N-定价'…'1Y-定价'）。走 data_hub 统一口径。"""
+    """Shibor 全期限表（含 '日期','O/N-定价'…'1Y-定价'）。采集器已迁 ak_data。"""
     try:
-        from data_hub.collectors.macro.cn_detail import get_shibor_all
+        from ak_data.collectors.macro.cn_detail import get_shibor_all
         df = get_shibor_all()
         if df is not None and len(df):
             return df

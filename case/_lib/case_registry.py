@@ -164,6 +164,61 @@ def task_dirs(base: Optional[str] = None) -> List[str]:
     return dirs
 
 
+def _has_pipeline(tdir: str) -> bool:
+    return os.path.isfile(os.path.join(tdir, "pipeline.py"))
+
+
+def iter_task_candidates(base: Optional[str] = None):
+    """按扫描顺序产出 (key, 目录, source)。
+
+    支持 ``<root>/<key>`` 与 ``<root>/<group>/<key>`` 两种布局（私有仓把宏观
+    周报收在 ``macro_watch/<key>`` 这类容器目录下）。
+    """
+    for root_dir in task_dirs(base):
+        source = "case" if root_dir == CASE_DIR else "case-external"
+        try:
+            names = sorted(os.listdir(root_dir))
+        except OSError:
+            continue
+        for name in names:
+            if name.startswith("_") or name.startswith("."):
+                continue
+            group_dir = os.path.join(root_dir, name)
+            cands = [(name, group_dir)]
+            if os.path.isdir(group_dir):
+                try:
+                    subs = sorted(os.listdir(group_dir))
+                except OSError:
+                    subs = []
+                for sub in subs:
+                    if sub.startswith("_") or sub.startswith("."):
+                        continue
+                    cands.append((sub, os.path.join(group_dir, sub)))
+            for dir_key, d in cands:
+                if os.path.isfile(os.path.join(d, "task.json")):
+                    yield dir_key, d, source
+
+
+def resolve_task_dir(key: str, base: Optional[str] = None) -> str:
+    """同一个 key 出现在多个根时，唯一的「选目录」口径；找不到返回空串。
+
+    默认 case/ 优先，但迁移遗留的旧副本不能遮住新实现：本地副本没有
+    ``pipeline.py``、外部副本有 ``pipeline.py`` 时选外部。runner（选任务 +
+    emit）、publish（读 out/latest.json）、build（读报告）都必须走这里，
+    否则会出现「emit 写新目录、publish 读旧目录」的假成功。
+    """
+    cands = [d for k, d, _src in iter_task_candidates(base) if k == key]
+    if not cands:
+        return ""
+    first = cands[0]
+    if _has_pipeline(first):
+        return first
+    for d in cands[1:]:
+        if _has_pipeline(d):
+            return d
+    return first
+
+
 def _validate_pipeline(p, task: Optional[Dict] = None) -> List[str]:
     """pipeline 结构校验：阶段名合法、每阶段有 cmd 或内置实现。"""
     errs: List[str] = []
@@ -253,6 +308,12 @@ def validate_task(t: Dict, dir_key: Optional[str] = None,
     if dep is not None:
         if not isinstance(dep, list) or not all(isinstance(x, str) and KEY_RE.match(x) for x in dep):
             errs.append("depends_on 必须是由任务 key 组成的数组")
+    req = t.get("requires")
+    if req is not None and not (isinstance(req, list)
+                                and all(isinstance(x, str) and x.strip() for x in req)):
+        # 写成 "ak_data" 时 runner 会逐字符迭代（全部「未识别」→ 闸门静默失效）。
+        # 在这一层直接判配置错误，别让依赖校验看起来生效、实际什么都没查。
+        errs.append("requires 必须是字符串数组（如 [\"data_hub\", \"ak_data\"]）")
     if not str(t.get("cmd") or "").strip() and not isinstance(t.get("pipeline"), dict):
         errs.append("缺 cmd（或给一个 pipeline 让 runner 分阶段执行）")
     errs.extend(_validate_pipeline(t.get("pipeline"), t))
@@ -322,10 +383,12 @@ def validate_task(t: Dict, dir_key: Optional[str] = None,
 def load_tasks(base: Optional[str] = None, only_enabled: bool = False) -> List[Dict]:
     """扫描任务目录（case/ + CASE_EXTRA_DIRS）。坏配置记错误但不中断整体。
 
-    同一个 key 出现在多个目录时，先扫描到的生效（case/ 优先），后出现的记一条冲突。
+    同一个 key 出现在多个目录时，默认先扫描到的生效（case/ 优先）；但先扫到的
+    副本没有 pipeline.py、后扫到的有，则改用后者（与 ``resolve_task_dir`` 同口径）。
     """
     out: List[Dict] = []
     seen: Dict[str, str] = {}
+    idx: Dict[str, int] = {}
     for root_dir in task_dirs(base):
         try:
             names = sorted(os.listdir(root_dir))
@@ -372,10 +435,31 @@ def load_tasks(base: Optional[str] = None, only_enabled: bool = False) -> List[D
                     # 校验器已经把这类残留降级成提示，不会再停跑任务。
                     t["metrics"] = normalize_metrics(t["metrics"])
                 if dir_key in seen:
-                    msg = "key 重复：%s 已由 %s 提供，本次忽略 %s" % (dir_key, seen[dir_key], d)
-                    print("[case_registry] " + msg, file=sys.stderr)
-                    errs.append(msg)
+                    prev_dir = seen[dir_key]
+                    if _has_pipeline(prev_dir) or not _has_pipeline(d):
+                        msg = "key 重复：%s 已由 %s 提供，本次忽略 %s" % (
+                            dir_key, prev_dir, d)
+                        print("[case_registry] " + msg, file=sys.stderr)
+                        errs.append(msg)
+                        t["_errors"] = errs
+                        continue
+                    # 先扫到的旧副本没有 pipeline.py，后扫到的新实现有：改用后者。
+                    # 与 runner/publish/build 的 resolve_task_dir 保持同一口径。
+                    print("[case_registry] key 重复：%s 旧副本 %s 无 pipeline.py，改选 %s"
+                          % (dir_key, prev_dir, d), file=sys.stderr)
+                    seen[dir_key] = d
                     t["_errors"] = errs
+                    t["_warnings"] = warns
+                    t.setdefault("cwd", d)
+                    bad = only_enabled and (errs or not bool(t.get("enabled", True)))
+                    pos = idx.get(dir_key)
+                    if pos is None:
+                        # 先扫到的副本在 only_enabled 下已被跳过：新副本可用就补进来。
+                        if not bad:
+                            idx[dir_key] = len(out)
+                            out.append(t)
+                        continue
+                    out[pos] = None if bad else t
                     continue
                 seen[dir_key] = d
                 t["_errors"] = errs
@@ -386,8 +470,9 @@ def load_tasks(base: Optional[str] = None, only_enabled: bool = False) -> List[D
                 t.setdefault("cwd", d)
                 if only_enabled and (errs or not bool(t.get("enabled", True))):
                     continue
+                idx[dir_key] = len(out)
                 out.append(t)
-    return out
+    return [t for t in out if t]
 
 
 def _resolve_cwd(t: Dict) -> str:
