@@ -567,6 +567,122 @@ def _check_depends(ctx: Ctx, task: Dict) -> List[str]:
     return bad
 
 
+def _akdata_installed() -> bool:
+    """ak_data 当前是否可 import（只查 spec，不真正导入，避免拖入重依赖）。"""
+    try:
+        return importlib.util.find_spec("ak_data") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _akdata_candidates(task_dir: str = "") -> List[str]:
+    """ak_data 仓库根候选（已去重，按优先级）。
+
+    口径与 ``hub_root.hub_candidates`` 一致：显式环境变量 → 任务仓库的同级
+    checkout → 本仓的同级 checkout。**不扫描任意上层目录**，避免命中残留副本
+    后静默连到另一份代码。
+    """
+    out: List[str] = []
+    for key in ("AK_DATA_ROOT", "AKDATA_ROOT", "AKLIB_AKDATA", "AK_DATA_PATH"):
+        v = (os.environ.get(key) or "").strip()
+        if v:
+            out.append(os.path.abspath(os.path.expanduser(v)))
+    if task_dir:
+        repo = os.path.dirname(os.path.dirname(os.path.abspath(task_dir)))
+        out.append(os.path.join(os.path.dirname(repo), "ak-data"))
+    out.append(os.path.join(os.path.dirname(ROOT), "ak-data"))
+    seen, uniq = set(), []
+    for p in out:
+        p = os.path.normpath(p)
+        if p not in seen:
+            seen.add(p)
+            uniq.append(p)
+    return uniq
+
+
+def _ensure_akdata_on_path(task_dir: str = "") -> str:
+    """确保 ak_data 可 import；返回来源（仓库根或 ``installed``），失败返回空串。
+
+    找到源码根时同时前置 ``sys.path`` 与子进程 ``PYTHONPATH``：pipeline 钩子在
+    进程内 import，阶段命令则是子进程，两边都要吃得到。
+    """
+    if _akdata_installed():
+        return "installed"
+    for base in _akdata_candidates(task_dir):
+        if not os.path.isdir(os.path.join(base, "ak_data")):
+            continue
+        if base not in sys.path:
+            sys.path.insert(0, base)
+        pp = [p for p in (os.environ.get("PYTHONPATH") or "").split(os.pathsep) if p]
+        if base not in pp:
+            os.environ["PYTHONPATH"] = os.pathsep.join([base] + pp)
+        importlib.invalidate_caches()
+        if _akdata_installed():
+            return base
+    return ""
+
+
+def _apply_requires(task: Dict, log) -> List[str]:
+    """落地 task.json 的 ``requires`` 声明，返回依赖问题列表（空表示全满足）。
+
+    pylibs   —— 软降级（缺包时 import 自然报错，不做硬校验）
+    data_hub —— 走 case/_lib/hub_root 的统一解析并前置 sys.path；解析不到就记入
+                问题列表，在取数前明确失败。历史上这里只认 pylibs，任务里写的
+                data_hub/datahub 声明无人读取，依赖缺失要等 import 阶段才抛裸
+                ModuleNotFoundError，甚至被任务内部 try/except 吞成「没数据」。
+    ak_data  —— 按 AK_DATA_ROOT/AKDATA_ROOT/同级 checkout/已安装包解析；缺失时
+                同样前置失败。此前该项只记「未识别」，靠 PYTHONPATH 碰运气。
+    其余取值 —— 尚未约定解析方式，只记日志不阻断，避免把新声明误判成缺陷。
+    """
+    req_problems: List[str] = []
+    for req in task.get("requires") or []:
+        if req == "pylibs":
+            # 公共库软降级：设了且目录存在就前置进 sys.path；没设/不存在回退系统
+            # site-packages。这里不硬报错——真缺包时 import 会自然抛
+            # ModuleNotFoundError，比「请先设置 PYLIBS_DIR」更有指向性。
+            d = (os.environ.get("PYLIBS_DIR") or "").strip()
+            if not d:
+                log("未设 PYLIBS_DIR，依赖走系统 site-packages")
+            elif not os.path.isdir(d):
+                log("PYLIBS_DIR=%s 不存在，回退系统 site-packages" % d)
+            elif d not in sys.path:
+                sys.path.insert(0, d)
+                log("依赖 pylibs → %s" % d)
+            else:
+                log("依赖 pylibs → %s（已在 sys.path）" % d)
+        elif req in ("data_hub", "datahub"):
+            root = ""
+            try:
+                if HERE not in sys.path:
+                    sys.path.insert(0, HERE)
+                import hub_root                      # noqa: PLC0415
+                root = hub_root.ensure_hub_on_path(task.get("_dir"))
+            except Exception as e:                   # noqa: BLE001
+                msg = "requires=%s：hub_root 解析失败（%s）" % (req, str(e)[:80])
+                req_problems.append(msg)
+                log(msg)
+                continue
+            if not root or not os.path.isdir(root):
+                msg = ("requires=%s：找不到 DataHub 根（设 DATA_HUB_PATH，"
+                       "或把 datahub 放到同级 checkout）" % req)
+                req_problems.append(msg)
+                log(msg)
+            else:
+                log("依赖 %s → %s" % (req, root))
+        elif req in ("ak_data", "akdata"):
+            src = _ensure_akdata_on_path(task.get("_dir") or "")
+            if src:
+                log("依赖 %s → %s" % (req, src))
+            else:
+                msg = ("requires=%s：找不到 ak_data 包（设 AK_DATA_ROOT，"
+                       "或把 ak-data 放到同级 checkout）" % req)
+                req_problems.append(msg)
+                log(msg)
+        else:
+            log("requires=%s 未识别（目前只校验 pylibs / data_hub / ak_data），跳过" % req)
+    return req_problems
+
+
 def main(argv: List[str]) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", required=True)
@@ -613,48 +729,8 @@ def main(argv: List[str]) -> int:
     ctx.log("任务 %s（%s）开始，阶段：%s" % (task["key"], task.get("section"), " → ".join(stages)))
     if os.path.isdir(SHARED_DIR):
         ctx.log("共享库 → %s" % SHARED_DIR)
-    # requires 声明的前置依赖在这里真正落地：
-    #   pylibs   —— 软降级（缺包时 import 自然报错，不做硬校验）
-    #   data_hub —— 走 case/_lib/hub_root 的统一解析并前置 sys.path；解析不到就记入
-    #                dep_problems，在取数前明确失败。历史上这里只认 pylibs，任务里写的
-    #                data_hub/datahub 声明无人读取，依赖缺失要等 import 阶段才抛裸
-    #                ModuleNotFoundError，甚至被任务内部 try/except 吞成「没数据」。
-    #   其余取值 —— 尚未约定解析方式，只记日志不阻断，避免把新声明误判成缺陷。
-    req_problems: List[str] = []
-    for req in task.get("requires") or []:
-        if req == "pylibs":
-            # 公共库软降级：设了且目录存在就前置进 sys.path；没设/不存在回退系统
-            # site-packages。这里不硬报错——真缺包时 import 会自然抛
-            # ModuleNotFoundError，比「请先设置 PYLIBS_DIR」更有指向性。
-            d = (os.environ.get("PYLIBS_DIR") or "").strip()
-            if not d:
-                ctx.log("未设 PYLIBS_DIR，依赖走系统 site-packages")
-            elif not os.path.isdir(d):
-                ctx.log("PYLIBS_DIR=%s 不存在，回退系统 site-packages" % d)
-            elif d not in sys.path:
-                sys.path.insert(0, d)
-                ctx.log("依赖 pylibs → %s" % d)
-            else:
-                ctx.log("依赖 pylibs → %s（已在 sys.path）" % d)
-        elif req in ("data_hub", "datahub"):
-            root = ""
-            try:
-                if HERE not in sys.path:
-                    sys.path.insert(0, HERE)
-                import hub_root                      # noqa: PLC0415
-                root = hub_root.ensure_hub_on_path(task.get("_dir"))
-            except Exception as e:                   # noqa: BLE001
-                req_problems.append("requires=%s：hub_root 解析失败（%s）"
-                                    % (req, str(e)[:80]))
-                continue
-            if not root or not os.path.isdir(root):
-                req_problems.append(
-                    "requires=%s：找不到 DataHub 根（设 DATA_HUB_PATH，"
-                    "或把 datahub 放到同级 checkout）" % req)
-            else:
-                ctx.log("依赖 %s → %s" % (req, root))
-        else:
-            ctx.log("requires=%s 未识别（目前只校验 pylibs / data_hub），跳过" % req)
+    # requires 声明的前置依赖在这里真正落地（解析口径见 _apply_requires）。
+    req_problems = _apply_requires(task, ctx.log)
 
     # 依赖检查：上游产物不满足就不进入 fetch，也不发报告
     results: List[Dict] = []
