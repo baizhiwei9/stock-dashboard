@@ -76,8 +76,9 @@ IV / Skew 库内是小数，展示时 ×100 转 %。分位需要 ≥30 个样本
 
 `dumate` 分支把「计算」和「展示」分开：所有任务以独立目录搬进 `case/`，由 `scheduler.py`
 按各自 `task.json` 的 `sched` 定时执行，产出写 DataHub 指标仓，`build.py` 再按 `section`
-标签渲染。老的 producer 配置仍留在 `modules.json`（现 12 个 module，**全部 `enabled=true`**，
-与 case 任务并存），不要再按「producer 已全部停用」理解。
+标签渲染。老的 producer 配置仍留在 `modules.json`（现 10 个 module，**全部 `enabled=true`**，
+与 case 任务并存；`macro` / `liquidity` / `bond` 已迁 ak-data `config/tasks.toml`），
+不要再按「producer 已全部停用」理解。
 
 ```
 case/<task-key>/
@@ -224,9 +225,6 @@ python3 manager.py list                      # 清单里 case 任务标 case
 | 模块 | 时间 | 说明 |
 |---|---|---|
 | option | 18:10 | 期权日频落库 |
-| bond | 18:40 | 债券 · 理财 |
-| macro | 21:00 | 宏观与美元环流 |
-| liquidity | 21:20 | 流动性与两融 |
 | risk | 21:50 | 风险 · 结构 |
 | rmt | 22:10 | RMT 随机矩阵 |
 | task_tags | 22:20 | 任务结论转录成带标签指标 |
@@ -238,6 +236,7 @@ python3 manager.py list                      # 清单里 case 任务标 case
 | five_strategy | 08:30 | 五策略综合日报（产出由 task_tags 转录） |
 | factor_daily | 08:30 | 资金面因子日报 |
 | limit_up_morning | 09:00 | 涨停预测 · 早盘 |
+| — | — | `macro` / `liquidity` / `bond` 已迁 ak-data `config/tasks.toml`（macro_daily 21:00、liquidity_daily 21:20、bond_daily 18:40），本仓不再调度 |
 | limit_up_noon | 12:00 | 涨停预测 · 午盘（每日一次） |
 
 后 4 个原来是 crontab 里的独立行，现在归 scheduler 管，统一包一层

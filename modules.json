@@ -250,8 +250,6 @@
         ]
       },
       "depends": [
-        "macro",
-        "liquidity",
         "rmt",
         "chanlun",
         "dfa",
