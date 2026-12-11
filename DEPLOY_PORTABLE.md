@@ -202,26 +202,23 @@ $LARKSUITE_CLI_CONFIG_DIR/
 | `{{FEISHU_CLI_DIR}}` | `lark-cli` 配置目录 | `LARKSUITE_CLI_CONFIG_DIR` → `<repo>/.feishu_cli` → `~/.feishu_cli` → Coze 平台默认位置，取第一个非空目录 |
 
 也就是说：**新机器只要 `datahub-multi-tier` 跟 `stock-dashboard` 是同级目录**，
-12 个 producer 一条命令就能跑，`modules.json` 一个字都不用改。
+10 个模块一条命令就能跑，`modules.json` 一个字都不用改。
 
-12 个模块（生产实况，全部 `enabled: true`）：
+10 个模块（生产实况，全部 `enabled: true`；`macro` / `liquidity` / `bond` 已迁 ak-data `config/tasks.toml`）：
 
 | key | 时间 | 干什么 |
 |---|---|---|
-| `macro` | 21:00 | 宏观与美元环流 |
-| `liquidity` | 21:20 | 流动性与两融 |
 | `rmt` | 22:10 | RMT 随机矩阵 |
 | `chanlun` | 22:25 | 缠论结构 + 趋势动量 |
 | `dfa` | 22:28 | DFA / Hurst |
 | `option` | 18:10 | 期权定价 IV/偏度/PCR/VIX |
-| `bond` | 18:40 | 债券与理财 |
 | `risk` | 21:50 | 风险与机会标签 |
 | `task_tags` | 22:20 | 任务结论转录 |
 | `task_tags_notify` | 22:35 | 任务标签汇总推送（飞书 + 邮件） |
 | `tech_snapshot` | 22:37 | 指标仓云盘快照 |
 | `build` | 22:40 | 看板构建发布 |
 
-> `tech_snapshot` / `build` 带 `not_before == at`：它们要等前面 10 个 producer 落完数
+> `tech_snapshot` / `build` 带 `not_before == at`：它们要等 `build.depends` 里的 8 个 producer 落完数
 > 才能跑，早跑会构建出半截数据的看板。
 
 ### 3.1 私有模块不在这个文件里

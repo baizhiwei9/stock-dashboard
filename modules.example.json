@@ -330,8 +330,6 @@
       },
       "not_before": "23:40",
       "depends": [
-        "macro",
-        "liquidity",
         "rmt",
         "chanlun",
         "dfa",

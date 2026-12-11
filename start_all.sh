@@ -35,7 +35,7 @@
 #   SD_PRECIOUS_DIR=...         私有仓根目录（默认同级 ../precious-task）
 #   OPTIONS_UTILITY_ROOT=...    期权算法仓根（默认同级 ../options_utility 或 ../options-utility）
 #   DATA_HUB_PATH=...           DataHub 根（默认同级 ../datahub-multi-tier；都没有时 up 直接报错）
-#   SD_MODULES_FROM=...         首次启动时从旧机 modules.json 导入本机模块清单（build/macro 等）
+#   SD_MODULES_FROM=...         首次启动时从旧机 modules.json 导入本机模块清单（build/rmt 等）
 #   SD_ONLY=k1,k2               同 up --only（直接 export 也可以）
 #   SD_NO_API=1                 同 up --no-api：不监听端口
 #   SD_SKIP_LIVE=1              凭据校验跳过联网（离线装机）
@@ -250,7 +250,7 @@ ensure_modules_json() {
     return 0
   fi
   # modules.json 已入库（可移植版）。被误删时先从 git 恢复，别生成空清单 ——
-  # 空清单会让 build / macro 等 12 个 producer 静默消失，比启动失败更难发现。
+  # 空清单会让 build / rmt 等 producer 静默消失，比启动失败更难发现。
   if [ -d "$HERE/.git" ] && git -C "$HERE" cat-file -e "HEAD:modules.json" 2>/dev/null; then
     if git -C "$HERE" show "HEAD:modules.json" > "$HERE/modules.json" 2>/dev/null; then
       say "modules.json 缺失，已从 git 恢复（HEAD:modules.json）"
@@ -426,7 +426,7 @@ if mc.get("count"):
     if mc.get("unresolved"):
         print("  ! scheduler 不会展开的占位符: " + ", ".join(mc["unresolved"]))
 else:
-    print("  modules.json 旧模块: 无 —— build/macro 等 producer 不会跑，公开看板不会自动刷新")
+    print("  modules.json 旧模块: 无 —— build/rmt 等 producer 不会跑，公开看板不会自动刷新")
     print("    换机迁移：SD_MODULES_FROM=/旧机/modules.json ./start_all.sh up（见 DEPLOY §14.2）")
 if d["enabled_private"]:
     print("  启用的私有任务   : " + ", ".join(d["enabled_private"]))
@@ -534,7 +534,7 @@ cmd_up() {
   MOD_N="$("$PY" -c 'import json,sys;print(len((json.load(open(sys.argv[1])).get("modules") or [])))' \
            "$HERE/modules.json" 2>/dev/null || echo 0)"
   if [ "${MOD_N:-0}" -eq 0 ]; then
-    warn "modules.json 里没有旧生产模块：build/macro 等 producer 不会跑，公开看板不会刷新"
+    warn "modules.json 里没有旧生产模块：build/rmt 等 producer 不会跑，公开看板不会刷新"
     warn "换机迁移请设 SD_MODULES_FROM=/旧机/modules.json 后重跑（详见 DEPLOY §14.2）"
   fi
   if ! check_secrets; then
