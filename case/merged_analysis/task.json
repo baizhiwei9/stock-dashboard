@@ -19,6 +19,7 @@
   "cwd": ".",
   "timeout": 1800,
   "enabled": false,
+  "note": "2026-12-13：本 case 为 case/_seed 历史导入残留，真源在 precious-task（standalone/merged_analysis，crontab 每交易日 19:10）。保持停用，勿在此启用，避免与 precious 同名 key 冲突。",
   "deliver": {
     "report": true,
     "email": false
