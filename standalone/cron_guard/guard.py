@@ -154,10 +154,13 @@ JOBS = [
          sched='工作日 20:05', max_age_h=96, slots=[('weekday', '20:05')], note=''),
     # ⚠️ 2026-12-01 事故：20:25 跑完但「[saved] 之后 Traceback 退出」→ 一条没推出去，
     #    连续 2 个交易日没人发现。所以这条除了「写没写日志」，还要看「最后有没有报错退出」。
-    dict(name='市场技术面日报', log='.cache/market_tech_cron.log',
-         sched='工作日 20:25（跑完约 21:15）', max_age_h=96,
-         slots=[('weekday', '20:25')], tol_h=3, err_scan=True,
-         note='超预算/取数卡住会导致不推送；查 .cache/market_tech_cron.log 尾部 Traceback'),
+    # ❌ 2026-12-16 停用（大佬 12-16 13:59 要求停「大盘技术拆解」）：task.json enabled=false，
+    #    crontab 20:25 那条 market-tech-daily.sh 已注释 → 日志自然停在 12-15 20:39。
+    #    这里同步从监控表摘掉，否则每晚误报「错过 20:25」。恢复：取消注释 + 恢复 task/cron。
+    # dict(name='市场技术面日报', log='.cache/market_tech_cron.log',
+    #      sched='工作日 20:25（跑完约 21:15）', max_age_h=96,
+    #      slots=[('weekday', '20:25')], tol_h=3, err_scan=True,
+    #      note='超预算/取数卡住会导致不推送；查 .cache/market_tech_cron.log 尾部 Traceback'),
     # 2026-12-04 新增：wealth_monitor 的「利率还有没有下降空间」要读 term_premium
     # 的 out/payload.json；这个任务曾建了却**从没挂过 crontab**，页面那格永远是「暂缺」。
     dict(name='国债期限溢价日报', log='.cache/term_premium_cron.log',
