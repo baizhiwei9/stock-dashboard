@@ -209,7 +209,7 @@ def avg_amount_20(dh, ts_code: str, today: str, cache: dict) -> tuple[float | No
 
 
 # ── 判定 ────────────────────────────────────────────────────────────
-def judge(rows: list[dict], progress: float) -> dict:
+def judge(rows: list[dict], progress: float, stale: bool = False) -> dict:
     core = [r for r in rows if r["core"] and r.get("avg20_yi")]
     amount = sum(r["amount_yi"] or 0 for r in core)
     base = sum(r["avg20_yi"] for r in core) * progress
@@ -218,8 +218,8 @@ def judge(rows: list[dict], progress: float) -> dict:
     ratio = (amount / base) if base > 0 else None
 
     enough = core and len(active_rows) / float(len(core)) >= 0.8
-    if ratio is None or not core:
-        verdict = "数据不足"
+    if stale or ratio is None or not core:
+        verdict = "数据不足"        # stale=实时源全挂退回 TuShare 日线（陈旧数据），不猜方向
     elif not enough:
         verdict = "数据不足"        # 外盘/内盘缺失过多，不猜方向
     elif ratio >= 1.8 and active > 0:
@@ -480,7 +480,7 @@ def run(probe: bool = False, email_on: bool = False, publish_on: bool = False) -
         print("[warn] 行情缺失 %d/%d 只：%s"
               % (len(missed), len(POOL), ",".join(missed)))
 
-    j = judge(rows, progress)
+    j = judge(rows, progress, stale=stale)
     ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     save(rows, j, progress, ts, source)
 
