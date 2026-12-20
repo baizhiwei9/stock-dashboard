@@ -347,6 +347,32 @@ def tasks(root: str = "") -> List[Dict[str, Any]]:
     return out
 
 
+#: out/ 下的报告源文件保留 7 天（mtime 判定，不读库）
+REPORT_KEEP_DAYS = 7.0
+_REPORT_NAMES = ("report.html", "report.htm", "report.md", "card.md", "summary.md")
+
+
+def _sweep_old_reports(task_dir: str, days: float = REPORT_KEEP_DAYS) -> int:
+    """删掉 out/ 下超过保留期的报告源文件（打包成文件包之后，原件只是工作副本）。"""
+    if not task_dir or days <= 0:
+        return 0
+    out_dir = os.path.join(task_dir, "out")
+    if not os.path.isdir(out_dir):
+        return 0
+    cutoff = time.time() - days * 86400
+    removed = 0
+    for name in _REPORT_NAMES:
+        fp = os.path.join(out_dir, name)
+        try:
+            if os.path.isfile(fp) and os.path.getmtime(fp) < cutoff:
+                os.remove(fp)
+                removed += 1
+                _say("报告源文件超期删除 %s" % fp)
+        except OSError:
+            continue
+    return removed
+
+
 def _latest_html(task_dir: str, key: str) -> str:
     cands = [os.path.join(task_dir, "out", "%s.html" % key),
              os.path.join(task_dir, "out", "report.html")]
@@ -616,18 +642,12 @@ class StockDashboardMixin:
                         source="case/%s/out" % key,
                         data_date=day,
                         data_time=_data_time(report),
-                        retention_days=30,
-                        # 源文件路径：框架 purge_artifacts 按这个字段到期清理
-                        meta={"src_path": report})
+                        retention_days=30)
                     try:
                         self.put_bundle(tab, data, **opts)
-                    except TypeError:                 # 老框架不认 data_time / meta
+                    except TypeError:                 # 老框架不认 data_time
                         opts.pop("data_time", None)
-                        try:
-                            self.put_bundle(tab, data, **opts)
-                        except TypeError:
-                            opts.pop("meta", None)
-                            self.put_bundle(tab, data, **opts)
+                        self.put_bundle(tab, data, **opts)
                 except Exception as e:                        # noqa: BLE001
                     _say("[%s] report 落库失败：%s: %s"
                          % (key, type(e).__name__, str(e)[:160]))
@@ -714,6 +734,10 @@ class StockDashboardMixin:
                     title="%s · 数据" % title, kind="html", content=body,
                     order=10 + i + 50, server_id=self.server_id,
                     meta={"task": key, "artifact": "facts", "rows": len(facts)}))
+            try:
+                _sweep_old_reports(str(t.get("_dir") or ""))
+            except Exception:                                 # noqa: BLE001
+                pass
         self.collect_center()
 
     def collect_center(self) -> None:
