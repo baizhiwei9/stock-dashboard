@@ -30,7 +30,8 @@ def load(name):
 
 
 def main():
-    out = {"source": "macroliq_fetcher data (已核验落盘)", "generated_at": "2026-10-14"}
+    out = {"source": "macroliq_fetcher data (已核验落盘)",
+           "generated_at": datetime.date.today().isoformat()}
 
     fred = load("fred_data.json")
     if not fred.get("_err"):

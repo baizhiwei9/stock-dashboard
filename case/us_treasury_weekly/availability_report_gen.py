@@ -43,29 +43,29 @@ REPORT = {
             "verdict": "ok",
             "channel": "pbc.gov.cn eportal 货币当局资产负债表 HTML表格（GBK编码），行名：对其他存款性公司债权 Claims on Other Depository...",
             "sample": {"file": "2011s04.htm 为2011年数据", "row_sample": ["对其他存款性公司债权", 15912.63, 10478.06]},
-            "need": "定位最新年份对应 eportal URL（2011s04.htm→2026年URL待栏目页动态解析），再按GBK表格解析最新值"
+            "implemented": "2026-12-20 起走 akshare macro_china_central_bank_balance（新浪财经转央行货币当局资产负债表），最新 2026-11 = 224587.76 亿元；脚本 china_liquidity_fetch.py"
         },
         "pboc_gold": {
             "label": "PBoC 黄金储备",
             "verdict": "ok",
             "channel": "pbc.gov.cn 黄金和外汇储备报表（GBK编码），行名：黄金储备（万盎司）",
             "sample": {"file": "2011s09.htm 为2011年数据", "row_sample": ["黄金储备（万盎司）", 3389]},
-            "need": "定位最新年份对应 eportal URL，再按GBK表格解析最新值"
+            "implemented": "2026-12-20 起走 akshare：macro_china_central_bank_balance 的「货币黄金」（2026-11 = 5824.84 亿元）+ macro_china_fx_gold 的「黄金储备」（2026-11 = 2883.98 亿美元）"
         },
         "global_m2": {
             "label": "GlobalM2_USD（美国+中国+日本+欧元区 M2 折算美元加总）",
-            "verdict": "partial",
-            "us": {"verdict": "ok", "channel": "FRED M2SL", "latest": {"date": "2026-08-01", "value": 23342.8}},
-            "cn": {"verdict": "stale", "channel": "FRED MYAGM2CNM189N(IMF) 已停更", "latest": {"date": "2019-08-01", "value": 193549242773720.0}, "fallback": "PBoC 货币供应量报表爬虫"},
-            "jp": {"verdict": "stale", "channel": "FRED MYAGM2JPM189S(IMF) 已停更", "latest": {"date": "2017-02-01", "value": 963218700000000.0}, "fallback": "BOJ 货币供应统计"},
-            "ea": {"verdict": "stale", "channel": "FRED MABMM301EZM189S(IMF) 已停更", "latest": {"date": "2023-11-01", "value": 16025573773633.3}, "fallback": "ECB BSI M2（正确key）"},
-            "fx": {"verdict": "ok", "channel": "FRED DEXUSEU/DEXJPUS/DEXCHUS", "latest": {"date": "2026-10-02"}}
+            "verdict": "ok",
+            "us": {"verdict": "ok", "channel": "Fed H.6 表1（SA）/ FRED M2SL（有 Key 时优先）", "latest": {"date": "2026-10", "value_billions_usd": 23532.8}},
+            "cn": {"verdict": "ok", "channel": "akshare macro_china_money_supply（新浪财经·央行货币供应量）", "latest": {"date": "2026-11", "value_yi_cny": 3610439.85}},
+            "jp": {"verdict": "ok", "channel": "BOJ 货币供应统计（已有落盘 boj_m2_jpy_full.json）"},
+            "ea": {"verdict": "ok", "channel": "ECB BSI M2（已有落盘 ecb_m2_eur_full.json）"},
+            "fx": {"verdict": "ok", "channel": "open.er-api.com（USD 基准，无需 Key）", "note": "FRED DEX* 本机易超时，改由 fx_latest.json 提供，缺失才回退"}
         }
     },
     "summary": {
-        "ok": ["nyfed_acm", "ecb_bs", "boj_bs", "pboc_claims", "pboc_gold"],
-        "partial_need_crawler": ["ice_move(历史)", "global_m2(中/日/欧M2)"],
-        "fail_reason": "无完全不可获取项；缺口集中在：MOVE历史被商业源反爬；IMF口径各国M2停更需各央行官方报表"
+        "ok": ["nyfed_acm", "ecb_bs", "boj_bs", "pboc_claims", "pboc_gold", "global_m2", "fx"],
+        "partial_need_crawler": ["ice_move(历史，改本地逐周累积)"],
+        "fail_reason": "无不可获取项；MOVE 历史商业源反爬，改每周落盘累积（data/ice_move_record.json）"
     }
 }
 

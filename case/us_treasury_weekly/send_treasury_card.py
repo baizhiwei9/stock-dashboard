@@ -41,6 +41,12 @@ except ImportError:  # pragma: no cover - 环境相关
 WEBHOOK = ""  # 旧自定义机器人 webhook 已停用
 TITLE = "美债监控 | 来自 DoMate"
 
+# 数据修订重发时用 --title-suffix "（数据修订）" 区分早先那版，默认无后缀
+_TITLE_SUFFIX = ""
+for _i, _a in enumerate(sys.argv):
+    if _a == "--title-suffix" and _i + 1 < len(sys.argv):
+        _TITLE_SUFFIX = sys.argv[_i + 1]
+
 SEV = {"green": 0, "yellow": 1, "orange": 2, "red": 3}
 
 
@@ -184,10 +190,11 @@ def _liquidity_front_block(d):
 
     # ---- Global_Liq 总览 ----
     gl = met.get("Global_Liq") or {}
-    gl_line = "全球流动性合计：**%s**（%s）＝美国净流动性＋欧洲央行总资产＋日本央行总资产＋欧日M2折算" % (
+    gl_line = ("全球流动性合计：**%s**（%s）＝美国净流动性＋欧洲央行总资产＋日本央行总资产"
+               "＋中国人民银行对其他存款性公司债权＋全球广义货币（美/欧/日/中）折算；宽口径含重复计价") % (
         _fmt_metric_value(gl.get("value"), gl.get("unit", "")), gl.get("date") or "—")
-    if "PBoC_credit 缺失未计入" in (gl.get("note") or ""):
-        gl_line += "；中国人民银行口径缺失未计入"
+    if gl.get("missing"):
+        gl_line += "；本期缺项：%s" % "、".join(gl["missing"])
     if (m.get("gaps") or []):
         gl_line += "（参照缺口行）"
 
@@ -245,6 +252,32 @@ def _liquidity_front_block(d):
     if m2_parts:
         extra_pts.append("M2：" + "｜".join(m2_parts))
 
+    # ---- 中国口径（2026-12-20 接入；此前被误标为「无免费数据源」） ----
+    cn_claims = met.get("CN_PBOC_CLAIMS") or {}
+    cn_gold = met.get("CN_PBOC_GOLD") or {}
+    cn_m2m = met.get("CN_M2") or {}
+    us_m2m = met.get("US_M2") or {}
+    g_m2 = met.get("Global_M2") or {}
+    cn_parts = []
+    if cn_claims.get("value") is not None:
+        cn_parts.append("对存款性公司债权 **%.2f万亿元**（%s）" % (cn_claims["value"] / 1e4, cn_claims.get("date", "?")))
+    if cn_gold.get("value") is not None:
+        gold_txt = "货币黄金 **%.0f亿元**" % cn_gold["value"]
+        if cn_gold.get("gold_reserve_usd") is not None:
+            gold_txt += "／黄金储备 **$%.0f亿**" % (cn_gold["gold_reserve_usd"] / 100.0)
+        cn_parts.append(gold_txt + "（%s）" % cn_gold.get("date", "?"))
+    if cn_m2m.get("value") is not None:
+        cn_parts.append("M2 **%.1f万亿元**（%s）" % (cn_m2m["value"] / 1e4, cn_m2m.get("date", "?")))
+    if cn_parts:
+        extra_pts.append("中国（PBoC）：" + "｜".join(cn_parts))
+    gparts = []
+    if us_m2m.get("value") is not None:
+        gparts.append("美国 M2 **$%.2fT**（%s）" % (us_m2m["value"] / 1e3, us_m2m.get("date", "?")))
+    if g_m2.get("value") is not None:
+        gparts.append("全球 M2 合计 **$%.1fT**" % (g_m2["value"] / 1e6))
+    if gparts:
+        extra_pts.append("｜".join(gparts) + ("；缺：%s" % "、".join(g_m2["missing"]) if g_m2.get("missing") else ""))
+
     acm = d.get("acm") or {}
     if acm.get("acmtp10") is not None:
         extra_pts.append("纽约联储 ACM 模型 10 年期期限溢价 **%.3f%%**（%s）"
@@ -253,7 +286,9 @@ def _liquidity_front_block(d):
     gap_pts = []
     for g in (m.get("gaps") or []):
         gap_pts.append("数据缺口：%s" % g)
-    gap_pts.append("MOVE 首期基线无历史：周环比/20周均线暂缺，每周一 09:00 自动记录，下期起更新同比")
+    _mv = met.get("MOVE") or {}
+    if _mv.get("note"):
+        gap_pts.append("MOVE：%s" % _mv["note"])
 
     blocks = [
         {"tag": "div", "text": {"tag": "lark_md", "content": title_content}},
@@ -659,7 +694,7 @@ def build_card(d, rate=None, buyback=None, auction=None, options=None, front=Non
 
     card = {
         "config": {"wide_screen_mode": True},
-        "header": {"template": template, "title": {"tag": "plain_text", "content": TITLE}},
+        "header": {"template": template, "title": {"tag": "plain_text", "content": TITLE.replace("美债监控", "美债监控" + _TITLE_SUFFIX)}},
         "elements": elems,
     }
     return card
