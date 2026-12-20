@@ -6,7 +6,10 @@
   fred_data.json        FRED 8 序列（260 条历史）
   fx_bs_data.json       汇率 DEXUSEU/DEXJPUS/DEXCHUS + ECBASSETSW/JPNASSETS
   acm_full.json         NY Fed ACM Term Premium 全历史（月频）
-  ice_move_record.json  ICE MOVE（首期基线）
+  ice_move_record.json  ICE MOVE 逐周记录（record_move_weekly.py 累积）
+  pboc_data.json        中国：PBoC 对其他存款性公司债权/货币黄金/总资产、中国 M2、黄金储备
+  us_m2_data.json       美国 M2（Fed H.6 表1 / FRED M2SL）
+  fx_latest.json        最新汇率（USDCNY / USDJPY / EURUSD）
   ecb_m2_eur_full.json  ECB M2
   boj_m2_jpy_full.json  BOJ M2
 
@@ -16,8 +19,9 @@
 单位口径：
   WALCL/WTREGEN 百万美元；RRPONTSYD 十亿美元（×1000 转百万美元）；
   ECBASSETSW 百万欧元；JPNASSETS 亿日元；DEXUSEU=USD/EUR；DEXJPUS=JPY/USD。
-  ACM 月频，20 期均线按 20 个月计；MOVE 无历史，仅首期基线。
-  Global_Liq = US_Net_Liq + ECB_BS_USD + BOJ_BS_USD + GlobalM2_USD(ECB+BOJ,缺US/PBoC)；PBoC 项缺失。
+  ACM 月频，20 期均线按 20 个月计；MOVE 按本地逐周记录算周环比，满 20 期再给均线。
+  Global_Liq = US_Net_Liq + ECB_BS_USD + BOJ_BS_USD + PBoC_Claims_USD + GlobalM2_USD(美/欧/日/中)。
+  央行资产与广义货币混算是宽口径，跨项有重复计价，只读规模与方向、不做精确存量比较。
 """
 import datetime
 import json
@@ -113,6 +117,14 @@ def main():
     ecb_bs = as_obs(fx_s.get("ECBASSETSW", {}))
     boj_bs = as_obs(fx_s.get("JPNASSETS", {}))
 
+    # 2026-12-20：中国口径（PBoC 月报）、美国 M2、最新汇率由 china_liquidity_fetch.py 落盘
+    pboc = load("pboc_data.json")
+    usm2 = load("us_m2_data.json")
+    fx_latest = load("fx_latest.json")
+
+    def item(payload, key):
+        return (payload.get("items") or {}).get(key) or {}
+
     # ---- 1. US_Net_Liquidity（周频） ----
     rrp_week_mn = [(d, v * 1000.0) for d, v in weekly_series(rrp)]
     rrp_map = {iso_key(d): v for d, v in rrp_week_mn}
@@ -137,10 +149,14 @@ def main():
     si_sig = "红" if (si_last_bp is not None and si_last_bp > 15) else (
         "黄" if (si_last_bp is not None and si_last_bp > 0) else "绿")
 
-    # ---- 3. MOVE ----
-    move_h = move.get("history") or []
+    # ---- 3. MOVE（本地逐周记录，2026-12-20 起按历史算周环比/均线） ----
+    move_h = [h for h in (move.get("history") or []) if h.get("value") is not None]
+    move_h.sort(key=lambda x: x.get("date") or "")
     move_last = move_h[-1] if move_h else {}
     move_val = move_last.get("value")
+    move_wow = (round((move_val - move_h[-2]["value"]) / move_h[-2]["value"] * 100.0, 2)
+                if (len(move_h) >= 2 and move_h[-2]["value"]) else None)
+    move_wma = wma20([(h["date"], h["value"]) for h in move_h])
     move_sig = "红" if (move_val is not None and move_val > 100) else "黄"
 
     # ---- 4. ACM Term Premium（月频 acmtp10，日期含 %d-%b-%Y 需转可排序） ----
@@ -178,10 +194,29 @@ def main():
     boj_wow, boj_wma = pct_wow(boj_week), wma20(boj_week)
     boj_sig = color_updown(boj_wow)
 
-    # ---- 6. Global_Liq（百万USD） ----
-    eur = usd_eur[-1][1] if usd_eur else None
-    jpy = jpy_usd[-1][1] if jpy_usd else None
-    cny = cny_usd[-1][1] if cny_usd else None
+    # ---- 6. Global_Liq（百万USD，含中国口径） ----
+    # 汇率优先 fx_latest.json（open.er-api，随周报刷新），缺失才回退 fx_bs_data.json（FRED，易停更）
+    rates = fx_latest.get("rates") or {}
+    eur = rates.get("EURUSD") or (usd_eur[-1][1] if usd_eur else None)
+    jpy = rates.get("USDJPY") or (jpy_usd[-1][1] if jpy_usd else None)
+    cny = rates.get("USDCNY") or (cny_usd[-1][1] if cny_usd else None)
+    fx_asof = fx_latest.get("asof")
+
+    # 中国：亿元人民币 -> 百万USD（系数 = 1e8/汇率/1e6 = 100/汇率）
+    def cny_to_musd(v):
+        return round(v * 100.0 / cny, 2) if (v is not None and cny) else None
+
+    claims = item(pboc, "PBOC_CLAIMS")
+    gold_bs = item(pboc, "PBOC_GOLD_BS")
+    pboc_total = item(pboc, "PBOC_TOTAL_ASSETS")
+    cn_m2_i = item(pboc, "CN_M2")
+    gold_res = item(pboc, "PBOC_GOLD_RESERVE")
+    us_m2_i = item(usm2, "US_M2")
+    claims_usd = cny_to_musd(claims.get("value"))
+    gold_bs_usd = cny_to_musd(gold_bs.get("value"))
+    cn_m2_usd = cny_to_musd(cn_m2_i.get("value"))
+    gold_res_usd = round(gold_res["value"] * 100.0, 2) if gold_res.get("value") is not None else None
+
     ecb_bs_usd = round(ecb_val * eur, 2) if (ecb_val is not None and eur) else None
     # JPNASSETS 亿日元 -> 美元 -> 百万USD
     boj_bs_usd = round(boj_val * 1e8 / jpy / 1e6, 2) if (boj_val is not None and jpy) else None
@@ -193,12 +228,16 @@ def main():
     ecb_m2_usd = round(ecb_m2_last * eur, 2) if (ecb_m2_last is not None and eur) else None
     # BOJ M2 单位 亿日元(100m JPY) -> 日元 -> USD -> 百万USD
     boj_m2_usd = round(boj_m2_last * 1e8 / jpy / 1e6, 2) if (boj_m2_last is not None and jpy) else None
-    global_m2_usd = round(ecb_m2_usd + boj_m2_usd, 2) if (ecb_m2_usd is not None and boj_m2_usd is not None) else None
+    us_m2_usd = round(us_m2_i["value"] * 1000.0, 2) if us_m2_i.get("value") is not None else None
+    m2_parts = {"US": us_m2_usd, "EA": ecb_m2_usd, "JP": boj_m2_usd, "CN": cn_m2_usd}
+    m2_missing = [k for k, v in m2_parts.items() if v is None]
+    global_m2_usd = round(sum(v for v in m2_parts.values() if v is not None), 2)
 
     net_val = net[-1][1] if net else None
-    gl = None
-    if NetOK := all(v is not None for v in (net_val, ecb_bs_usd, boj_bs_usd)):
-        gl = round(net_val + ecb_bs_usd + boj_bs_usd + (global_m2_usd or 0), 2)
+    gl_parts = {"US_Net_Liq": net_val, "ECB_BS": ecb_bs_usd, "BOJ_BS": boj_bs_usd,
+                "PBoC_Claims": claims_usd, "GlobalM2": global_m2_usd}
+    gl_missing = [k for k, v in gl_parts.items() if v is None]
+    gl = round(sum(v for v in gl_parts.values() if v is not None), 2) if net_val is not None else None
 
     # ---- 阶段标签 ----
     # 三个关键输入（MOVE / SOFR-IORB / US 净流动性周环比）全缺时，判不了阶段。
@@ -235,8 +274,10 @@ def main():
             "SOFR_IORB": {"value": si_last_bp, "unit": "bp", "date": si[-1][0] if si else None,
                           "wow_bp": si_wow_bp, "wma20_bp": si_wma_bp, "signal": si_sig},
             "MOVE": {"value": move_val, "unit": "index", "date": move_last.get("date"),
-                     "wow_pct": None, "wma20": None, "signal": move_sig,
-                     "note": "首期基线无历史，周环比/20周均线暂无"},
+                     "wow_pct": move_wow, "wma20": move_wma, "signal": move_sig,
+                     "periods": len(move_h), "base_date": move_h[0]["date"] if move_h else None,
+                     "note": "本地逐周记录 %d 期（首期 %s）；周环比=相邻两期，20周均线满 20 期后给出"
+                             % (len(move_h), move_h[0]["date"] if move_h else "—")},
             "ACM_TermPremium_10Y": {"value": acm_last, "unit": "%", "date": acm_pairs[-1][0] if acm_pairs else None,
                                     "wow_pts": acm_wow, "wma20": acm_wma, "signal": acm_sig,
                                     "note": "NY Fed ACM 月频，均线按20个月计"},
@@ -245,9 +286,18 @@ def main():
             "BOJ_BS": {"value": boj_val, "unit": "亿JPY", "date": boj_date,
                        "wow_pct": boj_wow, "wma20": boj_wma, "signal": boj_sig},
             "Global_Liq": {"value": gl, "unit": "百万USD", "date": net[-1][0] if net else None,
-                           "note": "=美国净流动性+欧洲央行+日本央行+欧日广义货币折算（缺美国与中国口径）；中国人民银行对其他存款性公司债权缺失未计入"},
+                           "missing": gl_missing, "fx_asof": fx_asof,
+                           "note": "=美国净流动性+欧洲央行+日本央行+中国人民银行对其他存款性公司债权+全球广义货币（美/欧/日/中）折算；宽口径含重复计价"},
+            "CN_PBOC_CLAIMS": dict({"usd_musd": claims_usd, "signal": None}, **claims),
+            "CN_PBOC_GOLD": dict({"usd_musd": gold_bs_usd, "gold_reserve_usd": gold_res_usd}, **gold_bs),
+            "CN_PBOC_TOTAL_ASSETS": dict(pboc_total),
+            "CN_M2": dict({"usd_musd": cn_m2_usd}, **cn_m2_i),
+            "US_M2": dict({"usd_musd": us_m2_usd}, **us_m2_i),
+            "Global_M2": {"value": global_m2_usd, "unit": "百万USD", "missing": m2_missing,
+                          "parts": m2_parts,
+                          "note": "美/欧/日/中四经济体 M2 折算美元加总；缺项见 missing"},
         },
-        "fx": {"EURUSD": eur, "JPYUSD": jpy, "CNYUSD": cny},
+        "fx": {"EURUSD": eur, "JPYUSD": jpy, "CNYUSD": cny, "asof": fx_asof},
         "stage": stage,
         "alerts": alerts,
         "rules": {
@@ -256,9 +306,18 @@ def main():
             "alert_yellow": "US_Net_Liquidity 连续3周下降 -> 流动性流量拐点",
             "signal": "环比>0 绿，<0 黄；MOVE>100 红；ACM 环比>+0.15pp 红",
         },
-        "gaps": ["中国人民银行对其他存款性公司债权/黄金储备无免费数据源，全球流动性合计未含中国项",
-                 "全球广义货币仅含欧洲与日本（缺美国与中国口径）"],
+        "gaps": [],
     }
+    # 缺口只报「本期真的没取到」的项，不再写死「无免费数据源」这类旧结论
+    if claims.get("value") is None or cn_m2_i.get("value") is None:
+        out["gaps"].append("中国口径（PBoC 对其他存款性公司债权 / M2）本期未取到，Global_Liq 中国项未计入")
+    if us_m2_i.get("value") is None:
+        out["gaps"].append("美国 M2 本期未取到，Global_M2 缺美国口径")
+    if gold_res.get("value") is None and gold_bs.get("value") is None:
+        out["gaps"].append("PBoC 黄金口径（货币黄金 / 黄金储备）本期未取到")
+    if cny is None:
+        out["gaps"].append("USDCNY 汇率缺失，中国口径无法折算美元")
+    # MOVE 期数不足 20 属于「继续累加」的正常状态，不算数据缺口，已写在 MOVE.note
     # 值缺失时信号一律置灰：以前缺数据也按 0 值算成「绿/黄」，看板会假装有结论。
     for _name, _m in out["metrics"].items():
         if _m.get("value") is None:

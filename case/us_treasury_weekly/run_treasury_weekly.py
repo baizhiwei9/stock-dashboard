@@ -69,6 +69,10 @@ def main():
     run_step("久期滚偿 treasury_maturity_monitor.py", [PY, "treasury_maturity_monitor.py", "--json", "treasury_maturity_output.json"])
     run_step("利率路径 rate_path_judgment.py", [PY, "rate_path_judgment.py", "--json", "rate_path_output.json"])
     run_step("回购监控 treasury_buyback_monitor.py", [PY, "treasury_buyback_monitor.py", "--json", "treasury_buyback_output.json"])
+    # [4.5] 中国/美国流动性与汇率（非致命：akshare/Fed 偶发失败时沿用上次落盘并标 stale，
+    #       不再把「无免费数据源」写成固定缺口）
+    run_step("中国/美国流动性与汇率 china_liquidity_fetch.py",
+             [PY, "china_liquidity_fetch.py", "--quiet"], fatal=False)
     run_step("流动性指标 liquidity_metrics.py", [PY, "liquidity_metrics.py"])
     run_step("置顶栏目 gen_liquidity_front.py", [PY, "gen_liquidity_front.py"])
 
