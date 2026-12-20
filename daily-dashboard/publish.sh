@@ -52,15 +52,6 @@ if [ "${SNAPS:-0}" -gt 0 ]; then
 fi
 echo "$(ts) 待发布：index.html + ${SNAPS} 个日期快照" >> "$LOG"
 
-# 统一站点：主看板 + /daily/ 合并发布到 stock-main（同一域名切 tab）
-MAIN_ROOT="${STOCK_MAIN_DIR:-$DASH/../stock-dashboard}"
-MAIN_PUB="${UNIFIED_PUBLISH:-$MAIN_ROOT/publish.sh}"
-if [ -x "$MAIN_PUB" ] && [ -f "$MAIN_ROOT/index.html" ]; then
-    echo "$(ts) 统一发布到 stock-main：$MAIN_PUB" >> "$LOG"
-    "$MAIN_PUB" >> "$LOG" 2>&1
-    exit $?
-fi
-
 cd "$SITE" || exit 1
 
 # 必须显式带 --app-id：不带的话 CLI 会按 name 另建一个新应用，
@@ -100,6 +91,18 @@ except Exception:
     case "$ST" in
         Succeeded)
             echo "$(ts) 发布成功 $URL deploy=$DID" >> "$LOG"
+            # 原每日看板 Pages URL 保持原样并继续更新；再顺带刷新统一站点里的 /daily/ 副本。
+            # 统一站点同步失败只记日志，不影响原 URL 的发布结果。
+            MAIN_ROOT="${STOCK_MAIN_DIR:-$DASH/../stock-dashboard}"
+            if [ ! -x "$MAIN_ROOT/publish.sh" ] && [ -x "$DASH/../publish.sh" ]; then
+                MAIN_ROOT="$DASH/.."
+            fi
+            MAIN_PUB="${UNIFIED_PUBLISH:-$MAIN_ROOT/publish.sh}"
+            if [ -x "$MAIN_PUB" ] && [ -f "$MAIN_ROOT/index.html" ]; then
+                echo "$(ts) 同步统一站点 /daily/：$MAIN_PUB" >> "$LOG"
+                "$MAIN_PUB" >> "$LOG" 2>&1 \
+                    || echo "$(ts) [warn] 统一站点同步失败（原每日看板 URL 已更新）" >> "$LOG"
+            fi
             exit 0 ;;
         Failed|Canceled)
             echo "$(ts) 发布失败 status=$ST deploy=$DID" >> "$LOG"
