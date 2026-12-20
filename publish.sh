@@ -81,6 +81,18 @@ cp -f "$HERE/index.html" "$PUB/index.html"
 if [ -f "$HERE/etf_fund_watch.json" ]; then
     cp -f "$HERE/etf_fund_watch.json" "$PUB/etf_fund_watch.json"
 fi
+# 每日看板并入同一站点 /daily/（同一域名切 tab），日期快照一起带
+DASH_SITE="${DASH_SITE:-$HERE/../dashboard/site}"
+if [ ! -f "$DASH_SITE/index.html" ] && [ -f "$HERE/daily-dashboard/site/index.html" ]; then
+    DASH_SITE="$HERE/daily-dashboard/site"
+fi
+if [ -f "$DASH_SITE/index.html" ]; then
+    mkdir -p "$PUB/daily"
+    cp -f "$DASH_SITE/index.html" "$PUB/daily/index.html"
+    if ls "$DASH_SITE"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].html >/dev/null 2>&1; then
+        cp -f "$DASH_SITE"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].html "$PUB/daily/"
+    fi
+fi
 
 OUT=$("$CLI" deploy --format json --source-root "$PUB" --application-type pages \
         --app-id "$APP_ID" --name "$APP_NAME" --yes 2>&1)

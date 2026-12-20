@@ -52,6 +52,15 @@ if [ "${SNAPS:-0}" -gt 0 ]; then
 fi
 echo "$(ts) 待发布：index.html + ${SNAPS} 个日期快照" >> "$LOG"
 
+# 统一站点：主看板 + /daily/ 合并发布到 stock-main（同一域名切 tab）
+MAIN_ROOT="${STOCK_MAIN_DIR:-$DASH/../stock-dashboard}"
+MAIN_PUB="${UNIFIED_PUBLISH:-$MAIN_ROOT/publish.sh}"
+if [ -x "$MAIN_PUB" ] && [ -f "$MAIN_ROOT/index.html" ]; then
+    echo "$(ts) 统一发布到 stock-main：$MAIN_PUB" >> "$LOG"
+    "$MAIN_PUB" >> "$LOG" 2>&1
+    exit $?
+fi
+
 cd "$SITE" || exit 1
 
 # 必须显式带 --app-id：不带的话 CLI 会按 name 另建一个新应用，
