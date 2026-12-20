@@ -347,6 +347,33 @@ def tasks(root: str = "") -> List[Dict[str, Any]]:
     return out
 
 
+#: 报告源文件（report.html / report.md）入库后保留几天，超期自动删。
+#: 报告本身走「文件 → 打包进看板库」，文件留着只是方便本地复查；不清会一直堆。
+REPORT_KEEP_DAYS = 7.0
+_REPORT_NAMES = ("report.html", "report.htm", "report.md", "card.md", "summary.md")
+
+
+def _sweep_old_reports(task_dir: str, days: float = REPORT_KEEP_DAYS) -> int:
+    """删掉 over 保留期 的报告源文件（只认 out/ 下那几个固定名字）。"""
+    if not task_dir or days <= 0:
+        return 0
+    out_dir = os.path.join(task_dir, "out")
+    if not os.path.isdir(out_dir):
+        return 0
+    cutoff = time.time() - days * 86400
+    removed = 0
+    for name in _REPORT_NAMES:
+        fp = os.path.join(out_dir, name)
+        try:
+            if os.path.isfile(fp) and os.path.getmtime(fp) < cutoff:
+                os.remove(fp)
+                removed += 1
+                _say("报告文件超期删除 %s" % fp)
+        except OSError:
+            continue
+    return removed
+
+
 def _latest_html(task_dir: str, key: str) -> str:
     cands = [os.path.join(task_dir, "out", "%s.html" % key),
              os.path.join(task_dir, "out", "report.html")]
@@ -708,6 +735,11 @@ class StockDashboardMixin:
                     title="%s · 数据" % title, kind="html", content=body,
                     order=10 + i + 50, server_id=self.server_id,
                     meta={"task": key, "artifact": "facts", "rows": len(facts)}))
+            # 报告文件留一周左右（大佬 2026-12-20 定），超期自动清
+            try:
+                _sweep_old_reports(str(t.get("_dir") or ""))
+            except Exception:                                 # noqa: BLE001
+                pass
         self.collect_center()
 
     def collect_center(self) -> None:
