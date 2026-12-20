@@ -5,8 +5,9 @@
 一个进程同时干三件事，和 precious 中心共用 ``async_dashboard`` 框架与
 ``create_app`` 统一 HTTP 壳：
 
-1. **日更页面**：``stock_pages`` 表存自包含 HTML，``/`` 出当天的
-   ``index.html``，``/<YYYY-MM-DD>.html`` 出历史快照（相对日期条不变）；
+1. **站点页面**：``stock_pages`` 表存自包含 HTML，``/`` 出主看板
+   ``main.html``，``/daily/`` 出当天日更页 ``index.html``，``/daily/<YYYY-MM-DD>.html``
+   出日更历史快照；旧 ``/<YYYY-MM-DD>.html`` 链接继续可用；
 2. **外部推送**：收 ``POST /api``（别名 ``/v1/ingest``、``/v2/ingest``），
    校验后写 ``stock_facts``，按 client+日期记成功次数（日更每天 2 次）；
 3. **看板管理**：``/dashboard`` 仍是框架渲染的「外部推送」栏目，
@@ -55,7 +56,7 @@ from . import bucket  # noqa: E402
 
 # 放在 mount_routes 里注册；FastAPI 需要用真实类型解析路由参数
 from fastapi import Request  # noqa: E402
-from fastapi.responses import HTMLResponse, Response  # noqa: E402
+from fastapi.responses import HTMLResponse, RedirectResponse, Response  # noqa: E402
 
 # ── 校验规则（与旧 ingest_api 保持一致）────────────────────────────────
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -63,7 +64,8 @@ METRIC_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 DOMAIN_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 IMG_TAB_RE = re.compile(r"^[a-z][a-z0-9_]{0,32}$")
 IMG_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
-PAGE_RE = re.compile(r"^(?:index|\d{4}-\d{2}-\d{2})\.html$")
+PAGE_RE = re.compile(
+    r"^(?:main\.html|index\.html|\d{4}-\d{2}-\d{2}\.html|etf_fund_watch\.json)$")
 MACHINE_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,32}$")
 
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"}
@@ -576,15 +578,17 @@ class StockCenter(AsyncDashboard):
         return (
             '<div style="font-family:system-ui,sans-serif;line-height:1.7">'
             '<h3 style="margin:.2em 0">股市看板中心</h3>'
-            '<p>日更页面在 <a href="/">%s/</a>；历史快照 <code>/YYYY-MM-DD.html</code>；'
-            '看板本页为「外部推送」汇总。</p>'
+            '<p>主站 <a href="/">%s/</a>；每日看板 <a href="/daily/">/daily/</a>，'
+            '历史快照 <code>/daily/YYYY-MM-DD.html</code>（旧 '
+            '<code>/YYYY-MM-DD.html</code> 兼容）；看板本页为「外部推送」汇总。</p>'
             '<p><b>推送指标：</b><code>POST /api</code>（别名 '
             '<code>/v1/ingest</code>、<code>/v2/ingest</code>），'
             'JSON 形如 <code>{"domain":"index","rows":[{"date":"2026-12-05",'
             '"entity":"沪深300","metric":"close","value_num":3912.3}]}</code>，'
             '请求头 <code>X-Ingest-Token</code>。</p>'
             '<p><b>推送页面：</b><code>POST /api/v1/pages</code>，'
-            'JSON <code>{"name":"index.html","html_b64":"..."}</code>，'
+            'JSON <code>{"name":"index.html","html_b64":"..."}</code>（主看板用 '
+            '<code>main.html</code>，日更日期页用 <code>YYYY-MM-DD.html</code>），'
             '请求头 <code>X-Dashboard-Token</code>。</p>'
             '<p><b>图片：</b><code>POST /api/v1/images/&lt;tab&gt;?name=x.png</code>'
             '（原始字节或 JSON），网页上传 <a href="/upload">/upload</a>。</p>'
@@ -785,24 +789,29 @@ class StockCenter(AsyncDashboard):
             data = bytes(data)
         elif not isinstance(data, (bytes, bytearray)):
             data = bytes(data or b"")
-        cache = "no-cache" if name == "index.html" else "public, max-age=3600"
-        return HTMLResponse(content=bytes(data), headers={
-            "Cache-Control": cache,
-            "ETag": '"%s"' % str(row.get("sha256") or ""),
-        })
+        cache = ("no-cache" if name in ("index.html", "main.html",
+                                        "etf_fund_watch.json")
+                 else "public, max-age=3600")
+        headers = {"Cache-Control": cache,
+                   "ETag": '"%s"' % str(row.get("sha256") or "")}
+        if name.endswith(".json"):
+            return Response(content=bytes(data), media_type="application/json",
+                            headers=headers)
+        return HTMLResponse(content=bytes(data), headers=headers)
 
     def save_page(self, name: str, data: bytes, *,
                   data_date: str = "") -> Dict[str, Any]:
         if not PAGE_RE.match(name):
             raise ApiError(400, "bad_request",
-                           "页面名只收 index.html 或 YYYY-MM-DD.html")
+                           "页面名只收 main.html、index.html、YYYY-MM-DD.html"
+                           " 或 etf_fund_watch.json")
         if not data:
             raise ApiError(400, "bad_request", "页面内容为空")
         if len(data) > MAX_PAGE_BYTES:
             raise ApiError(413, "payload_too_large",
                            "页面超过 %d MB" % (MAX_PAGE_BYTES // 1024 // 1024))
         sha = hashlib.sha256(data).hexdigest()
-        if not data_date and name != "index.html":
+        if not data_date and name.endswith(".html") and DATE_RE.match(name[:-5]):
             data_date = name[:-5]
         self.storage.execute(
             "INSERT OR REPLACE INTO stock_pages"
@@ -816,9 +825,11 @@ class StockCenter(AsyncDashboard):
         if keep <= 0:
             return 0
         rows = self.storage.query(
-            "SELECT name FROM stock_pages WHERE name <> 'index.html'"
-            " ORDER BY name DESC")
-        doomed = [r["name"] for r in rows[keep:]]
+            "SELECT name FROM stock_pages ORDER BY name DESC")
+        dated = [r["name"] for r in rows
+                 if str(r.get("name") or "").endswith(".html")
+                 and DATE_RE.match(str(r.get("name") or "")[:-5])]
+        doomed = dated[keep:]
         for name in doomed:
             self.storage.execute("DELETE FROM stock_pages WHERE name=?", (name,))
         return len(doomed)
@@ -857,13 +868,52 @@ class StockCenter(AsyncDashboard):
     def mount_routes(self, app) -> None:
         center = self
 
+        def main_page():
+            # 主看板存成 main.html；首次上线前还没推主站时退回旧日更页，避免空白。
+            return (center.page_response("main.html")
+                    or center.page_response("index.html")
+                    or HTMLResponse(center.render()))
+
         @app.get("/", include_in_schema=False)
         def page_index():
-            return center.page_response("index.html") or HTMLResponse(center.render())
+            return main_page()
 
         @app.get("/index.html", include_in_schema=False)
         def page_index_html():
-            return center.page_response("index.html") or HTMLResponse(center.render())
+            return main_page()
+
+        @app.get("/main.html", include_in_schema=False)
+        def page_main_html():
+            return main_page()
+
+        @app.get("/daily", include_in_schema=False)
+        def page_daily_redirect():
+            # 带斜杠才能让页面里的相对日期链接解析到 /daily/YYYY-MM-DD.html。
+            return RedirectResponse(url="/daily/", status_code=307)
+
+        @app.get("/daily/", include_in_schema=False)
+        @app.get("/daily/index.html", include_in_schema=False)
+        def page_daily_index():
+            got = center.page_response("index.html")
+            if got is None:
+                raise ApiError(404, "not_found", "日更页面不存在")
+            return got
+
+        @app.get("/daily/{name}.html", include_in_schema=False)
+        def page_daily_dated(name: str):
+            if not DATE_RE.match(name):
+                raise ApiError(404, "not_found", "页面不存在")
+            got = center.page_response(name + ".html")
+            if got is None:
+                raise ApiError(404, "not_found", "页面不存在：%s" % name)
+            return got
+
+        @app.get("/etf_fund_watch.json", include_in_schema=False)
+        def page_etf_watch():
+            got = center.page_response("etf_fund_watch.json")
+            if got is None:
+                raise ApiError(404, "not_found", "ETF 资金数据不存在")
+            return got
 
         @app.get("/{name}.html", include_in_schema=False)
         def page_dated(name: str):

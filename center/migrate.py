@@ -127,12 +127,13 @@ def migrate(source: str, target: str, *, machine: str = "legacy",
              page["updated_at"], page["data_date"]))
     keep = page_keep()
     if keep > 0:
-        get = backend.query(
-            "SELECT name FROM stock_pages WHERE name <> 'index.html'"
-            " ORDER BY name DESC")
-        for row in get[keep:]:
-            backend.execute("DELETE FROM stock_pages WHERE name=?",
-                            (row["name"],))
+        rows = backend.query(
+            "SELECT name FROM stock_pages ORDER BY name DESC")
+        dated = [r["name"] for r in rows
+                 if str(r.get("name") or "").endswith(".html")
+                 and len(str(r.get("name") or "")) == 15]
+        for name in dated[keep:]:
+            backend.execute("DELETE FROM stock_pages WHERE name=?", (name,))
     report["written"] = int(backend.query(
         "SELECT COUNT(*) AS n FROM stock_facts")[0]["n"])
     report["clients_in_db"] = int(backend.query(

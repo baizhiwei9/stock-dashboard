@@ -94,6 +94,13 @@ if [ -f "$DASH_SITE/index.html" ]; then
     fi
 fi
 
+# 主站 stock-dashboard.coze.site 是主页面：先把主看板 + ETF 快照推到中心，
+# 再走 Pages；中心推送失败只记告警，Pages 继续发（原 URL 仍可用作兜底）。
+if [ -f "$HERE/push_main.py" ]; then
+    "$PY" "$HERE/push_main.py" >> "$LOG" 2>&1 \
+        || echo "$(ts) [warn] 主站中心推送失败（Pages 继续）" >> "$LOG"
+fi
+
 OUT=$("$CLI" deploy --format json --source-root "$PUB" --application-type pages \
         --app-id "$APP_ID" --name "$APP_NAME" --yes 2>&1)
 DID=$(printf '%s' "$OUT" | "$PY" -c "

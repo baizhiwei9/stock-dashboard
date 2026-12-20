@@ -217,6 +217,49 @@ def test_pages_push_get_and_prune(center, monkeypatch):
     assert client.get("/2026-12-03.html").status_code == 404
 
 
+def test_pages_main_site_daily_subpaths_and_assets(center, monkeypatch):
+    client, _ = center
+    monkeypatch.setenv("STOCK_PAGE_KEEP", "2")
+
+    assert _page(client, "index.html", "<html>daily</html>").status_code == 200
+    assert _page(client, "main.html", "<html>main</html>").status_code == 200
+    assert _page(client, "etf_fund_watch.json",
+                 '{"rows":[{"code":"510300"}]}').status_code == 200
+    for day in ("03", "04", "05"):
+        assert _page(client, "2026-12-%s.html" % day,
+                     "<html>d%s</html>" % day).status_code == 200
+
+    # 保留的只有最新 2 个日期页；main/index/etf 资料不参与日期裁剪
+    names = [p["name"] for p in
+             client.get("/api/v1/pages").json()["pages"]]
+    assert "main.html" in names
+    assert "index.html" in names
+    assert "etf_fund_watch.json" in names
+    assert sorted(n for n in names if n.startswith("2026-")) == [
+        "2026-12-04.html", "2026-12-05.html"]
+
+    # 主站在根路径，日更在 /daily/ 下；旧日期路径继续兼容
+    assert client.get("/").text == "<html>main</html>"
+    assert client.get("/index.html").text == "<html>main</html>"
+    assert client.get("/main.html").text == "<html>main</html>"
+    daily = client.get("/daily/")
+    assert daily.status_code == 200 and daily.text == "<html>daily</html>"
+    assert client.get("/daily/index.html").text == "<html>daily</html>"
+    redir = client.get("/daily", follow_redirects=False)
+    assert redir.status_code == 307
+    assert redir.headers.get("location") == "/daily/"
+    assert client.get("/daily/2026-12-05.html").text == "<html>d05</html>"
+    assert client.get("/2026-12-05.html").text == "<html>d05</html>"
+    assert client.get("/daily/2026-12-03.html").status_code == 404
+
+    asset = client.get("/etf_fund_watch.json")
+    assert asset.status_code == 200
+    assert asset.headers.get("content-type", "").startswith("application/json")
+    assert asset.json() == {"rows": [{"code": "510300"}]}
+    assert asset.headers.get("cache-control") == "no-cache"
+    assert _page(client, "foo.json", "{}").status_code == 400
+
+
 # ── 4. 图片 ──────────────────────────────────────────────────────────
 def test_images_raw_json_list_get_delete(center):
     client, _ = center
