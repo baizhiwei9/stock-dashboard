@@ -437,7 +437,7 @@ def _edb_db_path():
 
 
 def _edb_latest(series_id, db=None):
-    """从 data_hub EDB 取某序列最新 (date, value)；取不到返回 None。
+    """从 AK Data EDB 取某序列最新 (date, value)；取不到返回 None。
 
     口径统一规则：利率/行情一律引用 data_hub 统一接口，不各自直连源站。
     """
@@ -505,8 +505,8 @@ def _nyfed_target_range(timeout=20):
 
 
 def fetch_rates():
-    """R = 联邦基金目标区间（data_hub EDB → NY Fed 官方 API → FRED → 本地缓存）；
-    Y2 = 两年美债（data_hub EDB → FRED DGS2 → Treasury.gov 官方收益率页）。"""
+    """R = 联邦基金目标区间（AK Data EDB → NY Fed 官方 API → FRED → 本地缓存）；
+    Y2 = 两年美债（AK Data EDB → FRED DGS2 → Treasury.gov 官方收益率页）。"""
     # ---- R：目标区间上/下限 ----
     r_src = None
     r_date = r_up = r_lo = None
@@ -516,7 +516,7 @@ def fetch_rates():
     if hit_u and hit_l:
         r_date, r_up = hit_u
         _, r_lo = hit_l
-        r_src = "data_hub EDB（US.FED.TARGET.UPPER/LOWER）"
+        r_src = "AK Data EDB（US.FED.TARGET.UPPER/LOWER）"
 
     if r_src is None:
         try:
@@ -536,7 +536,7 @@ def fetch_rates():
     # 已落地幅度：取自目标区间序列自身的台阶变化（仅 EDB 可用时），
     # 不用「数据日」或方向推定幅度——报告里的「首动 50bp」只是预期档位。
     r_last_change = None
-    if r_src and r_src.startswith("data_hub"):
+    if r_src and (r_src.startswith("data_hub") or r_src.startswith("AK Data")):
         ch_u = _edb_last_change("US.FED.TARGET.UPPER")
         ch_l = _edb_last_change("US.FED.TARGET.LOWER")
         if ch_u and ch_l:
@@ -573,7 +573,7 @@ def fetch_rates():
     hit2 = _edb_latest("RATE.US.2Y")
     if hit2:
         y2_date, y2 = hit2
-        y2_src = "data_hub EDB（RATE.US.2Y）"
+        y2_src = "AK Data EDB（RATE.US.2Y）"
 
     if y2_src is None:
         try:

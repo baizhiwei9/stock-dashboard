@@ -8,14 +8,14 @@
 个股两融明细、每日指标、ETF 份额与价格、指数日线、涨跌停家数、股票基础信息、
 申万行业映射、交易日历）一律经 DataHub 的 EDB 数据集接口取得。
 
-- 取数实现：``data_hub/edb/fetchers/market_flow.py``（数据集口径）
+- 取数实现：``ak_data/edb/fetchers/market_flow.py``（数据集口径）
 - 取数通道：``data_hub/core/sources/tushare_source.py`` 的 ``TushareSource.query``
   （data_hub 既有统一数据源：统一凭据、代理与降级、全局串行限流；本工程不自建 HTTP）
-- 接口定义：``data_hub/edb/datasets.py`` → ``edb.get_dataset`` / ``get_dataset_result``
+- 接口定义：``ak_data/edb/datasets.py`` → ``edb.get_dataset`` / ``get_dataset_result``
 
 仓库定位
 --------
-按 ``EDB_REPO`` 环境变量 → 工作区内 ``projects/datahub-three-tier`` →
+按 ``AK_DATA_ROOT`` / ``EDB_REPO`` 环境变量 → 工作区内 ``projects/datahub-three-tier`` →
 工作区内任一含 ``data_hub`` 的部署副本（如 ``ses_*/_dh``）依次探测；
 同时把工作区 ``py_deps`` 加入 ``sys.path``（DataHub 部分数据源依赖其内置库）。
 
@@ -54,11 +54,14 @@ try:
     if os.path.isdir(_lib) and _lib not in sys.path:
         sys.path.insert(0, _lib)
     from hub_root import hub_root as _hub_root
+    from akdata_root import akdata_root as _akdata_root, ensure_edb_on_path as _ensure_edb_paths
     _HUB = _hub_root(__file__)
+    _AK_REPO = _akdata_root(__file__)
     if _HUB:
         _CANDIDATES.insert(0, _HUB)
 except Exception:  # noqa: BLE001
-    pass
+    _AK_REPO = ""
+    _ensure_edb_paths = None
 if not _REPO_ENV:  # 兜底：工作区内任意含 data_hub 的部署副本
     try:
         for name in sorted(os.listdir(WORKSPACE)):
@@ -70,6 +73,8 @@ if not _REPO_ENV:  # 兜底：工作区内任意含 data_hub 的部署副本
         pass
 
 EDB_REPO = next((p for p in _CANDIDATES if p and os.path.isdir(os.path.join(p, "data_hub"))), "")
+if not _AK_REPO:
+    _AK_REPO = next((p for p in _CANDIDATES if p and os.path.isdir(os.path.join(p, "ak_data"))), "")
 _READY = False
 _edb = None
 
@@ -79,19 +84,21 @@ class DataUnavailable(RuntimeError):
 
 
 def _ensure() -> Any:
-    """把 DataHub 仓库与 py_deps 加入 sys.path，并导入 ``data_hub.edb``。"""
+    """把 AK Data / DataHub 根与 py_deps 加入 sys.path，并导入 ``ak_data.edb``。"""
     global _READY, _edb
     if _READY:
         return _edb
-    if not EDB_REPO:
+    if _ensure_edb_paths is not None:
+        _ensure_edb_paths(__file__)
+    if not _AK_REPO:
         raise DataUnavailable(
-            "未找到 DataHub 仓库：请用 EDB_REPO 指定含 data_hub 的目录，"
+            "未找到 AK Data/EDB 仓库：请用 AK_DATA_ROOT / EDB_REPO 指定含 ak_data 的目录，"
             f"已尝试 {[p for p in _CANDIDATES if p]}"
         )
-    for p in (EDB_REPO, PY_DEPS):
-        if os.path.isdir(p) and p not in sys.path:
+    for p in (EDB_REPO, _AK_REPO, PY_DEPS):
+        if p and os.path.isdir(p) and p not in sys.path:
             sys.path.insert(0, p)
-    from data_hub import edb  # noqa: E402  （必须在路径注入之后导入）
+    from ak_data import edb  # noqa: E402  （必须在路径注入之后导入）
 
     _edb = edb
     _READY = True
@@ -239,7 +246,7 @@ def call(api: str, params: Optional[Dict[str, Any]] = None) -> Tuple[List[str], 
 def probe() -> Dict[str, Any]:
     """连通性自检：返回仓库路径、数据集数量与交易日历最小可用性。"""
     edb = _ensure()
-    out = {"repo": EDB_REPO, "datasets": len(edb.list_datasets())}
+    out = {"repo": _AK_REPO or EDB_REPO, "datasets": len(edb.list_datasets())}
     try:
         out["calendar_days"] = len(trade_calendar("20261101", "20261114"))
         out["ok"] = True

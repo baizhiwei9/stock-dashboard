@@ -52,6 +52,7 @@ for _d in ("risk_forecast_daily", "style_drift_monitor", "liquidity_risk_monitor
 def test_local_checkout_wins(tmp_path, monkeypatch):
     """仓库旁有 datahub-multi-tier 时，候选第一项必须是它。"""
     monkeypatch.delenv("DATA_HUB_PATH", raising=False)
+    monkeypatch.delenv("DATAHUB_ROOT", raising=False)
     monkeypatch.delenv("DATAHUB_DIR", raising=False)
     monkeypatch.delenv("EDB_REPO", raising=False)
     ws = tmp_path / "ws"
@@ -73,7 +74,7 @@ def test_local_checkout_wins(tmp_path, monkeypatch):
 
 def test_no_guessing_by_stray_directory(tmp_path, monkeypatch):
     """没有 datahub_path.py 时，不能因为上层有同名目录就认它。"""
-    for n in ("DATA_HUB_PATH", "DATAHUB_DIR", "EDB_REPO"):
+    for n in ("DATAHUB_ROOT", "DATA_HUB_PATH", "DATAHUB_DIR", "EDB_REPO"):
         monkeypatch.delenv(n, raising=False)
     stray = tmp_path / "stray"
     (stray / "datahub-multi-tier" / "data_hub").mkdir(parents=True)

@@ -605,7 +605,9 @@ def get_shibor_7d():
 def get_dr007():
     """获取DR007银行间7天回购利率（DataHub EDB: LIQ.CN.DR007）"""
     try:
-        from data_hub.edb.api import get_many
+        from akdata_root import ensure_edb_on_path
+        ensure_edb_on_path(__file__)
+        from ak_data.edb.api import get_many
         d = get_many(['LIQ.CN.DR007'])
         if d is not None and len(d) > 0 and 'value' in d.columns:
             v = pd.to_numeric(d['value'], errors='coerce').dropna()

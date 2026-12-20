@@ -108,18 +108,26 @@ def test_require_reports_missing_webhook():
         _use(FULL)
 
 
+def _with_ready(ok, why, fn):
+    import feishu_push
+    orig = feishu_push.ready
+    feishu_push.ready = lambda *a, **kw: (ok, why)
+    try:
+        return fn()
+    finally:
+        feishu_push.ready = orig
+
+
 def test_preflight_ready():
-    assert runner._preflight_feishu(_task(True)) is None
+    got = _with_ready(True, "ok", lambda: runner._preflight_feishu(_task(True)))
+    assert got is None, got
 
 
 def test_preflight_blocks_missing_webhook():
-    _use(NO_HOOK)
-    try:
-        msg = runner._preflight_feishu(_task(True))
-    finally:
-        _use(FULL)
-    assert msg and "飞书凭据未就绪" in msg, msg
-    assert "feishu.webhook_url" in msg, msg
+    msg = _with_ready(False, "缺 feishu.webhook_url（写在 notify.json 的 feishu 段）",
+                      lambda: runner._preflight_feishu(_task(True)))
+    assert msg and "只影响 dispatch" in msg, msg
+    assert "webhook_url" in msg, msg
 
 
 def test_preflight_ignores_non_feishu_task():

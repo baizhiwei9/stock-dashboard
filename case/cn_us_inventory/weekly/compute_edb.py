@@ -1,14 +1,18 @@
 # -*- coding: utf-8 -*-
-"""从 datahub EDB 取数并计算库存周期与利润转移指标。"""
+"""从 AK Data EDB 取数并计算库存周期与利润转移指标。"""
 import sys, json, os
 import pandas as pd
 import numpy as np
 
-ROOT = "/home/work/dumate/5eaa88f7d2d5403f9ae855f5fcfd7f34/workspace/projects/datahub-multi-tier"
-sys.path.insert(0, ROOT)
-from data_hub.edb import api  # noqa: E402
-
 BASE = os.path.dirname(os.path.abspath(__file__))
+_LIB = os.path.abspath(os.path.join(BASE, "..", "..", "_lib"))
+if os.path.isdir(_LIB) and _LIB not in sys.path:
+    sys.path.insert(0, _LIB)
+from akdata_root import ensure_edb_on_path  # noqa: E402
+
+if not ensure_edb_on_path(BASE):
+    raise SystemExit("未找到 AK Data/EDB：请设 AK_DATA_ROOT / EDB_REPO 指向含 ak_data/ 的仓库根目录")
+from ak_data.edb import api  # noqa: E402
 DATA = os.path.join(BASE, "data")
 os.makedirs(DATA, exist_ok=True)
 

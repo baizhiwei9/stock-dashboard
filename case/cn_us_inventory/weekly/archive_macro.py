@@ -31,32 +31,26 @@ DB = os.path.join(ARCH, "macro_archive.db")
 
 
 def _ensure_datahub() -> None:
-    """定位 datahub：优先 sys.path/PYTHONPATH，其次 DATAHUB_PATH，最后按工作区约定猜。
-
-    自包含运行（在 case 目录里直接跑）不能写死绝对路径；都找不到就明确报错，不静默降级。
-    """
+    """定位 AK Data/EDB 与 DataHub 根；找不到就明确报错，不静默降级。"""
+    lib = os.path.abspath(os.path.join(BASE, "..", "..", "_lib"))
+    if os.path.isdir(lib) and lib not in sys.path:
+        sys.path.insert(0, lib)
     try:
-        import data_hub.edb  # noqa: F401
+        from akdata_root import ensure_edb_on_path
+        if ensure_edb_on_path(BASE):
+            return
+    except ImportError:
+        pass
+    try:
+        import ak_data.edb  # noqa: F401
         return
     except ImportError:
         pass
-    ws = os.environ.get("CASE_WS") or ""
-    cands = [
-        os.environ.get("DATAHUB_PATH"),
-        os.path.join(ws, "projects", "datahub-multi-tier") if ws else None,
-        os.path.join(BASE, "..", "..", "..", "datahub-multi-tier"),
-        "/home/work/dumate/5eaa88f7d2d5403f9ae855f5fcfd7f34/workspace/projects/datahub-multi-tier",
-    ]
-    for c in cands:
-        if c and os.path.isdir(os.path.join(c, "data_hub")):
-            sys.path.insert(0, os.path.abspath(c))
-            import data_hub.edb  # noqa: F401
-            return
-    raise SystemExit("未找到 datahub：请设 DATAHUB_PATH 指向 datahub 仓库根目录")
+    raise SystemExit("未找到 AK Data/EDB：请设 AK_DATA_ROOT / EDB_REPO 指向含 ak_data/ 的仓库根目录")
 
 
 _ensure_datahub()
-from data_hub.edb import api  # noqa: E402
+from ak_data.edb import api  # noqa: E402
 
 #: 归档保留期（自然日）。用户口径：最少 60 天、最多一年，最终定为一年 = 365 天。
 RETENTION_DAYS = 365

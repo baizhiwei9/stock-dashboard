@@ -56,6 +56,11 @@ HUB_DEPS = py_deps()
 for _p in (HUB_DEPS, HUB_ROOT):
     if _p and os.path.isdir(_p) and _p not in sys.path:
         sys.path.insert(0, _p)
+try:
+    from akdata_root import ensure_edb_on_path as _ensure_edb_paths, akdata_root as _akdata_root
+    AK_DATA_ROOT = _ensure_edb_paths(__file__) or _akdata_root(__file__)
+except Exception:                                          # noqa: BLE001
+    AK_DATA_ROOT = ""
 
 OUTPUT_DIR = os.path.dirname(os.path.abspath(__file__))
 # 数据缓存统一落在本 case 的 data/（.gitignore 已忽略 case/*/data/），
@@ -150,7 +155,7 @@ CACHE_PATH = os.path.join(CACHE_DIR, 'industry_moneyflow_real.csv')
 def get_recent_trade_dates(n=12, end=None):
     """获取最近 n 个交易日(截至 end, 默认今天)。失败时用工作日近似兜底"""
     try:
-        from data_hub import edb
+        from ak_data import edb
         end = end or datetime.now().strftime('%Y%m%d')
         start = (datetime.now() - timedelta(days=45)).strftime('%Y%m%d')
         cal = edb.get_dataset('CN.MARKET.CAL.TRADE', start_date=start, end_date=end)

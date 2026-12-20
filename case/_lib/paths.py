@@ -26,7 +26,7 @@ case/*/ 下的脚本是从另一个 agent 的沙箱整体迁过来的，里面�
 
 环境变量覆盖
 ────────────
-    DATA_HUB_PATH / DATAHUB_DIR / EDB_REPO   → datahub_root()（交给 datahub_path.py）
+    DATAHUB_ROOT / DATA_HUB_PATH / DATAHUB_DIR / EDB_REPO → datahub_root()
     CASE_WORKSPACE                           → workspace_root() 及其所有下游
     CASE_PY_DEPS / CASE_FONTS / CASE_SHARED / CASE_FEISHU_ROUTER  → 单项覆盖
 
@@ -121,7 +121,7 @@ def datahub_root():
             pass
     # datahub_path.py 不在（case 目录被单独拷出去跑）时的降级：
     # 环境变量 → 仓库同级 → 兜底常量，规则与它保持一致。
-    env = _env("DATA_HUB_PATH", "DATAHUB_DIR", "EDB_REPO")
+    env = _env("DATAHUB_ROOT", "DATA_HUB_PATH", "DATAHUB_DIR", "EDB_REPO")
     if _is_hub(env):
         return env
     for rel in ("../datahub-multi-tier", "datahub-multi-tier"):

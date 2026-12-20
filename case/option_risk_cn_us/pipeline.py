@@ -20,7 +20,8 @@ for _p in (HERE, LIB):
 
 def _hub_root():
     """DataHub 根：环境变量 → 仓库根 datahub_path.py（与 build/scheduler 同口径）→ 同级 checkout。"""
-    env = (os.environ.get('DATA_HUB_PATH') or os.environ.get('DATAHUB_DIR')
+    env = (os.environ.get('DATAHUB_ROOT') or os.environ.get('DATA_HUB_PATH')
+           or os.environ.get('DATAHUB_DIR') or os.environ.get('AK_DATA_ROOT')
            or os.environ.get('EDB_REPO') or '')
     if env:
         return env

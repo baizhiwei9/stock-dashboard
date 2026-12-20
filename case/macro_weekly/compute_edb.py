@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""从 datahub EDB 取数并计算库存周期与利润转移指标。"""
+"""从 AK Data EDB 取数并计算库存周期与利润转移指标。"""
 import sys, json, os
 import pandas as pd
 import numpy as np
@@ -8,26 +8,26 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 
 
 def _ensure_datahub() -> None:
-    """定位 datahub：PYTHONPATH -> DATAHUB_PATH -> CASE_WS 约定 -> 本机默认。"""
+    """定位 AK Data/EDB 与 DataHub 根（PYTHONPATH → 统一解析 → 仓内 _lib）。"""
+    lib = os.path.abspath(os.path.join(BASE, "..", "..", "_lib"))
+    if os.path.isdir(lib) and lib not in sys.path:
+        sys.path.insert(0, lib)
     try:
-        import data_hub.edb  # noqa: F401
+        from akdata_root import ensure_edb_on_path
+        if ensure_edb_on_path(BASE):
+            return
+    except ImportError:
+        pass
+    try:
+        import ak_data.edb  # noqa: F401
         return
     except ImportError:
         pass
-    ws = os.environ.get("CASE_WS") or ""
-    for c in (os.environ.get("DATAHUB_PATH"),
-              os.path.join(ws, "projects", "datahub-multi-tier") if ws else None,
-              os.path.join(BASE, "..", "..", "..", "datahub-multi-tier"),
-              "/home/work/dumate/5eaa88f7d2d5403f9ae855f5fcfd7f34/workspace/projects/datahub-multi-tier"):
-        if c and os.path.isdir(os.path.join(c, "data_hub")):
-            sys.path.insert(0, os.path.abspath(c))
-            import data_hub.edb  # noqa: F401
-            return
-    raise SystemExit("未找到 datahub：请设 DATAHUB_PATH 指向 datahub 仓库根目录")
+    raise SystemExit("未找到 AK Data/EDB：请设 AK_DATA_ROOT / EDB_REPO 指向含 ak_data/ 的仓库根目录")
 
 
 _ensure_datahub()
-from data_hub.edb import api  # noqa: E402
+from ak_data.edb import api  # noqa: E402
 
 DATA = os.path.join(BASE, "data")
 os.makedirs(DATA, exist_ok=True)

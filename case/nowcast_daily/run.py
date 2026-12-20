@@ -14,7 +14,7 @@
 3. 写 ``out/report.md`` 供人看，指标由 pipeline 的 emit 阶段落 DataHub 指标仓。
 
 **这个任务不发预警邮件。** 预警只有一条链路：DataHub 的
-``python -m data_hub.edb.nowcast_alert``，它的口径是「最新值 − 上一次取数时的值」
+``python -m ak_data.edb.nowcast_alert``，它的口径是「最新值 − 上一次取数时的值」
 （上一天 / 上一交易日，即上次真正取数），命中阈值才发。这里再套一套 7 天窗口的
 阈值就会变成两套口径、两封邮件，故本任务只负责取数与落库；``--force-email``
 仅用于人工要一份日报时手动触发。
@@ -56,6 +56,11 @@ from datahub_path import datahub_root  # noqa: E402
 DATAHUB = datahub_root(ROOT)
 if DATAHUB not in sys.path:
     sys.path.insert(0, DATAHUB)
+try:
+    from akdata_root import ensure_edb_on_path as _ensure_edb_paths, akdata_root as _akdata_root
+    AK_DATA_ROOT = _ensure_edb_paths(os.path.abspath(__file__)) or _akdata_root(os.path.abspath(__file__))
+except Exception:                                          # noqa: BLE001
+    AK_DATA_ROOT = ""
 
 import mail  # noqa: E402
 
@@ -218,7 +223,7 @@ def build_points(metrics: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
 def fetch_series(series_id: str, refresh: bool) -> Tuple[List[Tuple[str, float]], Optional[str]]:
     """取一条 EDB 序列；失败返回 ``([], 原因)``，不抛异常。"""
     try:
-        from data_hub import edb
+        from ak_data import edb
         result = edb.get_series_result(series_id, force_refresh=refresh)
     except Exception as exc:  # noqa: BLE001
         return [], "%s: %s" % (type(exc).__name__, exc)
