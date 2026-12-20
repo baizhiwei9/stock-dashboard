@@ -2,8 +2,10 @@
 
 一个进程同时承担三件事，跑在 `stock-dashboard.coze.site`：
 
-1. **日更页面**：`/` 是当天 `index.html`，`/YYYY-MM-DD.html` 是历史快照，
-   页面本体（自包含 HTML）存在 state.db 的 `stock_pages` 表里；
+1. **站点页面**：`/` 是主看板 `main.html`，`/daily/` 是当天日更 `index.html`，
+   `/daily/YYYY-MM-DD.html` 是日更历史快照（旧 `/YYYY-MM-DD.html` 继续兼容），
+   `/etf_fund_watch.json` 是主看板资金快照；页面本体存在 state.db 的
+   `stock_pages` 表里；
 2. **外部推送**：`POST /api`（兼容 `/v1/ingest`、`/v2/ingest`）收指标，
    写 `stock_facts`，按 client + 日期记成功次数；
 3. **看板管理**：`/dashboard` 是「外部推送」栏目，`/api/v1/health`、
@@ -30,8 +32,11 @@ center/
 
 | 方法 | 路径 | 鉴权 | 说明 |
 | --- | --- | --- | --- |
-| GET | `/`、`/index.html` | 公开 | 当天日更页（没有则渲染看板） |
-| GET | `/<YYYY-MM-DD>.html` | 公开 | 历史快照，保留份数可配 |
+| GET | `/`、`/index.html`、`/main.html` | 公开 | 主看板（`main.html`，没有则回退日更页/渲染看板） |
+| GET | `/daily/`、`/daily/index.html` | 公开 | 当天日更页（`index.html`） |
+| GET | `/daily/YYYY-MM-DD.html` | 公开 | 日更历史快照，保留份数可配 |
+| GET | `/YYYY-MM-DD.html` | 公开 | 旧历史快照链接兼容 |
+| GET | `/etf_fund_watch.json` | 公开 | 主看板 ETF 资金快照 |
 | POST | `/api/v1/ingest`（别名 `/api`、`/v1/ingest`、`/v2/ingest`） | ingest/admin | 收指标，见下 |
 | GET | `/api/v1/health`、`/api/v1/stats` | 公开 | 统一健康/统计 |
 | GET | `/api/v1/state`、`/api/v1/facts`、`/api/v1/machines` | admin | 框架读接口 |
@@ -82,7 +87,7 @@ X-Dashboard-Server: nas        // 可选，机器名只用于管理
 | `docs`、`meta`、`schema_migrations` | 框架 | 标签/窗口/图片/同步状态等 |
 | `stock_facts` | 本项目 | 主键 `(date, domain, entity, metric)` |
 | `stock_clients` | 本项目 | 主键 `(client, day)`，日更配额 |
-| `stock_pages` | 本项目 | `name`（index 或日期）、HTML BLOB、sha256 |
+| `stock_pages` | 本项目 | `name`（main/index/日期/etf_fund_watch.json）、BLOB、sha256 |
 
 ## 环境变量
 
@@ -120,9 +125,11 @@ python -m center.migrate --pages-dir /root/work/dashboard
 新服务直接读同一个桶前缀，老库里只有文件没有登记行，搬进来反而会撑乱列表。
 
 日更任务 `daily-dashboard/run_daily.sh` 在 `publish.sh` 之前调用
-`push_page.py`（`STOCK_CENTER_URL` / `STOCK_CENTER_TOKEN`，或
+`push_page.py` 推 `index.html` + 日期页（服务端映射到 `/daily/`）；
+主看板 `publish.sh` 在 Pages 发布前调用 `push_main.py` 推 `main.html` +
+`etf_fund_watch.json`（`STOCK_CENTER_URL` / `STOCK_CENTER_TOKEN`，或
 `~/.config/stock-dashboard/secrets.json` 的 `center.url` / `center.token`）；
-推送失败只告警，Pages 继续发，`stock-dashboard.page.coze.site` 作兜底。
+推送失败只告警，Pages 继续发，原 URL 保持可用作兜底。
 
 ## 测试
 

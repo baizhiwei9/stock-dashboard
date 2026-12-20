@@ -1180,6 +1180,12 @@ header.top h1 small{display:block;font-size:11.5px;color:var(--tx3);
 .top-meta b{display:block;font-size:19px;font-family:ui-monospace,monospace}
 .top-meta span{font-size:11px;color:var(--tx3);letter-spacing:.5px}
 
+/* 顶层站点切换：主看板 / 每日看板（同一域名） */
+nav.sitetabs{display:flex;gap:4px;margin:0 0 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+nav.sitetabs a{padding:8px 15px;color:var(--tx2);font-size:14px;font-weight:600;text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px}
+nav.sitetabs a:hover{color:var(--tx)}
+nav.sitetabs a.on{color:var(--blue);border-bottom-color:var(--blue)}
+
 /* ── 导航 ── */
 nav.jump{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
 nav.jump a{padding:5px 13px;background:var(--card);border:1px solid var(--line);
@@ -4237,6 +4243,11 @@ def build(out_path: str, asof: Optional[str] = None) -> str:
 </head>
 <body>
 <div class="wrap">
+
+<nav class="sitetabs" aria-label="Stock 站点切换">
+  <a href="/" class="on" aria-current="page">主看板</a>
+  <a href="/daily/">每日看板</a>
+</nav>
 
 <header class="top">
   <h1>Stock Dashboard<small>股票 · 期货 · 期权</small></h1>

@@ -18,6 +18,11 @@ header.top{display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;padding-bot
 h1{font-size:19px;margin:0;font-weight:650;letter-spacing:.2px}
 h1 span{color:var(--tx3);font-weight:400;font-size:13px;margin-left:8px}
 .stamp{margin-left:auto;font-size:12px;color:var(--tx3);font-family:var(--mono)}
+/* 顶层站点切换：主看板 / 每日看板（同一域名） */
+nav.sitetabs{display:flex;gap:4px;margin:0 0 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+nav.sitetabs a{padding:8px 15px;color:var(--tx2);font-size:14px;font-weight:600;text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px}
+nav.sitetabs a:hover{color:var(--tx)}
+nav.sitetabs a.on{color:var(--blue);border-bottom-color:var(--blue)}
 /* tabs */
 nav.tabs{display:flex;gap:4px;margin:16px 0 18px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 nav.tabs button{
@@ -102,7 +107,7 @@ footer code{font-family:var(--mono);color:var(--tx2);background:var(--bg2);paddi
 }
 @media print{
   body{background:#fff;color:#111}
-  nav.tabs,.seg{display:none}
+  nav.sitetabs,nav.tabs,.seg{display:none}
   .panel[hidden]{display:block !important}
   .block,.kpi{border-color:#ccc;background:#fff;break-inside:avoid}
   th{background:#f2f2f2;color:#333} td,th{color:#111;border-color:#ddd}

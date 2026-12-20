@@ -1704,6 +1704,10 @@ var tabs=[].slice.call(document.querySelectorAll('nav.tabs button'));
   <div class="bs2">__TOTAL__ 条事实 · __NFILE__ 份报告 · 正在绘制 <span id="bootn">__NCHART__</span> 张图表</div>
 </div>
 <div class="wrap">
+<nav class="sitetabs" aria-label="Stock 站点切换">
+  <a href="/">主看板</a>
+  <a href="/daily/" class="on" aria-current="page">每日看板</a>
+</nav>
 <header class="top">
   <h1>股市监控画布<span>AI股票群报告 · 统一事实库</span></h1>
   <div class="stamp"><span class="fresh __FRESHCLS__"><span class="dot"></span>__FRESHTXT__</span> 生成 __BUILT__</div>
