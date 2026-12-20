@@ -47,6 +47,13 @@ except ImportError:                       # 手动单跑：向上找 case/_lib �
 
 _P_WS = _p_ws_fn()
 _P_HUB = _p_hub_fn()
+try:
+    from akdata_root import ensure_edb_on_path as _ensure_edb_paths
+    ensure_edb_on_path = _ensure_edb_paths
+except Exception:                                          # noqa: BLE001
+    ensure_edb_on_path = None
+if ensure_edb_on_path:
+    ensure_edb_on_path(os.path.abspath(__file__))
 
 _BASE_CANDS = [
     os.environ.get("DUMATE_WORKSPACE") or "",

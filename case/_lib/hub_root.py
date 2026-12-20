@@ -39,7 +39,7 @@ import os
 import sys
 
 CLOUD_DEFAULT = "/opt/coze/.fuse_drive/dataHub_三级体系"
-ENV_NAMES = ("DATA_HUB_PATH", "DATAHUB_DIR", "EDB_REPO")
+ENV_NAMES = ("DATAHUB_ROOT", "DATA_HUB_PATH", "DATAHUB_DIR", "EDB_REPO")
 
 # AnchorStructor 大项目根的结构标记：只认这些文件，不按目录名猜。
 _STRUCT_MARKERS = ("members.toml", "members.public.toml", "bootstrap.sh")
@@ -95,7 +95,7 @@ def _installed_hub_root():
 def hub_candidates(start=None):
     """按优先级返回 DataHub 根候选（已去重），排障时可直接打印。
 
-    顺序：显式环境变量 → 本仓 `datahub_path.py` 的解析（含同级 checkout）
+    顺序：显式环境变量（含 DATAHUB_ROOT）→ 本仓 `datahub_path.py` 的解析（含同级 checkout）
     → 大项目根（带 `members.toml`/`bootstrap.sh` 的祖先）的同级 checkout
     → 已安装的 `data_hub` 包 → 云盘兜底。
 

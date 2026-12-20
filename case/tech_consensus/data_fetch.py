@@ -72,14 +72,19 @@ _HUB_DEPS = py_deps()
 for _p in (_HUB, _HUB_DEPS):
     if _p not in sys.path and os.path.isdir(_p):
         sys.path.insert(0, _p)
+try:
+    from akdata_root import ensure_edb_on_path as _ensure_edb_paths, akdata_root as _akdata_root
+    AK_DATA_ROOT = _ensure_edb_paths(__file__) or _akdata_root(__file__)
+except Exception:                                          # noqa: BLE001
+    AK_DATA_ROOT = ""
 
 
 def _hub():
     try:
-        from data_hub import edb
+        from ak_data import edb
         return edb
     except Exception as exc:  # 缺依赖/路径异常时告警并回退
-        print(f"  [!] dataHub 不可用，回退原源: {type(exc).__name__}: {exc}")
+        print(f"  [!] AK Data EDB 不可用，回退原源: {type(exc).__name__}: {exc}")
         return None
 
 

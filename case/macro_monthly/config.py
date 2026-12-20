@@ -32,25 +32,28 @@ OUT_DIR = os.environ.get("MACRO_OUT_DIR") or os.path.join(CASE_DIR, "out")
 
 # ---------- DataHub / EDB ----------
 def edb_repo():
-    """返回含 data_hub 包的工程目录；解析失败抛带操作指引的异常。"""
-    env = os.environ.get("EDB_REPO")
-    if env:
-        return env
+    """返回含 ak_data 包的工程目录（EDB 已迁到 ak_data.edb）；失败抛操作指引。"""
+    for name in ("AK_DATA_ROOT", "AKDATA_ROOT", "EDB_REPO"):
+        env = (os.environ.get(name) or "").strip()
+        if env and os.path.isdir(os.path.join(env, "ak_data")):
+            return env
     try:
-        from hub_root import hub_root                   # stock-dashboard/case/_lib
-        root = hub_root(os.path.dirname(os.path.abspath(__file__)))
+        from akdata_root import akdata_root             # stock-dashboard/case/_lib
+        root = akdata_root(os.path.abspath(__file__))
         if root:
             return str(root)
-    except Exception:                                   # noqa: BLE001
-        pass
-    try:
-        from hub_paths import resolve_hub_root          # precious-task/case/_lib
-        return str(resolve_hub_root())
     except Exception as exc:                            # noqa: BLE001
         raise RuntimeError(
-            "找不到 data_hub 工程目录：请设置 DATA_HUB_PATH / DATAHUB_DIR / EDB_REPO "
-            "（指向含 data_hub/ 的目录）。原始错误：%s" % str(exc)[:160]
+            "找不到 AK Data/EDB 工程目录：请设置 AK_DATA_ROOT / EDB_REPO "
+            "（指向含 ak_data/ 的目录）。原始错误：%s" % str(exc)[:160]
         ) from exc
+    raise RuntimeError("找不到 AK Data/EDB 工程目录：请设置 AK_DATA_ROOT / EDB_REPO")
+
+
+def ensure_edb_paths(start=None):
+    """同时把 AK Data 根与 DataHub 根加入 sys.path。"""
+    from akdata_root import ensure_edb_on_path
+    return ensure_edb_on_path(start or os.path.abspath(__file__))
 
 
 def py_deps():

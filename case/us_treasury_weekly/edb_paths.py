@@ -5,7 +5,7 @@
 背景
 ────
 2026-11-26 起 EDB 各表并入 DataHub **统一库**（datahub-multi-tier #93 的
-``data_hub/core/dbpath.py``）。旧文件 ``<repo>/data_hub/edb/data/edb.sqlite3``
+``data_hub/core/dbpath.py``）。旧文件 ``<repo>/ak_data/edb/data/edb.sqlite3``（历史 ``data_hub/edb/data/edb.sqlite3``）
 不再写入、但迁移设计上原样保留，所以「只按 ``os.path.exists`` 探旧文件」会永远
 命中，每周静默读到冻结数据（PR #89 已改成统一库优先）。
 
@@ -47,8 +47,10 @@ __all__ = [
 #: 环境变量探测顺序（与 data_hub.core.dbpath.ENV_KEYS 一致）
 ENV_KEYS = ("DB_PATH", "DB_Path", "DATAHUB_DB_PATH")
 
-#: 旧 EDB 库相对 DataHub 根的路径
+#: 旧 EDB 库相对 DataHub 根的路径（历史布局，兼容保留）
 LEGACY_DB_REL = os.path.join("data_hub", "edb", "data", "edb.sqlite3")
+#: 旧 EDB 库相对 AK Data 根的路径（2026-12 迁移后布局）
+LEGACY_AK_DB_REL = os.path.join("ak_data", "edb", "data", "edb.sqlite3")
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _REPO_ROOT = os.path.dirname(os.path.dirname(_HERE))  # .../stock-dashboard
@@ -141,16 +143,19 @@ def _datahub_root() -> str:
 def legacy_candidates() -> List[str]:
     """旧库探测用的 DataHub 根候选（EDB_REPO 优先，其次仓库统一口径 + 历史挂载）。"""
     out: List[str] = []
-    env = (os.environ.get("EDB_REPO") or "").strip()
-    if env:
-        out.append(env)
+    for env_key in ("AK_DATA_ROOT", "AKDATA_ROOT", "EDB_REPO"):
+        env = (os.environ.get(env_key) or "").strip()
+        if env:
+            out.append(env)
     root = _datahub_root()
     if root:
         out.append(root)
     out += [
-        (os.environ.get("DATA_HUB_PATH") or os.environ.get("DATAHUB_DIR")
-         or os.environ.get("EDB_REPO") or ""),
+        (os.environ.get("DATAHUB_ROOT") or os.environ.get("DATA_HUB_PATH")
+         or os.environ.get("DATAHUB_DIR") or os.environ.get("EDB_REPO") or ""),
         os.path.join(os.path.dirname(_REPO_ROOT), "datahub-multi-tier"),
+        os.path.join(os.path.dirname(_REPO_ROOT), "ak-data-master"),
+        os.path.join(os.path.dirname(_REPO_ROOT), "ak-data"),
         "/opt/coze/.fuse_drive/dataHub_三级体系",
         os.path.join(_REPO_ROOT, "dataHub_三级体系"),
     ]
@@ -188,9 +193,10 @@ def edb_db_path() -> Optional[str]:
             "[edb_paths] 统一库 %s 读不了（损坏/被锁/无权限？），"
             "回退旧 edb.sqlite3", unified)
     for repo in legacy_candidates():
-        p = os.path.join(repo, LEGACY_DB_REL)
-        if os.path.exists(p):
-            return p
+        for rel in (LEGACY_AK_DB_REL, LEGACY_DB_REL):
+            p = os.path.join(repo, rel)
+            if os.path.exists(p):
+                return p
     return None
 
 

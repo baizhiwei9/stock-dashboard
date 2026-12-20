@@ -7,7 +7,7 @@
 数据源（四级降级）：
   1) akshare futures_foreign_hist('CL')  → WTI 连续合约日线（新浪外盘）
   2) akshare futures_foreign_hist('OIL') → 布伦特连续合约日线
-  3) data_hub global_macro.get_global_macro() → brent 当前值兜底
+  3) ak_data global_macro.get_global_macro() → brent 当前值兜底
   4) 库内历史数据（不伪造，标注数据日期）
 
 用法：
@@ -82,6 +82,21 @@ def _hub_root_path(_f=__file__):
     return _cp('/opt/coze/.fuse_drive/dataHub_三级体系')
 
 _HUB_ROOT = _hub_root_path()
+# AK Data（EDB/宏观实现 2026-12 迁入 ak_data）
+_AK_ROOT = ""
+try:
+    _d = os.path.dirname(os.path.abspath(__file__))
+    for _ in range(6):
+        _lib = os.path.join(_d, "_lib")
+        if os.path.isfile(os.path.join(_lib, "akdata_root.py")):
+            if _lib not in sys.path:
+                sys.path.insert(0, _lib)
+            break
+        _d = os.path.dirname(_d)
+    from akdata_root import ensure_edb_on_path as _ensure_edb_paths, akdata_root as _akdata_root
+    _AK_ROOT = _ensure_edb_paths(__file__) or _akdata_root(__file__) or ""
+except Exception:                                          # noqa: BLE001
+    _AK_ROOT = ""
 
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -130,10 +145,10 @@ def _fetch_akshare_foreign(symbol: str) -> pd.DataFrame:
 
 
 def _fetch_global_macro_brent() -> float:
-    """降级源：data_hub 的 global_macro 只提供布伦特当前值（无历史）"""
+    """降级源：ak_data 的 global_macro 只提供布伦特当前值（无历史）"""
     try:
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(PROJECT_DIR)), 'codeact', 'scripts'))
-        from data_hub.collectors.global_macro import get_global_macro
+        from ak_data.collectors.misc.global_macro import get_global_macro
         d = get_global_macro()
         if d and d.get('brent'):
             return float(d['brent'])

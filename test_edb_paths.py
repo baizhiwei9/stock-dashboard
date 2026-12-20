@@ -54,7 +54,7 @@ def _make_db(path: str, *, edb_points: bool = True) -> str:
 
 @pytest.fixture()
 def clean_env(monkeypatch):
-    for key in ("DB_PATH", "DB_Path", "DATAHUB_DB_PATH", "DATAHUB_HOME", "EDB_REPO"):
+    for key in ("DB_PATH", "DB_Path", "DATAHUB_DB_PATH", "DATAHUB_HOME", "EDB_REPO", "AK_DATA_ROOT", "DATAHUB_ROOT"):
         monkeypatch.delenv(key, raising=False)
 
 

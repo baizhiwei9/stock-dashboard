@@ -132,9 +132,10 @@ def test_scheduler_datahub_dir_uses_datahub_root():
     tmp = tempfile.mkdtemp()
     os.makedirs(os.path.join(tmp, "data_hub"))        # 足以被 _is_hub_root 认出来
     keep = {k: os.environ.get(k) for k in
-            ("DATA_HUB_PATH", "DATAHUB_DIR", "EDB_REPO")}
+            ("DATAHUB_ROOT", "DATA_HUB_PATH", "DATAHUB_DIR", "EDB_REPO")}
     try:
         os.environ.pop("DATA_HUB_PATH", None)
+        os.environ.pop("DATAHUB_ROOT", None)
         os.environ.pop("DATAHUB_DIR", None)
         os.environ["EDB_REPO"] = tmp
         assert datahub_path.datahub_root() == tmp

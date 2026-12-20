@@ -42,14 +42,22 @@ DH = os.environ.get("DATAHUB_ROOT") or os.path.join(WS, "projects", "datahub-mul
 for _p in (DH, os.path.join(WS, "pylibs"), os.path.join(WS, "py_deps")):
     if os.path.isdir(_p) and _p not in sys.path:
         sys.path.insert(0, _p)
+_LIB = os.path.abspath(os.path.join(HERE, "..", "_lib"))
+if os.path.isdir(_LIB) and _LIB not in sys.path:
+    sys.path.insert(0, _LIB)
+try:
+    from akdata_root import ensure_edb_on_path as _ensure_edb_paths, akdata_root as _akdata_root
+    AK_DATA = _ensure_edb_paths(__file__) or _akdata_root(__file__)
+except Exception:                                          # noqa: BLE001
+    AK_DATA = ""
 
 THRESHOLD_PP = 5.0     # 百分点
 THRESHOLD_MID_BP = 5.0  # 隐含中值利率，bp
 
 
 def load_edb():
-    """从 DataHub EDB 取 FedWatch 标量 + 矩阵（矩阵用于邮件里的区间表）。"""
-    from data_hub import edb
+    """从 AK Data EDB 取 FedWatch 标量 + 矩阵（矩阵用于邮件里的区间表）。"""
+    from ak_data import edb
     out = {}
     for k, sid in (("hike", "US.FEDWATCH.NEXT.HIKE_PROB"),
                    ("hold", "US.FEDWATCH.NEXT.HOLD_PROB"),
@@ -65,7 +73,7 @@ def load_edb():
         }
     m = {}
     try:
-        from data_hub.edb.fetchers import cme_fedwatch
+        from ak_data.edb.fetchers import cme_fedwatch
         m = cme_fedwatch.latest_matrix() or {}
     except Exception:                                          # noqa: BLE001
         m = {}

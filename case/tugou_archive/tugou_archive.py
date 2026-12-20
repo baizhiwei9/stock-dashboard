@@ -281,6 +281,14 @@ def ima_api_call(api_path, body_json, retries=3):
                 # code==0 成功，直接返回
                 if resp.get("code") == 0:
                     return resp
+                # skill 版本更新提示（无 code 字段）：设置 IMA_SKILL_VERSION 后立刻重跑，
+                # 不能当成业务失败来 wait+retry；环境里已是该版本时不再重跑，避免死循环。
+                if ("code" not in resp and resp.get("latest_version")
+                        and str(resp.get("latest_version")) != (os.environ.get("IMA_SKILL_VERSION") or "")):
+                    os.environ["IMA_SKILL_VERSION"] = str(resp["latest_version"])
+                    print("  [INFO] IMA skill 版本提示 latest=%s，已设置 IMA_SKILL_VERSION 重跑"
+                          % resp["latest_version"], flush=True)
+                    continue
                 # 有明确业务错误码，重试（IMA偶发限流/抖动）
                 last_err = f"code={resp.get('code')} msg={resp.get('msg')}"
 

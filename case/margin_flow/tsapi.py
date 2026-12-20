@@ -4,7 +4,7 @@
 历史上本模块直连 TuShare 代理网关（自己读 ``ts_config`` 里的 token 与 URL、
 自己 POST）。按「取数统一收敛到 DataHub」的要求，这里只保留**签名兼容**：
 ``call(api, params) -> (fields, items)``，实际取数转发给 :mod:`dh`
-→ ``data_hub.edb.get_dataset`` → EDB 数据集层。
+→ ``ak_data.edb.get_dataset`` → EDB 数据集层。
 
 新代码请直接用 ``import dh`` 里的业务函数（``dh.margin_summary`` /
 ``dh.margin_detail_day`` / ``dh.daily_basic_day`` / ``dh.etf_share`` / ``dh.etf_price`` /

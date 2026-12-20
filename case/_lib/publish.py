@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import math
 import os
 import sys
 from typing import Dict, List, Optional, Tuple
@@ -135,6 +136,12 @@ def normalize(points: List[Dict], default_obs: str = "") -> Tuple[List[Dict], Li
         vtext = it.get("value_text")
         if vnum is not None and not isinstance(vnum, (int, float)):
             errs.append("points[%d] value_num 不是数字" % i)
+            continue
+        if isinstance(vnum, float) and not math.isfinite(vnum):
+            errs.append("points[%d] value_num 不是有限数（NaN/Inf）" % i)
+            continue
+        if vnum is None and vtext is None and q == "ok":
+            errs.append("points[%d] quality=ok 但没有 value_num/value_text" % i)
             continue
         if vnum is None and vtext is None and not q:
             q = "missing"

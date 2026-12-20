@@ -6,7 +6,7 @@ data_hub 的 EDB（SQLite）读取；取数、解析、落库、来源元信息�
 
 仓库定位：由 config.edb_repo() 统一解析（EDB_REPO / DATAHUB_ROOT / case/_lib/libroots），
 不再写死任何宿主机路径，换机器只改环境变量。
-读取方式：直接读 edb_points / edb_doc 两张表（EDB 的存储契约），不重复实现抓取。
+读取方式：经 EDB 仓储层读库（序列合并 archive/live，文档读 edb_doc），不重复实现抓取。
 """
 import os
 import sys
@@ -28,26 +28,25 @@ def _ensure():
     if _READY:
         return
     repo = _cfg.edb_repo()
-    if not os.path.isdir(os.path.join(repo, "data_hub")):
-        raise RuntimeError(f"EDB 仓库不存在：{repo}（可用 DATAHUB_ROOT / EDB_REPO 指定）")
-    if repo not in sys.path:
-        sys.path.insert(0, repo)
+    if not os.path.isdir(os.path.join(repo, "ak_data")):
+        raise RuntimeError(f"AK Data/EDB 仓库不存在：{repo}（可用 AK_DATA_ROOT / EDB_REPO 指定）")
+    _cfg.ensure_edb_paths(HERE)
     deps = _cfg.py_deps()
     if deps and deps not in sys.path:
         sys.path.insert(0, deps)
-    from data_hub.edb import store  # noqa: F401
+    from ak_data.edb import store  # noqa: F401
     _READY = True
 
 
 def store_mod():
     _ensure()
-    from data_hub.edb import store
+    from ak_data.edb import store
     return store
 
 
 def api_mod():
     _ensure()
-    from data_hub.edb import api
+    from ak_data.edb import api
     return api
 
 
@@ -66,16 +65,20 @@ def update(codes=None, force=False):
 
 
 def series(code):
-    """读单条序列，返回 pandas.Series(index='YYYY-MM-DD', value)，按日期升序。"""
+    """读单条序列，返回 pandas.Series(index='YYYY-MM-DD', value)，按日期升序。
+
+    走仓储层 ``store.load_series``：同时合并且 ``archive``（历史统一库）与
+    ``live``（edb_live.db 增量），同日期以 live 为准。不要直接查 ``connect()``
+    默认的 live 库，否则只存在于归档层的长序列会读成空。
+    """
     st = store_mod()
-    # 纯读走读锁（多读并行、不跑 DDL）；老版本 hub 没有 read_connect 时退回 connect。
-    connect_ro = getattr(st, "read_connect", None) or st.connect
-    with connect_ro() as conn:
-        rows = conn.execute(
-            "SELECT date, value FROM edb_points WHERE series_id=? ORDER BY date", (code,)).fetchall()
-    if not rows:
+    df = st.load_series(code)
+    if df is None or len(df) == 0:
         return pd.Series(dtype="float64")
-    return pd.Series({r[0]: float(r[1]) for r in rows}, dtype="float64")
+    d = df.copy()
+    d["date"] = d["date"].astype(str).str[:10]
+    d = d.drop_duplicates("date", keep="last").set_index("date").sort_index()
+    return pd.to_numeric(d["value"], errors="coerce").dropna().astype("float64")
 
 
 def latest(code):

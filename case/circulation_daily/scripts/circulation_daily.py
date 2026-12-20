@@ -484,7 +484,7 @@ def alert_tag(val, yellow, red, reverse=False):
 
 # ============ data_hub EDB 统一取数层（2026-11-13 接入）============
 # 设计原则：**EDB 优先，原有多源爬虫降为兜底**。
-# EDB（/Coze/Drive/外汇掉期点/data_hub/edb）内部自带三级降级链 + SQLite 缓存 +
+# EDB（ak_data.edb）内部自带三级降级链 + SQLite 缓存 +
 # 新鲜度判定，比本脚本各自 requests/爬虫更稳，且全平台口径统一。
 # 全部 EDB 取数失败时，各 fetch_* 仍会走自己原有的降级逻辑，日报不会空。
 # ===== 四子图（存单与降准降息预期利差）=====
@@ -519,15 +519,16 @@ def render_ncd_plot():
     return None
 
 
-EDB_ROOT = _HUB_ROOT  # 统一 DataHub 根（原指向外汇掉期点旧副本）
+from akdata_root import ensure_edb_on_path as _ensure_edb_paths, akdata_root as _akdata_root
+EDB_ROOT = _ensure_edb_paths(__file__) or _akdata_root(__file__) or _HUB_ROOT  # EDB 已迁至 ak_data
 EDB_AVAILABLE = False
 try:
     if EDB_ROOT not in sys.path:
         sys.path.insert(0, EDB_ROOT)
-    from data_hub import edb as _EDB
+    from ak_data import edb as _EDB
     EDB_AVAILABLE = True
 except Exception as _edb_err:
-    print(f"[WARN] data_hub EDB 导入失败，全部回退原生取数: {_edb_err}")
+    print(f"[WARN] ak_data EDB 导入失败，全部回退原生取数: {_edb_err}")
 
 
 def edb_point(series_id):
@@ -1197,7 +1198,7 @@ def fetch_omo_balance():
     # 但这里额外拿到逐笔操作明细（期限/金额），供隔夜逆回购判定使用。
     try:
         if EDB_AVAILABLE:
-            from data_hub.edb.fetchers import pbc_omo as _pbc
+            from ak_data.edb.fetchers import pbc_omo as _pbc
             _recs = _pbc._load_ops(pages=3)
             _rr = [r for r in _recs if r.get('kind') == 'RR']
             if _rr:

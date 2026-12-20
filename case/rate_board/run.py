@@ -4,7 +4,7 @@
 
 一次跑完两件事：
   1) 美国侧：CME FedWatch 加息/降息概率（DataHub EDB `US.FEDWATCH.NEXT.*`，
-     采集器 data_hub/edb/fetchers/cme_fedwatch.py）+ EFFR / 目标区间上下限；
+     采集器 ak_data/edb/fetchers/cme_fedwatch.py）+ EFFR / 目标区间上下限；
   2) 中国侧：降准降息预期利差（国开/存单 1Y-3M、3M 国开-逆回购政策利率）、
      LPR、存款准备金率，以及土狗地产日报的框架读数（中性利率 / 贴现率 / 状态机）。
 
@@ -33,8 +33,17 @@ if DH not in sys.path:
 for _p in (os.path.join(WS, "pylibs"), os.path.join(WS, "py_deps")):
     if os.path.isdir(_p) and _p not in sys.path:
         sys.path.insert(0, _p)
+_LIB = os.path.abspath(os.path.join(HERE, "..", "_lib"))
+if os.path.isdir(_LIB) and _LIB not in sys.path:
+    sys.path.insert(0, _LIB)
+try:
+    from akdata_root import ensure_edb_on_path as _ensure_edb_paths, akdata_root as _akdata_root
+    AK_DATA = _ensure_edb_paths(__file__) or _akdata_root(__file__)
+except Exception:                                          # noqa: BLE001
+    AK_DATA = ""
 
-FEEDWATCH_JSON = os.path.join(DH, "data_hub", "edb", "data", "fedwatch", "latest.json")
+FEEDWATCH_JSON = (os.path.join(AK_DATA, "ak_data", "edb", "data", "fedwatch", "latest.json")
+                  if AK_DATA else os.path.join(DH, "data_hub", "edb", "data", "fedwatch", "latest.json"))
 TUGOU_LATEST = os.path.join(HERE, "..", "realestate_daily", "out", "latest.json")
 
 POINTS: list = []
@@ -71,7 +80,7 @@ def add(key, name, value=None, text=None, unit="", dec=2, obs="", note="", quali
 def edb_latest(sid):
     """取 EDB 序列最新值 → (date, value, source)；失败返回 (None, None, err)。"""
     try:
-        from data_hub import edb
+        from ak_data import edb
         r = edb.get_series_result(sid)
     except Exception as exc:                                    # noqa: BLE001
         return None, None, "edb异常: %s" % exc
@@ -197,7 +206,7 @@ def cn_block():
                 add(key, name, quality="missing", note=reason)
 
     try:
-        from data_hub.edb.fetchers import spread_regime as SR
+        from ak_data.edb.fetchers import spread_regime as SR
         primary = SR.judge(SR.PRIMARY)
         if primary:
             add("rate.cn.regime_level", "降准降息预期档位·等级",

@@ -46,25 +46,39 @@ import os
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
-# data_hub 主根在不同会话里的挂载点不一样：有的会话挂在 /Coze/Drive/<卷名>，
-# 有的只在 /opt/coze/.fuse_drive/<卷名> 下可见。逐个探测，取第一个真实存在的。
+# EDB 实现 2026-12 已迁至私有包 ak_data（同时需要 data_hub 根供依赖导入）。
+# 统一口径走 case/_lib/akdata_root.py；旧云盘候选仅作兜底。
 EDB_ROOT_CANDIDATES = [
     _cp('/Coze/Drive/外汇掉期点'),
     _cp('/opt/coze/.fuse_drive/外汇掉期点'),
 ]
-EDB_ROOT = next((r for r in EDB_ROOT_CANDIDATES if os.path.isdir(os.path.join(r, 'data_hub'))),
-                EDB_ROOT_CANDIDATES[0])
+EDB_ROOT = ""
+try:
+    _d = os.path.dirname(os.path.abspath(__file__))
+    for _ in range(6):
+        _c = os.path.join(_d, "_lib")
+        if os.path.isfile(os.path.join(_c, "akdata_root.py")):
+            if _c not in sys.path:
+                sys.path.insert(0, _c)
+            break
+        _d = os.path.dirname(_d)
+    from akdata_root import ensure_edb_on_path as _ensure_edb_paths, akdata_root as _akdata_root
+    EDB_ROOT = _ensure_edb_paths(__file__) or _akdata_root(__file__) or ""
+except Exception:
+    EDB_ROOT = ""
+if not EDB_ROOT:
+    EDB_ROOT = next((r for r in EDB_ROOT_CANDIDATES if os.path.isdir(os.path.join(r, 'ak_data'))), "")
 
 EDB_AVAILABLE = False
 _EDB = None
 
 try:
-    if EDB_ROOT not in sys.path:
+    if EDB_ROOT and EDB_ROOT not in sys.path:
         sys.path.insert(0, EDB_ROOT)
-    from data_hub import edb as _EDB  # noqa: F401
+    from ak_data import edb as _EDB  # noqa: F401
     EDB_AVAILABLE = True
 except Exception as _err:  # pragma: no cover
-    print(f"[WARN] edb_helper: data_hub EDB 导入失败: {_err} (root={EDB_ROOT})")
+    print(f"[WARN] edb_helper: ak_data EDB 导入失败: {_err} (root={EDB_ROOT})")
 
 
 # ---------------------------------------------------------------- 进程内缓存

@@ -105,7 +105,7 @@ def stale_days(series_id, db=None):
 def connect(db=None):
     raise RuntimeError(
         "marketdb 在 case/ 里是 DataHub 垫片，不再提供 SQLite 连接。"
-        "取数请用 liqdata.load_all() / data_hub.edb；写库请走 DataHub 采集器。")
+        "取数请用 liqdata.load_all() / ak_data.edb；写库请走 DataHub 采集器。")
 
 
 def init_db(*a, **k):

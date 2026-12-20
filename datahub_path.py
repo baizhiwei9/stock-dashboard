@@ -8,7 +8,7 @@ run_daily.sh / sd_watchdog.sh 直接 `python3 datahub_path.py` 取同一结果�
 
 优先级
 ──────
-1. 显式环境变量 DATA_HUB_PATH → DATAHUB_DIR → EDB_REPO，
+1. 显式环境变量 DATAHUB_ROOT → DATA_HUB_PATH → DATAHUB_DIR → EDB_REPO，
    取第一个「目录存在且含 data_hub/」的。只存在、但没有 data_hub/ 的路径
    会跳过 —— 选了它后面 import 也必然失败，跳过才有机会落到可用路径。
 2. **已安装的 data_hub 包**：`pip install -e` 之后直接拿包的位置反推仓库根。
@@ -25,7 +25,7 @@ run_daily.sh / sd_watchdog.sh 直接 `python3 datahub_path.py` 取同一结果�
 import os
 import sys
 
-ENV_NAMES = ("DATA_HUB_PATH", "DATAHUB_DIR", "EDB_REPO")
+ENV_NAMES = ("DATAHUB_ROOT", "DATA_HUB_PATH", "DATAHUB_DIR", "EDB_REPO")
 SIBLING_DIRS = ("../datahub-multi-tier", "datahub-multi-tier")
 
 
