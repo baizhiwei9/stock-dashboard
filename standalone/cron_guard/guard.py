@@ -113,9 +113,13 @@ JOBS = [
          note='检查 bin/credit_monitor.py 与 market.db 取数'),
     # 实际排程以 case/wealth_monitor/task.json + crontab.txt 为准：20:15 开跑（原写 20:05
     # 是迁移前的旧时间，会让 20:15 那次跑完后仍被判「错过 20:05」——2026-12-04 对齐）。
-    dict(name='银行理财/中债MA20监测', log='.cache/wealth_monitor_daily.log',
+    # ⚠️ 2026-12-21：wealth_monitor 已改由 precious-task 节点调度（case/wealth_monitor/run_daily.sh），
+    #    不再经过 standalone 的「财富监控日报.sh」tee 那一层 → 旧的 .cache/wealth_monitor_daily.log
+    #    从 12-18 起不再更新，看门狗连着误报「错过 20:15」。改盯 precious_node 的正式日志。
+    #    （任务 12-21 20:15 实跑成功，mtime 20:20；pipeline 正常，只是监控看错了文件。）
+    dict(name='银行理财/中债MA20监测', log='/root/ghwork/precious-task/dashboard/logs/wealth_monitor.log',
          sched='工作日 20:15', max_age_h=96, slots=[('weekday', '20:15')],
-         note='含中债新综合 MA20 方向转斜预警，挂了等于债券预警全瞎'),
+         note='含中债新综合 MA20 方向转斜预警，挂了等于债券预警全瞎（日志走 precious_node）'),
     # 2026-12-07 对齐 crontab（三个脚本共用一份日志）：
     #   liquidity 16:15 工作日（旧文案写 12:16，错）
     #   fred+ust  08:25 周二~周六（不是"工作日"）
