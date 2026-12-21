@@ -297,6 +297,10 @@ def last_run_lines(txt: str, gap_min: int) -> list:
                 break
             prev = ts
         out.append(ln)
+    if prev is None:
+        # 整份日志没有一处行首时间戳：不能把「全部行」当成一次运行返回，
+        # 否则 err_window 的「最后 N 行」回退永远走不到，旧的 Traceback 会被反复报。
+        return []
     return list(reversed(out))
 
 
