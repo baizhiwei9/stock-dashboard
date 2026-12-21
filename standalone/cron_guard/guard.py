@@ -176,6 +176,9 @@ JOBS = [
          # （日志照写、报告没发出去）。日志尾部是 tp.run 打印的 {'ok': True/False, ...}，
          # 用 per-job 标记判定推送结果，别把不通用的标记写进全局 ER_MARKS 去误伤别的任务。
          err_scan=True, ok_marks=("'ok': True",), err_marks=("'ok': False, 'reason'",),
+         # 2026-12-22：日志是 append 的，12-18 那次 JSONDecodeError 的 Traceback 还在文件里
+         # → 12-21 跑成功后仍被判「上次运行报错退出」。按「最后一次运行」截窗口再扫。
+         err_window=200, err_run_min=10,
          note='挂了 → wealth_monitor 的期限溢价一节会退化成「暂缺」（不拿旧值顶）'),
 
     # ---- 告警链路本身（2026-11-27 新增）----
