@@ -188,12 +188,12 @@ def _post(title, elements, fc, tok):
 
 def push(title, els, flat):
     try:
-    import feishu_config as fc
-except ImportError:  # 任务目录内无该模块时从环境变量取
-    from types import SimpleNamespace as _NS
-    fc = _NS(APP_ID=os.environ.get("FEISHU_APP_ID", ""),
-             APP_SECRET=os.environ.get("FEISHU_APP_SECRET", ""),
-             WEBHOOK_URL=os.environ.get("FEISHU_WEBHOOK", ""))
+        import feishu_config as fc  # 任务目录内通常无此模块
+    except ImportError:
+        from types import SimpleNamespace as _NS
+        fc = _NS(APP_ID=os.environ.get("FEISHU_APP_ID", ""),
+                 APP_SECRET=os.environ.get("FEISHU_APP_SECRET", ""),
+                 WEBHOOK_URL=os.environ.get("FEISHU_WEBHOOK", ""))
     import push_feishu as PF
     tok = PF._tenant_token(fc.APP_ID, fc.APP_SECRET)
     d = _post(title, els, fc, tok)
@@ -208,7 +208,13 @@ except ImportError:  # 任务目录内无该模块时从环境变量取
 
 def push_group(title, els, flat):
     import requests
-    import feishu_config as fc
+    try:
+        import feishu_config as fc  # 任务目录内通常无此模块
+    except ImportError:
+        from types import SimpleNamespace as _NS
+        fc = _NS(APP_ID=os.environ.get("FEISHU_APP_ID", ""),
+                 APP_SECRET=os.environ.get("FEISHU_APP_SECRET", ""),
+                 WEBHOOK_URL=os.environ.get("FEISHU_WEBHOOK", ""))
     card = {"config": {"wide_screen_mode": True},
             "header": {"template": "turquoise",
                        "title": {"tag": "plain_text", "content": title}},
