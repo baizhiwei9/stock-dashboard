@@ -1,3 +1,5 @@
+import os
+getenv = os.environ.get
 # -*- coding: utf-8 -*-
 """缠论 × 大六壬 · 周度方向合并飞书卡片（单聊私发）。
 
