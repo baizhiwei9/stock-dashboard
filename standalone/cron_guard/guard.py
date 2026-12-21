@@ -167,7 +167,10 @@ JOBS = [
     #      note='超预算/取数卡住会导致不推送；查 .cache/market_tech_cron.log 尾部 Traceback'),
     # 2026-12-04 新增：wealth_monitor 的「利率还有没有下降空间」要读 term_premium
     # 的 out/payload.json；这个任务曾建了却**从没挂过 crontab**，页面那格永远是「暂缺」。
-    dict(name='国债期限溢价日报', log='.cache/term_premium_cron.log',
+    # ⚠️ 2026-12-21：term_premium 已改由 precious-task 节点调度（case/term_premium），
+    #    日志写到 precious-task/dashboard/logs/term_premium.log，不再走 .cache/term_premium_cron.log。
+    #    改盯正式日志，止住 12-21 这晚的「错过 08:35」误报（当晚 guard 日志里 3 项异常只推了 2 条）。
+    dict(name='国债期限溢价日报', log='/root/ghwork/precious-task/dashboard/logs/term_premium.log',
          sched='工作日 08:35', max_age_h=96, slots=[('weekday', '08:35')], tol_h=2,
          # 2026-12-04：该任务 08:35 跑完并落库，但 dispatch 推飞书时 ImportError 静默失败
          # （日志照写、报告没发出去）。日志尾部是 tp.run 打印的 {'ok': True/False, ...}，
