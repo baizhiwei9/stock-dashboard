@@ -3,7 +3,7 @@ try:
     from tasks._shared.csv_cache import read_csv_cached
 except ImportError:
     import sys as _sys, pathlib as _pl
-    _sys.path.insert(0, str(_pl.Path(__file__).resolve().parents[2]))
+    _sys.path.insert(0, str(_pl.Path(__file__).resolve().parents[3]))
     from tasks._shared.csv_cache import read_csv_cached
 import sys, os, glob, json
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
