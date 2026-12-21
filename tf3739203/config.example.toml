@@ -1,0 +1,14 @@
+# 配置模板：复制为 config.toml 后按本机改；config.toml 不入库。
+[paths]
+# 数据与模型放项目私有目录，不随仓库分发
+state_dir = "${DUMATE_STATE:-~/.dumate/state}/tf3739203"
+
+[retrain]
+# 按「上次训练时间 + 间隔」触发；不足间隔直接跳过，不重复训练
+interval_weeks = 2
+# 训练命令，{version_dir} 会替换成 models/<版本号>/
+train_cmd = "python train.py --out {version_dir}"
+models_dir = "{state_dir}/models"
+state_file = "{state_dir}/state/last_train.json"
+# 默认不删旧版本，避免重训失败后无处回退
+prune_keep = 0

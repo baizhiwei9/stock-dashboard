@@ -1,0 +1,5 @@
+# 配置模板：复制为 config.toml 后按本机改；config.toml 不入库。
+[paths]
+# 数据与模型放项目私有目录，不随仓库分发
+state_dir = "${DUMATE_STATE:-~/.dumate/state}/tc818615e"
+
