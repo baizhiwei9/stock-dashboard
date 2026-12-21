@@ -105,7 +105,7 @@ JOBS = [
     # ---- 债券 / 流动性（这次的重点）----
     # 2026-12-07 对齐 crontab：只有 08:30（CN，liq-credit-weekly-cn.sh）和 11:00（US，-us.sh），
     # 从来没有 08:00 这一班（旧文案记错了）。两份写同一日志，靠 11:00 那次兜底。
-    dict(name='流动性·信用风险周报', log='.cache/liq_credit_weekly.log',
+    dict(name='流动性·信用风险周报', log='/root/ghwork/stock-dashboard/logs/liq_credit_weekly.log',
          sched='周日 08:30(CN)/11:00(US)', max_age_h=200, slots=[('sun', '11:00')], tol_h=3,
          note='⚠️ 08:30 落在周日 04:00–09:00 停摆窗口内，靠 11:00 那次兵底'),
     dict(name='中美信用压力周报', log='.cache/credit_monitor_cron.log',
@@ -167,7 +167,10 @@ JOBS = [
     #      note='超预算/取数卡住会导致不推送；查 .cache/market_tech_cron.log 尾部 Traceback'),
     # 2026-12-04 新增：wealth_monitor 的「利率还有没有下降空间」要读 term_premium
     # 的 out/payload.json；这个任务曾建了却**从没挂过 crontab**，页面那格永远是「暂缺」。
-    dict(name='国债期限溢价日报', log='.cache/term_premium_cron.log',
+    # ⚠️ 2026-12-21：term_premium 已改由 precious-task 节点调度（case/term_premium），
+    #    日志写到 precious-task/dashboard/logs/term_premium.log，不再走 .cache/term_premium_cron.log。
+    #    改盯正式日志，止住 12-21 这晚的「错过 08:35」误报（当晚 guard 日志里 3 项异常只推了 2 条）。
+    dict(name='国债期限溢价日报', log='/root/ghwork/precious-task/dashboard/logs/term_premium.log',
          sched='工作日 08:35', max_age_h=96, slots=[('weekday', '08:35')], tol_h=2,
          # 2026-12-04：该任务 08:35 跑完并落库，但 dispatch 推飞书时 ImportError 静默失败
          # （日志照写、报告没发出去）。日志尾部是 tp.run 打印的 {'ok': True/False, ...}，
@@ -187,7 +190,7 @@ JOBS = [
          note='曾连挂两天 ImportError 没人知道；现由 job_health 连续失败报警'),
 
     # ---- 周频 ----
-    dict(name='CFTC 持仓周报', log='.cache/cftc_cot_weekly.log',
+    dict(name='CFTC 持仓周报', log='/root/ghwork/stock-dashboard/logs/cftc_cot_weekly.log',
          sched='周六 09:00', max_age_h=220, note=''),
 
     # ---- 自身 ----
