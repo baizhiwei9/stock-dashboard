@@ -1,0 +1,213 @@
+{
+ "name": "市场融资风险扫描日报（工程名；对应两个调度任务）",
+ "report_title": "市场融资风险扫描日报（拆两份：A 两融专项 / B 资金流与宽度）",
+ "reports": [
+  {
+   "id": "A",
+   "name": "市场融资风险扫描日报（两融专项）",
+   "title": "市场融资风险扫描日报（两融专项） · 两融统计汇总表 × 杠杆体温 × 融资资金流",
+   "file": "市场融资风险扫描日报_两融专项_<base_date>.md",
+   "cards_file": "data/feishu_cards_margin.json",
+   "red_flags_file": "data/red_flags_margin.json",
+   "email_subject_file": "data/email_subject_margin.txt",
+   "email_body_file": "data/email_body_margin.txt",
+   "sections": "风险与机会速览（程序自动生成，前置：风险 → 机会 → 中性 → 成因说明）→ 报告总览（两融专项）→ 两融统计汇总表（近一年分位 · 正常范围 · 窗口起点日 2025-10-23）→ 栏目一 两融杠杆监控（一 风险等级／二 宏观杠杆体温双轨／三 227% 等效信号／四 行业融资×ETF 背离表／五 强平脆弱前 10／六 操作建议）→ 报告标红清单（两融专项）"
+  },
+  {
+   "id": "B",
+   "name": "市场融资风险扫描日报（资金流与宽度）",
+   "title": "市场融资风险扫描日报（资金流与宽度） · ETF资金流 × 行业融资背离 × 市场宽度 × 存量资金MACD",
+   "file": "市场融资风险扫描日报_资金流与宽度_<base_date>.md",
+   "cards_file": "data/feishu_cards_other.json",
+   "red_flags_file": "data/red_flags_other.json",
+   "email_subject_file": "data/email_subject_other.txt",
+   "email_body_file": "data/email_body_other.txt",
+   "sections": "报告总览（资金流与宽度）→ 栏目二 ETF 资金流向监控 → 栏目三 市场宽度监控（六小节）→ 栏目四 ETF存量资金MACD突破监控（五小节）→ 四栏目联动综合结论 → 报告标红清单（资金流与宽度）"
+  }
+ ],
+ "scheduler": {
+  "tasks": [
+   {
+    "task": "A",
+    "name": "A股市场融资风险扫描日报·两融专项",
+    "job_id": "job_b1cec0e6-9907-45bc-99d0-68bc0e098803",
+    "cron_expr": "30 7 * * *",
+    "only": "margin",
+    "message": "执行「A股市场融资风险扫描日报·两融专项」日更（只投递报告A《两融专项》；报告B《资金流与宽度》仅生成、不投递）：工作目录 /home/work/dumate/5eaa88f7d2d5403f9ae855f5fcfd7f34/workspace/ses_gffe5e96af2348ffeINbqNZziJY3UDr/margin_monitor，先读同目录 TASK_SPEC.md，再运行 `python run_daily.py --send --only margin`（取上一交易日两融数据；两融未更新自动回退基准日）。一次执行同时生成两份报告：A《市场融资风险扫描日报（两融专项）》＝ 风险与机会速览（程序自动生成）+ 两融统计汇总表（近一年分位 · 正常范围）+ 栏目一 两融杠杆监控 + 附栏目 存量资金MACD（与报告B 同源同图）；B《市场融资风险扫描日报（资金流与宽度）》＝ ETF资金流 + 市场宽度 + 存量资金MACD（MACD 每次运行重算近100日序列与85%/15%分位，其卡片为图文卡并嵌合并大图）——B 只生成、不投递。按 `--only margin` 只推送报告A：飞书卡片 + 按红标分级发邮件（≥1 提醒、≥2 强提醒）。推送结果以 `data/last_report.json` 为准，无需另行汇报。"
+   },
+   {
+    "task": "B",
+    "name": "A股市场融资风险扫描日报·资金流与宽度",
+    "job_id": "job_2b36cd2d-dee9-4f6f-9054-5edcd9a06227",
+    "cron_expr": "40 7 * * *",
+    "only": "other",
+    "message": "执行「A股市场融资风险扫描日报·资金流与宽度」日更（只投递报告B《资金流与宽度》；报告A《两融专项》仅生成、不投递）：工作目录 /home/work/dumate/5eaa88f7d2d5403f9ae855f5fcfd7f34/workspace/ses_gffe5e96af2348ffeINbqNZziJY3UDr/margin_monitor，先读同目录 TASK_SPEC.md，再运行 `python run_daily.py --send --only other`（取上一交易日数据；两融未更新自动回退基准日）。一次执行同时生成两份报告：B《市场融资风险扫描日报（资金流与宽度）》＝ ETF资金流 + 行业融资背离 + 市场宽度 + 存量资金MACD（MACD 每次运行重算近100日序列与85%/15%分位，其卡片为图文卡并嵌合并大图）；A《市场融资风险扫描日报（两融专项）》＝ 风险与机会速览 + 两融统计汇总表（含正常范围）+ 栏目一 + 附栏目（MACD）——A 只生成、不投递。按 `--only other` 只推送报告B：飞书卡片 + 按红标分级发邮件（≥1 提醒、≥2 强提醒）。推送结果以 `data/last_report.json` 为准，无需另行汇报。"
+   }
+  ],
+  "timezone": "Asia/Shanghai",
+  "timeout_secs": 1800,
+  "concurrency": "forbid",
+  "retry": {
+   "maxRetries": 1,
+   "maxDelayMs": 300000
+  },
+  "scheduler_mode": "cloud",
+  "note": "两任务相差 10 分钟（由原单一任务 `0 8 * * *` 提前 30 分钟）；非交易日由「报告×基准日」去重自动跳过"
+ },
+ "workdir": "/home/work/dumate/5eaa88f7d2d5403f9ae855f5fcfd7f34/workspace/ses_gffe5e96af2348ffeINbqNZziJY3UDr/margin_monitor",
+ "entrypoint": {
+  "task_A": "python run_daily.py --send --only margin",
+  "task_B": "python run_daily.py --send --only other",
+  "manual_default": "python run_daily.py --send（不加 --only 时为 all，两份都投递）",
+  "note": "两条定时任务各自完整执行同一脚本、各产两份报告，仅投递 --only 指定的那一份"
+ },
+ "report_path_pattern": "A: ../市场融资风险扫描日报_两融专项_<base_date>.md | B: ../市场融资风险扫描日报_资金流与宽度_<base_date>.md",
+ "report_name_unified": {
+  "task_name": "市场融资风险扫描日报",
+  "note": "任务名唯一；同一任务产出两份报告，下列命名按报告各自带中缀区分",
+  "A": {
+   "report_title": "市场融资风险扫描日报（两融专项） · 两融统计汇总表 × 杠杆体温 × 融资资金流",
+   "file": "市场融资风险扫描日报_两融专项_<base_date>.md",
+   "feishu_card_prefix": "市场融资风险扫描日报（两融专项） · <栏目>",
+   "email_subject_prefix": "【市场融资风险扫描日报（两融专项）·提醒】/【市场融资风险扫描日报（两融专项）·强提醒】"
+  },
+  "B": {
+   "report_title": "市场融资风险扫描日报（资金流与宽度） · ETF资金流 × 行业融资背离 × 市场宽度 × 存量资金MACD",
+   "file": "市场融资风险扫描日报_资金流与宽度_<base_date>.md",
+   "feishu_card_prefix": "市场融资风险扫描日报（资金流与宽度） · <栏目>",
+   "email_subject_prefix": "【市场融资风险扫描日报（资金流与宽度）·提醒】/【市场融资风险扫描日报（资金流与宽度）·强提醒】"
+  },
+  "header_line": "**基准日 <base_date>（周X）｜ 报告期 <report_period>（周X）｜ 来自 DoMate**"
+ },
+ "date_rules": {
+  "report_period": "今日之前最近一个交易日（可 --date 覆盖）",
+  "base_date": "两融（margin / margin_detail）数据实际最新可得日；未更新时按交易日向前回退，最多 5 步",
+  "fallback_evidence": "data/run_meta.json 记录 report_period / base_date / fallback_steps / note"
+ },
+ "dedup": {
+  "file": "data/last_report.json",
+  "rule": "按「报告 × 基准日」分别去重：顶层 pushed 映射 `报告名 → base_date`；任务A 写入 pushed[两融专项]=base_date，任务B 只校验 pushed[资金流与宽度] 是否等于 base_date，故两任务互不阻塞。--only all 时仍以顶层 base_date 判定。--force 覆盖。内部 reports[] 数组逐份记录 name/report_md/cards_file/red_count/severity/feishu_sent/email_sent。"
+ },
+ "red_flag_rule": {
+  "split": "红标按报告分轨：两融固定阈值命中项 + 两融统计汇总表风险项 → 报告A；市场宽度 + 栏目四 MACD → 报告B",
+  "margin_fixed_thresholds_counted": [
+   "加速流出（日环比连续<-0.3%且加速）",
+   "融资买入占比<6%",
+   "杠杆率接近 2.2% 弱势中枢（±0.15pct）",
+   "高杠杆群体偿还分位≥80%",
+   "杠杆率>3.0%",
+   "227% 担保比例等效信号触发"
+  ],
+  "breadth_counted": "data/breadth_result.json 的 risk_triggers 逐条 + 宽度等级为 🔴 时另计 1（归报告B）",
+  "macd_counted": "栏目四 MACD：data/macd_module.json 中各宽基 risk_reasons 逐条计入（归报告B）",
+  "note": "两融等级🔴由固定阈值推导，不重复计数；宽度健康类触发项不计入",
+  "email_tiers": {
+   "2+": "强提醒邮件",
+   "1": "提醒邮件",
+   "0": "不发邮件",
+   "scope": "对每份报告各自独立执行"
+  }
+ },
+ "columns": {
+  "A·两融统计汇总表": "14 栏（近一年分位，窗口起点日 2025-10-23）：杠杆率、融资余额及日环比、融资买入额占比、融资余额÷两市成交额、融资买入额、融资偿还额、融资净买入（当日/20日累计）、两融余额、融券余额、两融余额÷全A流通市值、227% 等效信号、融资余额自区间高点回落；每栏含「正常范围」列（近一年 P10~P90 分位带 + P50 中枢，由 ratio_alert.py 每次重算落盘 normal_display/normal_low/normal_med/normal_high/normal_note）",
+  "A·①": "两融杠杆监控",
+  "B·②": "ETF 资金流向监控",
+  "B·③": "市场宽度监控",
+  "B·④": "ETF存量资金MACD突破监控（五宽基各自独立监控对应 ETF 组合总市值/净申赎；MACD(10,20,5)；滚动窗口近100个交易日，85%/15% 分位每次运行重算；触发口径=零轴上金叉/零轴下死叉/上穿零轴/跌破零轴；数据日期随 as_of 标注；全部宽基的全部子图合并为单张大图，飞书 MACD 卡以图文卡嵌入该合并大图）",
+  "标记口径": "统一「机会/风险」重点突出标记：风险=🔴⭐（红＋星★）、机会=🟢🌙（绿＋月🌙）、中性=➖；常量集中于 etf_macd_monitor/markers.py；报告正文各栏目、各明细表末列「标记」、飞书卡片 header 颜色与正文一致；ETF 相关环节（栏目二 19 只 ETF 明细、栏目四五宽基明细与合并大图）必须有可见标记；图表内不使用字体字形（matplotlib 不做逐字形回退），风险用原生 marker='*' 红、机会用自绘月牙 Path 绿。"
+ },
+ "normal_range": {
+  "scope": "报告A 两融统计汇总表 14 栏（报告B 不适用）",
+  "rule": "取该指标近一年（242 交易日，窗口 2025-10-23 ~ 2026-10-22）自身分布的 P10~P90 分位带为正常区间，P50（中位数）为正常中枢",
+  "judgement": "当前值落带内=正常（➖）；高于带上沿(>P90)=偏热/风险（🔴⭐）；低于带下沿(<P10)=偏冷/机会（🟢🌙）。与该栏「近一年分位」列同源一致，不引入第二套阈值",
+  "special_cases": {
+   "227% 担保比例等效信号": "触发式指标，正常状态=未触发（显示「未触发（触发即为风险）」），不适用分位带",
+   "融资余额自区间高点回落": "以窗口内逐日「自滚动高点回落幅度」的 P10~P90 为该栏正常范围"
+  },
+  "source": "ratio_alert.py 每次运行确定性重算、随每日链路更新，落盘 data/ratio_alert.json 各 summary_rows[] 的 normal_display/normal_low/normal_med/normal_high/normal_note，payload 顶层记 normal_range_rule；不沿用旧分位、不硬编码",
+  "display": {
+   "table_columns": "指标｜当前值（基准日）｜近一年分位｜标记｜正常范围（P10~P90｜中位 P50）｜窗口起点日当日值｜判定口径",
+   "format": "「低 ~ 高（中位 X）」（亿元取整、百分比保留 2 位小数）",
+   "extend_to": "风险清单、机会清单、邮件正文、飞书卡片"
+  },
+  "alignment": {
+   "report_A_md": "build_report.py 的 table(..., aligns=[...]) 显式指定列对齐（l/c/r → :--- / :---: / ---:），数值列右对齐、标记列居中",
+   "plain_text": "飞书卡片表格改用东亚宽度感知 tbl_wide()（unicodedata.east_asian_width，W/F 计 2 列）等宽对齐，支持左/右/居中",
+   "report_B_invariant": "table() 缺省仍写无冒号分隔行、报告B 的 tbl_code() 行为保持不变，保证报告B 与既有已交付版逐字节一致"
+  }
+ },
+ "quick_view": {
+  "scope": "报告A（两融专项）专用；报告B 不含本节且逐字节不变",
+  "position": "报告A 标题与「> 说明：」段之后、`## 报告总览（两融专项）` 之前，章节标题固定为 `## 风险与机会速览（程序自动生成）`",
+  "generator": "build_report.py 依 data/ratio_alert.json 确定性生成（不使用模型即时撰写）；数据缺失时整节降级不出现",
+  "order": "口径 note → 风险清单（汇总表项 ＋ 栏目一侧项：两融风险等级 / 强平脆弱前 10）→ 机会清单 → 中性一行 → 成因说明",
+  "nature": "成因说明按分子 / 分母分解，全部由 ratio_alert.json 的 current 与 start_point 两个快照推导（比值类风险项为何被动走高、相对杠杆是否扩张、机会项为何集中在绝对规模）",
+  "card": "报告A 总览卡将同一份速览（本节目录顺序、同一套措辞）置于卡片开头，先呈现风险与机会、再呈现 ① 两融杠杆 / ② 汇总表摘要 / ③ 强平脆弱前 10",
+  "verify": "verify_report.py 校验：章节存在且落点正确、内部顺序、风险/机会项数与 ratio_alert.json 一致、成因说明可复算、报告B 不含本节、总览卡前置速览块齐备"
+ },
+ "macd_module": {
+  "producer": "etf_macd_monitor/run_chain.py（由 run_daily.py 7b 步骤以 subprocess 调用）",
+  "snapshot": "data/macd_module.json（从 etf_macd_monitor/data/ 拷入；数字与 alerts.json 同源）",
+  "combined_chart": "全部宽基的全部子图合并为单张大图 etf_macd_monitor/data/charts/all_bases_macd.png（5 行 × 2 列 = 10 子图），由 run_daily.py 拷到工作目录根为 市场融资风险扫描日报_合并图_<base_date>.png，路径写入 macd_module.json 的 combined_report_png（供报告引用与飞书图文卡上传）",
+  "refresh": "每次运行基于最新可得数据重算近100个交易日序列与 85%/15% 分位，不沿用旧分位",
+  "skip_switch": "--skip-macd（跳过链路，读取已有快照）"
+ },
+ "hard_constraints": {
+  "fixed_thresholds": [
+   "2.2%",
+   "227%",
+   "9%→6%",
+   "回撤30%",
+   "融资回落20%",
+   "融资占比>8%",
+   "偿还加速1.3"
+  ],
+  "percentile_window": 120,
+  "dual_track": "固定阈值系统与分位数系统并列输出，互不替代；冲突标注“矛盾信号，需人工确认”",
+  "no_estimation": "所有数字必须来自输入数据",
+  "no_price_prediction": "只做状态识别与风险分级，不做点位预测",
+  "mark_scheme": "风险=红＋星★（🔴⭐）、机会=绿＋月🌙（🟢🌙）、中性=➖；报告/图表/飞书卡片三处一致；飞书卡片 header 颜色由 feishu_cards.json 的 color 字段驱动（red/green/orange）；RLSHOW 仅显示层叠加，不改变 risk_level 分级逻辑。"
+ },
+ "artifacts": [
+  "市场融资风险扫描日报_两融专项_<base_date>.md（报告A，工作目录）",
+  "市场融资风险扫描日报_资金流与宽度_<base_date>.md（报告B，工作目录）",
+  "市场融资风险扫描日报_合并图_<base_date>.png（报告B 栏目四合并大图，工作目录，与报告同级）",
+  "data/feishu_cards_margin.json（报告A 卡片）",
+  "data/feishu_cards_other.json（报告B 卡片）",
+  "data/red_flags_margin.json / data/red_flags_other.json",
+  "data/email_subject_margin.txt / data/email_subject_other.txt",
+  "data/email_body_margin.txt / data/email_body_other.txt",
+  "data/ratio_alert.json（两融统计汇总表 14 栏与近一年分位数据源）",
+  "data/run_meta.json",
+  "data/last_report.json（顶层 base_date + reports[] 逐份投递记录）",
+  "data/run_log.txt",
+  "data/macd_module.json（栏目四快照，含 combined_report_png）",
+  "data/macd_module.json 中 combined_report_png 指向的合并大图须与报告同级存在并被报告B 正文引用"
+ ],
+ "package": {
+  "artifact": "市场融资风险扫描日报_自动化工程.zip（单个整体压缩包，工作目录根）",
+  "builder": "margin_monitor/make_package.py",
+  "content": "margin_monitor/ 与 etf_macd_monitor/ 两目录全部脚本 + config/etfs.json + TASK_SPEC.md + 本轮交付物（报告A 市场融资风险扫描日报_两融专项_<base_date>.md、报告B 市场融资风险扫描日报_资金流与宽度_<base_date>.md、合并大图 市场融资风险扫描日报_合并图_<base_date>.png，按 margin_module.json.last_date 精确取）",
+  "exclude": "data/、__pycache__/、*.log、*.pyc/*.pyo、_probe_markers.py/_probe_markers.png（一次性探针）"
+ },
+ "channels": {
+  "feishu": "push_feishu_report.py（复用 tech_consensus_daily/feishu_push.py 与 feishu_config.py 凭据）",
+  "email": "email_push.py（复用 macro_monthly_report/config.py 凭据：dws 主通道 + 163 SMTP 回退）"
+ },
+ "delivery": {
+  "scheduled": [
+   {
+    "task": "A股市场融资风险扫描日报·两融专项",
+    "only": "margin",
+    "delivers": "报告A《市场融资风险扫描日报（两融专项）》——飞书卡片 + 按红标分级发邮件"
+   },
+   {
+    "task": "A股市场融资风险扫描日报·资金流与宽度",
+    "only": "other",
+    "delivers": "报告B《市场融资风险扫描日报（资金流与宽度）》——飞书卡片 + 按红标分级发邮件"
+   }
+  ],
+  "rule": "两条定时任务分别以 `--only margin` / `--only other` 调用：各自完整执行、各产两份报告，但只投递 --only 指定的那一份；未投递的那份照常生成落盘、参与校验，其 data/last_report.json 投递记录沿用上一次（不覆盖为 None）。",
+  "manual_default": "脚本缺省 --only=all（人工执行不加该参数时两份都投递）。改为需要时改调度消息即可。"
+ }
+}
