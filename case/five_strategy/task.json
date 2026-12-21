@@ -13,7 +13,7 @@
   "cmd": "PYTHONPATH=\"${PYLIBS_DIR:+$PYLIBS_DIR:}${PYTHONPATH:+$PYTHONPATH:}.\" python3 -u daily_report.py",
   "cwd": ".",
   "timeout": 3900,
-  "enabled": true,
+  "enabled": false,
   "deliver": {
     "report": true,
     "email": false

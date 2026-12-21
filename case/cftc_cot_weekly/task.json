@@ -74,7 +74,7 @@
   "cmd": "python3 -u pipeline.py",
   "cwd": ".",
   "timeout": 3600,
-  "enabled": false,
+  "enabled": true,
   "needs_llm": false,
   "deliver": {
     "report": true,

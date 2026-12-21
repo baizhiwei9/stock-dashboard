@@ -164,7 +164,7 @@
   "cmd": "python3 -u run.py",
   "cwd": ".",
   "timeout": 900,
-  "enabled": true,
+  "enabled": false,
   "deliver": {
     "report": false,
     "email": false

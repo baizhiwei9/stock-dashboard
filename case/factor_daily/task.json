@@ -13,7 +13,7 @@
   "cmd": "bash run.sh",
   "cwd": ".",
   "timeout": 2100,
-  "enabled": true,
+  "enabled": false,
   "deliver": {
     "report": true,
     "email": true

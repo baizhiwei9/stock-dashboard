@@ -17,7 +17,7 @@
   },
   "metrics": [],
   "depends_on": [],
-  "enabled": true,
+  "enabled": false,
   "timeout": 600,
   "deliver": {
     "report": false,

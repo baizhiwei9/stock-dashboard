@@ -30,7 +30,7 @@
   "cmd": "python3 -u run_daily.py",
   "cwd": ".",
   "timeout": 1200,
-  "enabled": false,
+  "enabled": true,
   "needs_llm": false,
   "deliver": {"report": true, "email": false},
   "pipeline": {
