@@ -105,7 +105,7 @@ JOBS = [
     # ---- 债券 / 流动性（这次的重点）----
     # 2026-12-07 对齐 crontab：只有 08:30（CN，liq-credit-weekly-cn.sh）和 11:00（US，-us.sh），
     # 从来没有 08:00 这一班（旧文案记错了）。两份写同一日志，靠 11:00 那次兜底。
-    dict(name='流动性·信用风险周报', log='.cache/liq_credit_weekly.log',
+    dict(name='流动性·信用风险周报', log='/root/ghwork/stock-dashboard/logs/liq_credit_weekly.log',
          sched='周日 08:30(CN)/11:00(US)', max_age_h=200, slots=[('sun', '11:00')], tol_h=3,
          note='⚠️ 08:30 落在周日 04:00–09:00 停摆窗口内，靠 11:00 那次兵底'),
     dict(name='中美信用压力周报', log='.cache/credit_monitor_cron.log',
@@ -190,7 +190,7 @@ JOBS = [
          note='曾连挂两天 ImportError 没人知道；现由 job_health 连续失败报警'),
 
     # ---- 周频 ----
-    dict(name='CFTC 持仓周报', log='.cache/cftc_cot_weekly.log',
+    dict(name='CFTC 持仓周报', log='/root/ghwork/stock-dashboard/logs/cftc_cot_weekly.log',
          sched='周六 09:00', max_age_h=220, note=''),
 
     # ---- 自身 ----
