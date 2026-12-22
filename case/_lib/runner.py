@@ -912,6 +912,19 @@ def main(argv: List[str]) -> int:
     ctx.save_json("status.json", status)
     ctx.log("完成：%s（%.1fs），状态见 out/status.json"
             % ("通过" if status["ok"] else "失败", status["duration"]))
+    # 结论页：case 可选在 out/summary.txt 放一段纯文本结论（几行方向），
+    # 收尾原样打到 stdout 与日志 —— 终端上一眼看到「看多/看空/中性」，
+    # 而不是只有一行「完成」。没有该文件时行为完全不变。
+    summary_path = os.path.join(ctx.out_dir, "summary.txt")
+    if os.path.isfile(summary_path):
+        try:
+            with open(summary_path, encoding="utf-8") as fh:
+                slines = [ln.rstrip() for ln in fh if ln.strip()][:8]
+        except OSError:
+            slines = []
+        for ln in slines:
+            print(ln, flush=True)
+            logf.write(ln + "\n")
     logf.close()
 
     if not status["ok"]:
