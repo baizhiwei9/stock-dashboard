@@ -299,8 +299,6 @@ def main():
     push_error = ""
 
     try:
-        import sys as _sys
-        _sys.path.insert(0, os.environ.get("CASE_WORKSPACE") or "/Coze/Drive/蓁宝/所有对话/主对话")
         from feishu_card_utils import build_sector_screening_card
         from feishu_push import push_card_to_feishu
 
@@ -331,8 +329,6 @@ def main():
 
     if not push_success:
         try:
-            import sys as _sys2
-            _sys2.path.insert(0, os.environ.get("CASE_WORKSPACE") or "/Coze/Drive/蓁宝/所有对话/主对话")
             from feishu_push import push_to_feishu
             push_success = push_to_feishu(text=report)
             if push_success:
@@ -342,8 +338,6 @@ def main():
 
     if not push_success:
         try:
-            import sys as _sys3
-            _sys3.path.insert(0, os.environ.get("CASE_WORKSPACE") or "/Coze/Drive/蓁宝/所有对话/主对话")
             from feishu_push import push_to_feishu
             err_msg = f"[主人](at://owner) ⚠️ 板块筛选日报推送失败\n错误: {push_error or '未知原因'}\n本地文件: {OUTPUT}"
             push_to_feishu(text=err_msg)
