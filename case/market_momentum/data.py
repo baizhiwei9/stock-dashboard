@@ -66,6 +66,22 @@ def _hub():
     return data_hub
 
 
+def _edb():
+    """EDB 已迁出公开仓：统一走私有 ``ak_data.edb``（``_lib/akdata_root`` 挂路径）。
+
+    2026-12 起 EDB（宏观/指数等数据集）实现从公开 ``datahub-multi-tier`` 的
+    ``data_hub.edb`` 迁到私有包 ``ak_data``，``data_hub`` 不再有 ``edb`` 子模块
+    （访问 ``dh.edb`` 只会 AttributeError）。这里按「公开仓不 import 私有包、
+    按名加载」的既有口径，经 ``akdata_root`` 定位根后延迟导入，缺包时显式报错。
+    """
+    import akdata_root  # case/_lib/akdata_root.py
+    if not akdata_root.ensure_edb_on_path(HERE):
+        raise RuntimeError("ak_data 未安装：EDB 数据集不可用"
+                           "（设 AK_DATA_ROOT，或在同级目录放 ak-data）")
+    from ak_data import edb
+    return edb
+
+
 def _read_json(p):
     try:
         with open(p, encoding="utf-8") as f:
@@ -94,14 +110,13 @@ def _resolve_trade_date(ds):
 
 def fetch_indices(trade_date):
     """宽基 + 两市成交额的日线（近 LOOKBACK 自然日）。"""
-    dh = _hub()
     end = trade_date
     start = (datetime.date(int(end[:4]), int(end[4:6]), int(end[6:]))
              - datetime.timedelta(days=LOOKBACK)).strftime("%Y%m%d")
     # 除宽基 + 两市成交额外，还拉 399001.SZ（深证成指）——analyze.py 的「当日涨跌」
     # 读它，不拉就永远取不到数。
     codes = [c for c, _n in INDICES] + TURNOVER_CODES + ["399001.SZ"]
-    res = dh.edb.get_dataset_result("CN.MARKET.INDEX.DAILY",
+    res = _edb().get_dataset_result("CN.MARKET.INDEX.DAILY",
                                     codes=codes, start_date=start, end_date=end)
     if not res.get("ok"):
         raise RuntimeError("指数日线取数失败：%s" % (res.get("error") or "未知原因"))
