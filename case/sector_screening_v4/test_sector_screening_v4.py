@@ -83,3 +83,72 @@ def test_build_report_marks_fallback_caliber():
     assert "当日净流入(回退)" in txt
     assert "资金背离板块" in txt
     assert "板块A" in txt
+
+
+def test_board_kline_fallback_forces_previous_year_fetch():
+    import sys
+    import types
+    m = _load()
+    short = _df([100.0] * 30)
+    long = _df([100.0] * 150)
+    calls = []
+
+    def fake_kline(code, years_back=0, force=False):
+        calls.append((code, years_back, force))
+        return short if years_back == 0 else long
+
+    mods = {}
+    for name in ("data_hub", "data_hub.collectors", "data_hub.collectors.stocks",
+                 "data_hub.collectors.stocks.sector"):
+        mod = types.ModuleType(name)
+        mods[name] = mod
+    mods["data_hub.collectors.stocks.sector"].get_sector_kline = fake_kline
+    old = {k: sys.modules.get(k) for k in mods}
+    sys.modules.update(mods)
+    try:
+        out = m._board_kline("881101")
+    finally:
+        for k, v in old.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
+    assert len(out) == len(long)
+    assert calls == [("881101", 0, False), ("881101", 1, True)]
+
+
+def test_fetch_flows_keeps_one_api_when_other_fails():
+    import sys
+    import types
+    m = _load()
+    calls = []
+
+    class FakeTS:
+        def query(self, api, **kwargs):
+            calls.append(api)
+            if api == "moneyflow_cnt_ths":
+                raise RuntimeError("concept api down")
+            return pd.DataFrame([
+                {"trade_date": "20261223", "ts_code": "881101.TI",
+                 "net_amount": 2.5, "lead_stock": "龙头"},
+            ])
+
+    mods = {}
+    for name in ("data_hub", "data_hub.core", "data_hub.core.sources",
+                 "data_hub.core.sources.tushare_source"):
+        mods[name] = types.ModuleType(name)
+    mods["data_hub.core.sources.tushare_source"].TushareSource = FakeTS
+    old = {k: sys.modules.get(k) for k in mods}
+    sys.modules.update(mods)
+    try:
+        flow, dates, label = m.fetch_flows()
+    finally:
+        for k, v in old.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
+    assert calls == ["moneyflow_ind_ths", "moneyflow_cnt_ths"]
+    assert flow["881101"]["m3"] == 2.5
+    assert dates == ["20261223"]
+    assert "净流入" in label
