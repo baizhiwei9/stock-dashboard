@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import os
 import subprocess
 import sys
 
@@ -42,6 +43,23 @@ CHANNEL = "email"
 def _notify_mod():
     """按模块名取 data_hub.tech.notify（不能 `import ... as n`，tech/__init__ 里有同名函数）。"""
     return importlib.import_module("data_hub.tech.notify")
+
+
+def default_to() -> str:
+    """收件人：环境变量 → DataHub 配置 MAIL_DEFAULT_TO / MAIL_TO_ADDR。"""
+    val = (os.environ.get("MAIL_DEFAULT_TO") or "").strip()
+    if val:
+        return val
+    try:
+        from data_hub import get_secret
+        for key in ("MAIL_DEFAULT_TO", "MAIL_TO_ADDR"):
+            v = (get_secret(key, "") or "").strip()
+            if v:
+                return v
+    except Exception as e:                                    # noqa: BLE001
+        print("[alert-email] 读取 MAIL_DEFAULT_TO 失败：%s: %s"
+              % (type(e).__name__, e), flush=True)
+    return ""
 
 
 def pending_alert_rows(days: int):
@@ -61,12 +79,16 @@ def pending_alert_rows(days: int):
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="alert 级结论邮件兜底发送")
-    ap.add_argument("--to", required=True, help="收件人（逗号分隔）")
+    ap.add_argument("--to", default="", help="收件人（逗号分隔）；缺省读 MAIL_DEFAULT_TO")
     ap.add_argument("--days", type=int, default=7, help="回看天数，默认 7")
     ap.add_argument("--title", default="任务结论标签汇总")
     ap.add_argument("--subject-prefix", default="【任务标签·严重】")
     ap.add_argument("--dry-run", action="store_true", help="只打印判定，不发送")
     a = ap.parse_args(argv)
+    to = (a.to or "").strip() or default_to()
+    if not to:
+        print("[alert-email] 未配置收件人（MAIL_DEFAULT_TO），无法兜底", flush=True)
+        return 1
 
     try:
         n_rows, n_miss = pending_alert_rows(a.days)
@@ -81,7 +103,7 @@ def main(argv=None) -> int:
             return 0
 
     cmd = [sys.executable, "-u", "-m", "data_hub.tech.notify",
-           "--channel", CHANNEL, "--to", a.to, "--level", "alert",
+           "--channel", CHANNEL, "--to", to, "--level", "alert",
            "--days", str(a.days), "--title", a.title,
            "--subject-prefix", a.subject_prefix]
     print("[alert-email] 兜底发送：%s" % " ".join(cmd[3:]), flush=True)
