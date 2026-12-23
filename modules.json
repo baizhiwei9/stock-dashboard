@@ -202,7 +202,7 @@
         ]
       },
       "cwd": "{{DATAHUB_ROOT}}",
-      "cmd": "PYTHONPATH={{DATAHUB_ROOT}} python3 -m data_hub.tech.health_run --name \"任务标签告警兜底\" --timeout 300 -- python3 {{REPO_ROOT}}/scripts/task_tags_alert_fallback.py --days 7",
+      "cmd": "PYTHONPATH={{DATAHUB_ROOT}} python3 -m data_hub.tech.health_run --name \"任务标签告警兜底\" --timeout 300 -- bash -c 'PYTHONPATH={{DATAHUB_ROOT}} python3 {{REPO_ROOT}}/scripts/task_tags_alert_fallback.py --to $(PYTHONPATH={{DATAHUB_ROOT}} python3 -c \"from data_hub import get_secret;print(get_secret(\\\"MAIL_DEFAULT_TO\\\",\\\"\\\"))\") --days 7'",
       "timeout": 300,
       "enabled": true,
       "depends": [
