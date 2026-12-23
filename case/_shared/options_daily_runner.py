@@ -5,7 +5,8 @@
 设计约束（2026-11-26 与老板对齐）：
 - **不复制策略代码**。options_utility 更新后，这里 7 个包装同时生效。
 - 换机器只需 clone 两个仓（stock-dashboard + options_utility）并放好 secrets，
-  options 根按 `OPTIONS_UTILITY_ROOT` → 同级 checkout → 老云盘路径 依次查找。
+  options 根按 `OPTIONS_UTILITY_ROOT` → `<DataHub>/options_utility` /
+  `<DataHub>/options` → 同级 checkout → 老云盘路径 依次查找。
 - 老机器上 crontab 还挂着同名任务时**主动跳过**，避免「crontab + task」双跑双推。
   新机器没有 crontab，`crontab -l` 失败或为空，正常执行。
 - DataHub 根复用 `case/_lib/hub_root.py` 的统一口径，避免静默连到云盘旧库。
@@ -51,6 +52,10 @@ def options_root() -> str:
     env = (os.environ.get("OPTIONS_UTILITY_ROOT") or "").strip()
     if env:
         cands.append(env)
+    hub = _hub_root()
+    if hub:
+        cands.append(os.path.join(hub, "options_utility"))
+        cands.append(os.path.join(hub, "options"))
     cands += [
         os.path.join(os.path.dirname(REPO_ROOT), "options_utility"),
         os.path.join(os.path.dirname(REPO_ROOT), "options-utility"),

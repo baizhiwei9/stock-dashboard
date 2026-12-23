@@ -33,7 +33,7 @@
 # 可选环境变量：
 #   SD_PYTHON=python3           解释器
 #   SD_PRECIOUS_DIR=...         私有仓根目录（默认同级 ../precious-task）
-#   OPTIONS_UTILITY_ROOT=...    期权算法仓根（默认同级 ../options_utility 或 ../options-utility）
+#   OPTIONS_UTILITY_ROOT=...    期权算法仓根（默认 DataHub 内 options/options_utility，再查旧同级目录）
 #   DATA_HUB_PATH=...           DataHub 根（默认同级 ../datahub-multi-tier；都没有时 up 直接报错）
 #   SD_MODULES_FROM=...         首次启动时从旧机 modules.json 导入本机模块清单（build/rmt 等）
 #   SD_ONLY=k1,k2               同 up --only（直接 export 也可以）
@@ -209,7 +209,7 @@ resolve_env() {
   fi
 
   # 期权算法仓：只引用，不复制。
-  # 候选顺序（2026-12-04 修）：env → 同级 → 私有仓同级 → DataHub 同级 →
+  # 候选顺序：env → DataHub 内 options/options_utility → 旧同级/旧私有仓布局 →
   # precious 的 libroots.json（唯一真源，客户端机器常有 AnchorStructor 布局）
   OPT=""
   OPT_CFG=""
@@ -218,7 +218,12 @@ resolve_env() {
     OPT_CFG="$("$PY" -c 'import json,sys;print(json.load(open(sys.argv[1])).get("options") or "")' "$f" 2>/dev/null || true)"
     [ -n "$OPT_CFG" ] && break
   done
-  for c in "${OPTIONS_UTILITY_ROOT:-}" "$HERE/../options_utility" \
+  for c in "${OPTIONS_UTILITY_ROOT:-}" \
+           "${DATA_HUB_PATH:+$DATA_HUB_PATH/options}" \
+           "${DATA_HUB_PATH:+$DATA_HUB_PATH/options_utility}" \
+           "${EDB_REPO:+$EDB_REPO/options}" \
+           "${EDB_REPO:+$EDB_REPO/options_utility}" \
+           "$HERE/../options_utility" \
            "$HERE/../options-utility" \
            "${PRIV_DIR:+$PRIV_DIR/../options_utility}" \
            "${PRIV_DIR:+$PRIV_DIR/../options-utility}" \
