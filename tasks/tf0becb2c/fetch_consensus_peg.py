@@ -53,7 +53,8 @@ rows = []
 for c, g in big.groupby("ts_code"):
     latest = g.sort_values("report_date").groupby(["year", "org_name"]).tail(1)   # 每机构每年取最近一份
     cons = latest.groupby("year")["np"].median()
-    d = {"ts_code": c, "一致预期报告数": int(g.shape[0]), "机构数": int(g.org_name.nunique())}
+    d = {"ts_code": c, "一致预期报告数": int(g.shape[0]), "机构数": int(g.org_name.nunique()),
+         "最新报告日": str(g["report_date"].max())[:8]}
     for y in ("2026", "2027", "2028", "2029"):
         d["NP" + y] = cons.get(y, np.nan)
     d["增速2027"] = (d["NP2027"] / d["NP2026"] - 1) * 100 if d["NP2026"] and d["NP2026"] > 0 and pd.notna(d["NP2027"]) else np.nan
@@ -72,22 +73,44 @@ m["PEG_2027_ts"] = m["pe_ttm"] / m["增速2027"]
 m["PEG_复合_ts"] = m["pe_ttm"] / m["三年复合"]
 m["PE口径"] = "iFind PE(TTM) 2026-10-30"
 
+# —— 2026-12-23 口径修正：前瞻 PE 主口径 + 质量过滤 ——
+m["fore_pe_fy2"] = pd.to_numeric(m["fore_pe_fy2"], errors="coerce")
+m["PEG_主口径"] = np.where(
+    m["fore_pe_fy2"].notna() & (m["fore_pe_fy2"] > 0) & (m["增速2027"] > 0),
+    m["fore_pe_fy2"] / m["增速2027"], m["PEG_2027_ts"])
+m["口径"] = np.where(m["fore_pe_fy2"].notna() & (m["fore_pe_fy2"] > 0),
+                     "前瞻PE(FY2)÷2027增速", "TTM PE÷2027增速")
+_asof = pd.Timestamp("2026-11-02")
+m["报告陈旧"] = m["最新报告日"].astype(str).map(
+    lambda x: (pd.Timestamp(x[:4] + "-" + x[4:6] + "-" + x[6:8]) < _asof - pd.Timedelta(days=180))
+    if len(str(x)) >= 8 and str(x)[:4].isdigit() else True)
+# report_rc 的 np 单位为亿元（伊利 NP2026=105 对应约 105 亿），故低基数门槛用 0.5 亿
+m["低基数"] = m["NP2026"].notna() & (m["NP2026"] < 0.5)
+m["增速异常"] = m["增速2027"] > 200
+
 def verdict(r):
     if pd.isna(r["pe_ttm"]): return "PE缺失"
     if r["pe_ttm"] <= 0: return "亏损(PE<0)"
     if pd.isna(r["增速2027"]): return "无一致预期"
     if r["增速2027"] <= 0: return "增速为负"
-    return "通过(≤1.5)" if r["PEG_2027_ts"] <= 1.5 else "未通过(>1.5)"
+    if bool(r["低基数"]): return "低基数(不采信)"
+    if bool(r["增速异常"]): return "增速异常(不采信)"
+    if pd.notna(r["机构数"]) and r["机构数"] < 3: return "覆盖不足(机构<3)"
+    if bool(r["报告陈旧"]): return "预期陈旧(>180天)"
+    if pd.isna(r["PEG_主口径"]): return "PE/增速不全"
+    return "通过(≤1.5)" if r["PEG_主口径"] <= 1.5 else "未通过(>1.5)"
 
 m["PEG结论"] = m.apply(verdict, axis=1)
+m["PEG_老口径结论"] = np.where(m["PEG_2027_ts"] <= 1.5, "通过(≤1.5)", "未通过(>1.5)")
 m.to_csv(WORK + "/consensus_peg.csv", index=False, encoding="utf-8-sig")
 
 bp = m[m["命中"] != "无"]
 print("\n有买点 %d 只（TuShare 一致预期覆盖 %d 只）" % (len(bp), int(bp["增速2027"].notna().sum())))
 print("结论分布:", bp["PEG结论"].value_counts().to_dict())
-ok = bp[bp["PEG结论"] == "通过(≤1.5)"].sort_values("PEG_2027_ts")
-print("\n=== PEG≤1.5（按 PEG 升序）%d 只" % len(ok))
+ok = bp[bp["PEG结论"] == "通过(≤1.5)"].sort_values("PEG_主口径")
+print("\n=== PEG≤1.5（修正口径：前瞻PE为主，按 PEG 升序）%d 只" % len(ok))
 for i, (_, r) in enumerate(ok.iterrows(), 1):
-    print("  %2d. %-8s %-2s PE %7.2f | 2027增速 %+7.1f%% | PEG %6.3f | 三年复合 %s | 买点 %s | 报告 %s 份/%s 家" % (
-        i, r["名称"], r["命中"], r["pe_ttm"], r["增速2027"], r["PEG_2027_ts"],
-        ("%+.1f%%" % r["三年复合"]) if pd.notna(r["三年复合"]) else "—", r["命中"], int(r["一致预期报告数"]), int(r["机构数"])))
+    print("  %2d. %-8s %-2s PEG %7.2f | 2027增速 %+7.1f%% | 三年复合 %s | 买点 %s | 机构 %s 家 | %s" % (
+        i, r["名称"], r["命中"], r["PEG_主口径"], r["增速2027"],
+        ("%+.1f%%" % r["三年复合"]) if pd.notna(r["三年复合"]) else "—", r["命中"],
+        int(r["机构数"]) if pd.notna(r["机构数"]) else "—", r["口径"]))
