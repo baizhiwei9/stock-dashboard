@@ -104,8 +104,12 @@ def fetch_flows():
         ts = TushareSource()
         merged, all_dates = {}, []
         for api in ("moneyflow_ind_ths", "moneyflow_cnt_ths"):
-            df = ts.query(api, start_date=start.strftime("%Y%m%d"),
-                          end_date=end.strftime("%Y%m%d"))
+            try:
+                df = ts.query(api, start_date=start.strftime("%Y%m%d"),
+                              end_date=end.strftime("%Y%m%d"))
+            except Exception as e:                               # noqa: BLE001
+                log("[warn] tushare %s 失败，保留另一接口结果: %s" % (api, str(e)[:120]))
+                continue
             part, dates = _aggregate_flow(df)
             merged.update(part)
             all_dates.extend(dates)
@@ -147,7 +151,9 @@ def _board_kline(code: str):
 
     df = get_sector_kline(code, years_back=0)
     if df is None or len(df) < MIN_KLINE:
-        df2 = get_sector_kline(code, years_back=1)
+        # data_hub 的 K 线缓存 key 不含 years_back，普通重调会命中当年短缓存；
+        # 回退必须 force=True 才会真正抓上一年。
+        df2 = get_sector_kline(code, years_back=1, force=True)
         if df2 is not None and len(df2) > (0 if df is None else len(df)):
             df = df2
     return df
