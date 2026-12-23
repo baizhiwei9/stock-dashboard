@@ -47,13 +47,6 @@ except ImportError:                       # 手动单跑：向上找 case/_lib �
 
 _P_WS = _p_ws_fn()
 _P_HUB = _p_hub_fn()
-try:
-    from akdata_root import ensure_edb_on_path as _ensure_edb_paths
-    ensure_edb_on_path = _ensure_edb_paths
-except Exception:                                          # noqa: BLE001
-    ensure_edb_on_path = None
-if ensure_edb_on_path:
-    ensure_edb_on_path(os.path.abspath(__file__))
 
 _BASE_CANDS = [
     os.environ.get("DUMATE_WORKSPACE") or "",
@@ -73,9 +66,10 @@ _LIB_PATHS = []
 for _b in _BASE_CANDS:
     if not _b or not os.path.isdir(_b) or _b in _LIB_PATHS:
         continue
-    # 原机上期权计算库在 projects/options_utility；云盘版统一放在 <repo>/options
+    # 当前期权库在 <DataHub>/options_utility；旧 projects/options_utility 与
+    # <repo>/options 仅作迁移兼容。循环后置路径在 sys.path 中优先。
     # 同时把 <repo> 本身加入，`import data_hub` 才能解析。
-    for _sub in ("projects/options_utility", "options", ""):
+    for _sub in ("projects/options_utility", "options", "options_utility", ""):
         _p = os.path.join(_b, _sub) if _sub else _b
         if os.path.isdir(_p) and _p not in _LIB_PATHS:
             _LIB_PATHS.append(_p)
@@ -276,5 +270,5 @@ def futures_basic():
 # macro_monthly_report/config.py（DWS_CLI / EMAIL_* / get_auth_code）重名。
 # 库导入完成后把该模块从 sys.modules 摘掉，避免后续通知/邮件模块解析到错误实现。
 _cfg = sys.modules.get("config")
-if _cfg is not None and "/projects/options_utility/" in str(getattr(_cfg, "__file__", "")):
+if _cfg is not None and "/options_utility/" in str(getattr(_cfg, "__file__", "")):
     del sys.modules["config"]
