@@ -53,6 +53,22 @@ def test_env_override_first(tmp_path, monkeypatch, no_installed):
     assert tech_root._is_tech_root(cands[0])
 
 
+def test_env_override_beats_installed_package(tmp_path, monkeypatch):
+    root = _make_tech(tmp_path / "env")
+    for n in tech_root.ENV_NAMES:
+        monkeypatch.delenv(n, raising=False)
+    monkeypatch.setenv("TECHANLY_ROOT", str(root))
+    monkeypatch.setattr(tech_root, "_chanlun_importable", lambda: True)
+    monkeypatch.setattr(tech_root, "_installed_tech_root", lambda: "/installed/stale")
+    old = list(sys.path)
+    try:
+        got = tech_root.ensure_tech_on_path(str(tmp_path / "nowhere"))
+        assert got == str(root)
+        assert sys.path[0] == str(root)
+    finally:
+        sys.path[:] = old
+
+
 def test_sibling_checkout(tmp_path, monkeypatch, no_installed):
     ws = tmp_path / "ws"
     repo = ws / "stock-dashboard"

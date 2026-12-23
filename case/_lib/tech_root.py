@@ -132,8 +132,23 @@ def tech_candidates(start=None):
 
 def ensure_tech_on_path(start=None):
     """确保 chanlun 正本可 import；返回源码根、``"installed"`` 或空串。"""
+    # 显式环境变量最优先：即使解释器里已装了 chanlun，也要允许用户指向
+    # 另一份源码 checkout（与 datahub_path.py 的环境变量覆盖口径一致）。
+    for name in ENV_NAMES:
+        value = (os.environ.get(name) or "").strip()
+        if not value:
+            continue
+        path = os.path.abspath(os.path.expanduser(value))
+        if not _is_tech_root(path):
+            continue
+        if path not in sys.path:
+            sys.path.insert(0, path)
+        importlib.invalidate_caches()
+        return path
+
     if _chanlun_importable():
         return _installed_tech_root() or "installed"
+
     for path in tech_candidates(start):
         if not _is_tech_root(path):
             continue
