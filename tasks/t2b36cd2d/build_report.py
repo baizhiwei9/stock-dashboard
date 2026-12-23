@@ -933,6 +933,20 @@ def _subject(name, sev, n):
 
 
 # ---------- 邮件正文（每份一套） ----------
+def _plain(md: str) -> str:
+    """报告正文转纯文本：去掉 markdown 标题井号与加粗星号，保留行结构。
+
+    邮件不再放本机报告路径（收件人打不开），直接把正文贴进邮件；
+    要么发内容、要么不发，不拿链接/路径占位。
+    """
+    import re as _re
+    out = []
+    for ln in md.splitlines():
+        ln = _re.sub(r"^#{1,6}\s*", "", ln).replace("**", "")
+        out.append(ln.rstrip())
+    return "\n".join(out).strip()
+
+
 bodyA = [
     f"{NAME_MARGIN} · 来自 DoMate",
     f"报告期 {PSHOW}（{wd(PERIOD)}）｜ 数据基准日 {DSHOW}（{wd(DATE)}）",
@@ -954,7 +968,7 @@ bodyA += [
      if MACD else "ETF存量资金MACD：数据缺失"),
 ]
 bodyA += ra_mail
-bodyA += ["", "== 报告文件 ==", outA, "", DISCLAIMER]
+bodyA += ["", "== 报告正文 ==", _plain(repA)]
 
 bodyB = [
     f"{NAME_OTHER} · 来自 DoMate",
@@ -977,10 +991,8 @@ bodyB += [
      if MACD else "ETF存量资金MACD：数据缺失"),
     f"联动结论：{cross_verdict} → 操作建议：{cross_action}",
     "",
-    "== 报告文件 ==",
-    outB,
-    "",
-    DISCLAIMER,
+    "== 报告正文 ==",
+    _plain(repB),
 ]
 
 subjA = _subject(NAME_MARGIN, sev_margin, red_n_margin)

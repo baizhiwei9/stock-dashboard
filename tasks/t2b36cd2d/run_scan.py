@@ -60,7 +60,19 @@ def main(argv=None):
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--date", default="")
     ap.add_argument("--wait", type=int, default=260, help="本进程最多等待秒数，超时转后台")
+    ap.add_argument("--log", default="", help="run_daily stdout 落盘路径（默认 data/run_stdout.txt）")
+    ap.add_argument("--status", default="", help="状态 JSON 路径（默认 data/last_run.json）")
     a = ap.parse_args(argv)
+
+    # 合并任务后两条 --only 进程并发跑，不能共用同一个日志/状态文件（会互相覆盖）
+    global LOG, STATUS
+    if a.log:
+        LOG = a.log if os.path.isabs(a.log) else os.path.join(HERE, a.log)
+    if a.status:
+        STATUS = a.status if os.path.isabs(a.status) else os.path.join(HERE, a.status)
+    for _p in (os.path.dirname(LOG), os.path.dirname(STATUS)):
+        if _p:
+            os.makedirs(_p, exist_ok=True)
 
     os.makedirs(D, exist_ok=True)
     lock_path = os.path.join(D, ".run_scan_%s.lock" % a.only)

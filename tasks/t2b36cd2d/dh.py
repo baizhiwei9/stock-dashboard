@@ -6,18 +6,29 @@
 ----
 本工程**不再直连 TuShare 网关、不再自建 requests 调用**：所有数据（两融汇总、
 个股两融明细、每日指标、ETF 份额与价格、指数日线、涨跌停家数、股票基础信息、
-申万行业映射、交易日历）一律经 DataHub 的 EDB 数据集接口取得。
+申万行业映射、交易日历）一律经 EDB 数据集接口取得。
 
-- 取数实现：``data_hub/edb/fetchers/market_flow.py``（数据集口径）
-- 取数通道：``data_hub/core/sources/tushare_source.py`` 的 ``TushareSource.query``
-  （data_hub 既有统一数据源：统一凭据、代理与降级、全局串行限流；本工程不自建 HTTP）
-- 接口定义：``data_hub/edb/datasets.py`` → ``edb.get_dataset`` / ``get_dataset_result``
+2026-12 起 EDB 实现已从公开仓 ``data_hub.edb`` 迁到私有包 ``ak_data.edb``
+（见 ak-data 仓 ``MIGRATION.md`` W3 波次）；本模块优先 ``ak_data.edb``，
+仅在其缺失时回退旧的 ``data_hub.edb``。两个包的接口完全一致：
+``get_dataset_result(dataset_id, **params)`` → ``{ok, data, error, ...}``。
+
+- 取数实现：``ak_data/edb/fetchers/market_flow.py``（数据集口径）
+- 取数通道：统一数据源（统一凭据、代理与降级、全局串行限流）；本工程不自建 HTTP
+- 接口定义：``ak_data/edb/datasets.py`` → ``edb.get_dataset`` / ``get_dataset_result``
 
 仓库定位
 --------
-按 ``EDB_REPO`` 环境变量 → 工作区内 ``projects/datahub-three-tier`` →
-工作区内任一含 ``data_hub`` 的部署副本（如 ``ses_*/_dh``）依次探测；
-同时把工作区 ``py_deps`` 加入 ``sys.path``（DataHub 部分数据源依赖其内置库）。
+先按 ``case/_lib`` 的统一解析（``hub_root.py`` / ``akdata_root.py``，与 ``case/*``
+任务同一口径）：环境变量 → 成员根同级 checkout → 已安装包反推；再叠加本机显式候选
+（``EDB_REPO``/``DATAHUB_ROOT`` 等 → 成员根与其上一层的 ``datahub-multi-tier`` /
+``datahub-three-tier`` / ``ak-data``）。
+
+特别注意 ``DUMATE_WORKSPACE`` 在调度环境里指向**会话目录**（``ses_*``），直接拿它拼
+``<ws>/projects/datahub-three-tier`` 必然落空（2026-12-23 两融任务即因此报
+「未找到 DataHub 仓库」）——这里先剥掉 ``ses_*`` 层级再当工作区根用。
+两者都尽力解析，缺哪个在真正 import 时给出明确报错（不静默连错库）。
+同时把工作区 ``py_deps`` 加入 ``sys.path``（部分数据源依赖其内置库）。
 
 取数失败的语义
 --------------
@@ -35,27 +46,101 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-WORKSPACE = os.environ.get("DUMATE_WORKSPACE") or os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
-PY_DEPS = os.path.join(WORKSPACE, "py_deps")
+REPO_ROOT = os.path.dirname(os.path.dirname(HERE))          # stock-dashboard 仓库根
 
-_REPO_ENV = os.environ.get("EDB_REPO", "").strip()
-_CANDIDATES = [
-    _REPO_ENV,
-    os.path.join(WORKSPACE, "projects", "datahub-three-tier"),
-]
-if not _REPO_ENV:  # 兜底：工作区内任意含 data_hub 的部署副本
+
+def _workspace_bases() -> List[str]:
+    """返回「成员根」（如 ``projects/AnchorStructor``）与「工作区根」，不猜任意上层目录。"""
+    out: List[str] = []
+
+    def _push(p: str) -> None:
+        p = os.path.normpath(p or "")
+        if p and os.path.isdir(p) and p not in out:
+            out.append(p)
+
+    cur = HERE
+    for _ in range(6):
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+        if any(os.path.isdir(os.path.join(cur, n)) for n in
+               ("datahub-multi-tier", "datahub-three-tier", "ak-data", "ak-data-master")):
+            _push(cur)
+
+    ws = (os.environ.get("DUMATE_WORKSPACE") or "").strip()
+    if ws:
+        ws = os.path.abspath(ws)
+        if os.path.basename(ws).startswith("ses_"):       # 会话目录 → 工作区根
+            ws = os.path.dirname(ws)
+        _push(ws)
+    if out:
+        _push(os.path.dirname(out[0]))                    # 成员根的上一层（工作区根）
+    return out
+
+
+_BASES = _workspace_bases()
+WORKSPACE = _BASES[0] if _BASES else os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+PY_DEPS = next((os.path.join(b, "py_deps") for b in list(_BASES) + [WORKSPACE]
+                if os.path.isdir(os.path.join(b, "py_deps"))),
+               os.path.join(WORKSPACE, "py_deps"))
+
+# DataHub / AK Data 根：优先用 case/_lib 的统一解析（环境变量 → 同级 checkout → 已安装包）
+try:
+    _lib = os.path.join(REPO_ROOT, "case", "_lib")
+    if os.path.isdir(_lib) and _lib not in sys.path:
+        sys.path.insert(0, _lib)
+    from hub_root import hub_root as _hub_root
+    from akdata_root import akdata_root as _akdata_root
+    _HUB_UNIFIED = _hub_root(__file__)
+    _AK_UNIFIED = _akdata_root(__file__)
+except Exception:  # noqa: BLE001  解析器不可用不致命，下面按显式候选继续找
+    _HUB_UNIFIED = ""
+    _AK_UNIFIED = ""
+
+_REPO_ENV = tuple((os.environ.get(n) or "").strip() for n in
+                  ("EDB_REPO", "DATAHUB_ROOT", "DATA_HUB_PATH", "DATAHUB_DIR"))
+_CANDIDATES: List[str] = [p for p in _REPO_ENV if p] + [_HUB_UNIFIED]
+for _b in _BASES:
+    _CANDIDATES += [
+        os.path.join(_b, "datahub-multi-tier"),
+        os.path.join(_b, "projects", "AnchorStructor", "datahub-multi-tier"),
+        os.path.join(_b, "projects", "datahub-multi-tier"),
+        os.path.join(_b, "datahub-three-tier"),
+        os.path.join(_b, "projects", "datahub-three-tier"),
+    ]
+
+# AK Data 根（EDB 实现的现归属地）
+_AK_ENV = tuple((os.environ.get(n) or "").strip() for n in
+                ("AK_DATA_ROOT", "AKDATA_ROOT", "AK_DATA_DIR", "EDB_REPO"))
+_AK_CANDIDATES: List[str] = [p for p in _AK_ENV if p] + [_AK_UNIFIED]
+for _b in _BASES:
+    _AK_CANDIDATES += [
+        os.path.join(_b, "ak-data"),
+        os.path.join(_b, "ak-data-master"),
+        os.path.join(_b, "projects", "AnchorStructor", "ak-data"),
+        os.path.join(_b, "projects", "ak-data"),
+    ]
+
+# 兜底：工作区 / 会话目录下已挂好的部署副本（ses_*/_dh、ses_*/_ak）
+for _b in _BASES:
     try:
-        for name in sorted(os.listdir(WORKSPACE)):
-            if name.startswith("ses_"):
-                p = os.path.join(WORKSPACE, name, "_dh")
-                if os.path.isdir(os.path.join(p, "data_hub")):
-                    _CANDIDATES.append(p)
+        for _name in sorted(os.listdir(_b)):
+            if _name.startswith("ses_"):
+                _p = os.path.join(_b, _name, "_dh")
+                if os.path.isdir(os.path.join(_p, "data_hub")):
+                    _CANDIDATES.append(_p)
+                _p = os.path.join(_b, _name, "_ak")
+                if os.path.isdir(os.path.join(_p, "ak_data")):
+                    _AK_CANDIDATES.append(_p)
     except OSError:
         pass
 
 EDB_REPO = next((p for p in _CANDIDATES if p and os.path.isdir(os.path.join(p, "data_hub"))), "")
+AK_REPO = next((p for p in _AK_CANDIDATES if p and os.path.isdir(os.path.join(p, "ak_data"))), "")
 _READY = False
 _edb = None
+_EDB_PKG = ""
 
 
 class DataUnavailable(RuntimeError):
@@ -63,20 +148,30 @@ class DataUnavailable(RuntimeError):
 
 
 def _ensure() -> Any:
-    """把 DataHub 仓库与 py_deps 加入 sys.path，并导入 ``data_hub.edb``。"""
-    global _READY, _edb
+    """挂上 AK Data / DataHub 根与 py_deps，优先导入 ``ak_data.edb``。
+
+    首选 ``ak_data.edb``（EDB 现归属）；其缺失时回退 ``data_hub.edb``，
+    两者都不可用时抛 :class:`DataUnavailable` 并列出已探测的根。
+    """
+    global _READY, _edb, _EDB_PKG
     if _READY:
         return _edb
-    if not EDB_REPO:
-        raise DataUnavailable(
-            "未找到 DataHub 仓库：请用 EDB_REPO 指定含 data_hub 的目录，"
-            f"已尝试 {[p for p in _CANDIDATES if p]}"
-        )
-    for p in (EDB_REPO, PY_DEPS):
-        if os.path.isdir(p) and p not in sys.path:
+    for p in (AK_REPO, EDB_REPO, PY_DEPS):
+        if p and os.path.isdir(p) and p not in sys.path:
             sys.path.insert(0, p)
-    from data_hub import edb  # noqa: E402  （必须在路径注入之后导入）
-
+    try:
+        from ak_data import edb  # noqa: E402  （必须在路径注入之后导入）
+        _EDB_PKG = "ak_data.edb"
+    except ModuleNotFoundError:
+        try:
+            from data_hub import edb  # noqa: E402
+            _EDB_PKG = "data_hub.edb"
+        except ModuleNotFoundError as exc:
+            raise DataUnavailable(
+                "未找到 EDB 实现（ak_data.edb 优先，回退 data_hub.edb）："
+                f"{exc}；AK Data 根候选 {[p for p in _AK_CANDIDATES if p] or '（空）'}；"
+                f"DataHub 根候选 {[p for p in _CANDIDATES if p] or '（空）'}"
+            ) from exc
     _edb = edb
     _READY = True
     return edb

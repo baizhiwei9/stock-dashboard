@@ -17,7 +17,16 @@ WS = (_os.environ.get("DUMATE_WORKSPACE") or "").rstrip("/")
 """
 import os, sys, json
 D = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
-FSH_DIR = (WS + "/ses_gffe5f28eb4508ffeXvGpuDQNknTjQn/tech_consensus_daily")
+# feishu_push 定位：工作区根（DUMATE_WORKSPACE 启调度时指向会话目录，不能直接拼）→ 仓库内副本
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_REPO = os.path.dirname(os.path.dirname(_HERE))
+_FSH_CANDS = [
+    os.path.join(_REPO, "case", "tech_consensus_daily"),
+    os.path.join(_REPO, "case", "_lib"),
+]
+if WS:
+    _FSH_CANDS.append(WS + "/ses_gffe5f28eb4508ffeXvGpuDQNknTjQn/tech_consensus_daily")
+FSH_DIR = next((p for p in _FSH_CANDS if os.path.isdir(p)), _FSH_CANDS[0])
 sys.path.insert(0, FSH_DIR)
 import feishu_push as fp
 

@@ -12,6 +12,7 @@ import os, sys, json
 import numpy as np, pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import D, load_days, pct_rank, run_len
+from tasks._shared.csv_cache import invalidate
 
 days = [int(d) for d in load_days()]
 LAST = days[-1]
@@ -46,7 +47,13 @@ L = tot.loc[LAST]
 net_repay = -netbuy   # 净偿还额（正=偿还）
 
 # ---------------- 个股 / 行业 面板 ----------------
-md = read_csv_cached(os.path.join(D, "margin_detail.csv")); md["trade_date"] = md.trade_date.astype(int)
+md = read_csv_cached(os.path.join(D, "margin_detail.csv"))
+if "rzye" not in md.columns:                      # 旧缓存可能被 usecols 子集读取写坏
+    invalidate(os.path.join(D, "margin_detail.csv"))
+    md = read_csv_cached(os.path.join(D, "margin_detail.csv"))
+md["trade_date"] = pd.to_numeric(md["trade_date"], errors="coerce")
+md = md[md.trade_date.notna()]                    # 旧合并结果可能残留无交易日空行
+md["trade_date"] = md["trade_date"].astype(int)
 sb = read_csv_cached(os.path.join(D, "stock_basic.csv")); nmap = dict(zip(sb.ts_code, sb.name))
 im = read_csv_cached(os.path.join(D, "industry_map.csv")); imap = dict(zip(im.ts_code, im.l1_name))
 rz = md.pivot_table(index="trade_date", columns="ts_code", values="rzye").sort_index()
