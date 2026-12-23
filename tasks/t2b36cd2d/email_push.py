@@ -28,6 +28,7 @@ CLI:
                        [--image chart.png ...] [--dry-run]
 """
 import argparse
+import json
 import mimetypes
 import os
 import shutil
@@ -43,9 +44,22 @@ from email.mime.text import MIMEText
 from email.utils import formataddr
 from html import escape
 
-MACRO_DIR = os.environ.get("MACRO_DIR") or (WS + "/macro_monthly_report")
-if MACRO_DIR not in sys.path:
+MACRO_DIR = os.environ.get("MACRO_DIR") or ""
+if not (MACRO_DIR and os.path.isfile(os.path.join(MACRO_DIR, "config.py"))):
+    # DUMATE_WORKSPACE 启调度时指向会话目录，不能直接拼；先找仓库内 case/macro_monthly
+    _repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    MACRO_DIR = next((p for p in (os.path.join(_repo, "case", "macro_monthly"),
+                                  (WS + "/macro_monthly_report" if WS else ""))
+                      if p and os.path.isfile(os.path.join(p, "config.py"))), "")
+if MACRO_DIR and MACRO_DIR not in sys.path:
     sys.path.insert(0, MACRO_DIR)
+# 进程内可能已导入过同名 config（仓库根/其他 case 的 config），会把这里的解析 결과顶掉，
+# 表现为 ImportError: cannot import name 'DWS_CLI' from 'config' (unknown location)
+_prev = sys.modules.get("config")
+if _prev is not None:
+    _pf = os.path.dirname(os.path.abspath(getattr(_prev, "__file__", "") or "/"))
+    if not (MACRO_DIR and _pf == os.path.abspath(MACRO_DIR)):
+        sys.modules.pop("config", None)
 
 from config import (DWS_CLI, EMAIL_FROM, EMAIL_HOST, EMAIL_PORT, EMAIL_TO,
                     EMAIL_USER, get_auth_code)  # noqa: E402
@@ -152,7 +166,14 @@ def send_via_dws(subject, text_body, staged=None):
             cmd += ["--inline-attachment", path]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
         out = proc.stdout.strip()
-        if '"success": "true"' in out or '"success":"true"' in out:
+        # dws --format json 的 success 有时是布尔 true、有时是字符串 "true"。只匹配字面量
+        # '"success": "true"' 会把布尔输出误判为失败并重试（2026-12-23 带图邮件被发重两次）。
+        ok = False
+        try:
+            ok = json.loads(out).get("success") in (True, "true")
+        except Exception:
+            ok = '"success": "true"' in out or '"success":"true"' in out
+        if ok:
             print(f"[邮件] dws 主通道发送成功 -> {EMAIL_TO}（内联图 {len(staged or [])} 张）")
             return True
         print(f"[邮件] dws 返回异常: {(proc.stderr or out)[:200]}")

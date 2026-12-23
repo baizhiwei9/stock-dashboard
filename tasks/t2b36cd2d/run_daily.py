@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 try:
-    from tasks._shared.csv_cache import read_csv_cached
+    from tasks._shared.csv_cache import read_csv_cached, invalidate
 except ImportError:
     import sys as _sys, pathlib as _pl
     _sys.path.insert(0, str(_pl.Path(__file__).resolve().parents[2]))
-    from tasks._shared.csv_cache import read_csv_cached
+    from tasks._shared.csv_cache import read_csv_cached, invalidate
 """市场融资风险扫描日报 · 每日执行链路
 
 链路（单次同步执行，按日/按文件断点续跑）：
@@ -35,6 +35,7 @@ except ImportError:
 开关：--send / --dry-run / --force / --no-feishu / --no-email / --skip-macd / --skip-series / --date YYYYMMDD / --skip-fetch
 """
 import argparse
+import fcntl
 import json
 import os
 import shutil
@@ -196,6 +197,7 @@ def fetch_days(days, api, keep, sub, validate=None, fetch=None):
         raise ValueError(f"{api}：未指定 DataHub 取数函数")
     empty = jload(os.path.join(D, "empty_days.json"), {}) or {}
     ddir = os.path.join(D, sub)
+    os.makedirs(ddir, exist_ok=True)      # 新机/清空 data/ 后首次运行也得有落盘目录
     have = set(os.path.splitext(x)[0] for x in os.listdir(ddir))
     # 剔除历史遗留的「不完整缓存」（如仅含上交所的一天），避免后续永远跳过重取
     if validate:
@@ -259,14 +261,25 @@ def merge_days(days):
         files = [os.path.join(D, prefix, str(d) + ".csv") for d in days
                  if os.path.exists(os.path.join(D, prefix, str(d) + ".csv"))]
         p = os.path.join(D, main)
-        if os.path.exists(p):                      # 已是最新（天数与末日一致）则免重合并
-            head = read_csv_cached(p, usecols=["trade_date"])
-            if head.trade_date.nunique() == len(files) and int(head.trade_date.max()) == days[-1]:
+        if os.path.exists(p):                      # 已是最新（天数与末日一致、且无缺键行）则免重合并
+            # 直读不用缓存：缓存 key 只按路径，带 usecols 读会把只剩 trade_date 的帧
+            # 灌进缓存，后续全量读即丢列（margin_module 的 pivot 因缺 rzye 报错）
+            head = pd.read_csv(p, usecols=["trade_date"])
+            if (head.trade_date.notna().all()
+                    and head.trade_date.nunique() == len(files)
+                    and int(head.trade_date.max()) == days[-1]):
                 log(f"{main} 已最新（{len(files)} 天），免重合并")
                 continue
         df = pd.concat([read_csv_cached(x) for x in files], ignore_index=True)
+        # 逐日文件正常但合并后出现过缺键行（并发写/旧残留），先丢无 trade_date 的行再入库
+        n0 = len(df)
+        df = df.dropna(subset=["ts_code", "trade_date"])
+        if len(df) != n0:
+            log(f"{main}：丢弃 {n0 - len(df)} 行缺键（ts_code/trade_date 为空）")
         df = df.drop_duplicates(subset=["ts_code", "trade_date"], keep="last")
+        df["trade_date"] = df["trade_date"].astype("int64")
         df.to_csv(p, index=False)
+        invalidate(p)          # CSV 已重写：删掉旧缓存副本，否则 24h TTL 内下游仍读旧帧
         log(f"{main} 合并：{len(df)} 行 / {df.trade_date.nunique()} 天")
 
 
@@ -558,39 +571,53 @@ def main():
     lp = os.path.join(D, "last_report.json")
     _prev0 = jload(lp, {}) or {}
     _pushed0 = _prev0.get("pushed") or {}
+    _sent0 = {x.get("name"): bool(x.get("feishu_sent"))
+              for x in (_prev0.get("reports") or [])}
     _need = ([NAME_MARGIN] if a.only == "margin"
              else [NAME_OTHER] if a.only == "other"
              else [NAME_MARGIN, NAME_OTHER])
     if a.only == "all":
-        _done = (_prev0.get("base_date") == str(base))
+        _done = (_prev0.get("base_date") == str(base)
+                 and all(_sent0.get(nm) for nm in _need))
     else:
-        _done = all(_pushed0.get(nm) == str(base) for nm in _need)
+        # 「推送过」必须是真投递成功：只记标记不校验收件，会把失败写死成已推送，
+        # 后续同基准日全被跳过（2026-12-23 09:28 飞书失败却记 pushed，09:33 直接跳过）。
+        _done = all(_pushed0.get(nm) == str(base) and _sent0.get(nm) for nm in _need)
     if not a.force and not a.dry_run and _done:
         _lbl = "全部报告" if a.only == "all" else _need[0]
         log(f"基准日 {pstr(base)} 的{_lbl}已生成并推送过，跳过（--force 可覆盖）")
         sys.exit(0)
 
-    # 3) 逐日明细
-    if not a.skip_fetch:
-        hist = [d for d in open_days if int(START) <= d <= base]
-        fetch_days(hist, "margin_detail", MD_KEEP, "md", validate=_md_ok, fetch=dh.margin_detail_day)
-        fetch_days(hist, "daily_basic", DB_KEEP, "db", fetch=dh.daily_basic_day)
-    have_md = set(os.path.splitext(x)[0] for x in os.listdir(os.path.join(D, "md")))
-    have_db = set(os.path.splitext(x)[0] for x in os.listdir(os.path.join(D, "db")))
-    days = [d for d in open_days if int(START) <= d <= base
-            and str(d) in have_md and str(d) in have_db]
-    miss = [d for d in open_days if int(START) <= d <= base
-            and not (str(d) in have_md and str(d) in have_db)]
-    if miss:
-        log(f"!! {len(miss)} 个交易日缺少明细数据，已从交易日序列剔除：{pstr(miss[-1])} 等")
-    jdump([str(d) for d in days], os.path.join(D, "trade_days.json"))
-    log(f"trade_days：{len(days)} 天 {pstr(days[0])}~{pstr(days[-1])}")
-    if not a.skip_fetch:
-        merge_days(days)
-        refresh_index(base)
-        refresh_etf(base)
-        refresh_limit([d for d in open_days if int(START) <= d <= base])
-        refresh_static()
+    # 3) 逐日明细（数据准备串行化：两条 --only 进程并发时，只让先到的做一次取数与合并，
+    #    后到的等它做完再算，避开同时 to_csv 同一文件写半截）
+    _prep_lf = open(os.path.join(D, ".prep.lock"), "w")
+    fcntl.flock(_prep_lf, fcntl.LOCK_EX)
+    try:
+        if not a.skip_fetch:
+            hist = [d for d in open_days if int(START) <= d <= base]
+            fetch_days(hist, "margin_detail", MD_KEEP, "md", validate=_md_ok, fetch=dh.margin_detail_day)
+            fetch_days(hist, "daily_basic", DB_KEEP, "db", fetch=dh.daily_basic_day)
+        for _sub in ("md", "db"):
+            os.makedirs(os.path.join(D, _sub), exist_ok=True)
+        have_md = set(os.path.splitext(x)[0] for x in os.listdir(os.path.join(D, "md")))
+        have_db = set(os.path.splitext(x)[0] for x in os.listdir(os.path.join(D, "db")))
+        days = [d for d in open_days if int(START) <= d <= base
+                and str(d) in have_md and str(d) in have_db]
+        miss = [d for d in open_days if int(START) <= d <= base
+                and not (str(d) in have_md and str(d) in have_db)]
+        if miss:
+            log(f"!! {len(miss)} 个交易日缺少明细数据，已从交易日序列剔除：{pstr(miss[-1])} 等")
+        jdump([str(d) for d in days], os.path.join(D, "trade_days.json"))
+        log(f"trade_days：{len(days)} 天 {pstr(days[0])}~{pstr(days[-1])}")
+        if not a.skip_fetch:
+            merge_days(days)
+            refresh_index(base)
+            refresh_etf(base)
+            refresh_limit([d for d in open_days if int(START) <= d <= base])
+            refresh_static()
+    finally:
+        fcntl.flock(_prep_lf, fcntl.LOCK_UN)
+        _prep_lf.close()
 
     # 7) 计算
     for s in ("margin_module.py", "breadth.py", "ind_div.py"):
@@ -615,6 +642,9 @@ def main():
            "note": (f"报告期 {pstr(rp)} 两融数据未更新，基准日回退 {fb} 步至 {pstr(base)}"
                     if fb else "报告期与基准日一致")},
           os.path.join(D, "run_meta.json"))
+    # 图表：两份报告各自一张（邮件内联 + 报告正文引用）；失败不影响其余链路
+    if not run_script("make_charts.py", timeout=600):
+        log("!! 图表生成失败：本次报告/邮件可能无图")
     if not run_script("build_report.py"):
         sys.exit(3)
     # 报告已拆为两份：各自一套卡片 / 红标 / 邮件 / 正文文件，独立投递
@@ -628,6 +658,20 @@ def main():
          "subj_file": "email_subject_other.txt", "body_file": "email_body_other.txt",
          "md": os.path.join(WORK, f"{REPORT_NAME}_资金流与宽度_{base}.md")},
     ]
+    # 把图表接进报告正文（报告放同目录，md 里用文件名引用）
+    _charts = jload(os.path.join(D, "chart_paths.json"), {}) or {}
+    for r_ in reports:
+        _key = "margin" if r_["name"] == NAME_MARGIN else "other"
+        _src = _charts.get(_key)
+        r_["image"] = None
+        if _src and os.path.exists(_src):
+            _dst = os.path.join(WORK, f"{REPORT_NAME}_{_key}_图_{base}.png")
+            shutil.copyfile(_src, _dst)
+            with open(r_["md"], "a", encoding="utf-8") as _fh:
+                _fh.write(f"\n\n![{r_['name']} 图]({os.path.basename(_dst)})\n")
+            r_["image"] = _dst
+        else:
+            log(f"!! 报告[{r_['name']}] 无图：chart_paths.json 缺 {_key} 或文件不存在")
     for r_ in reports:
         log(f"报告[{r_['name']}] {os.path.basename(r_['md'])}｜"
             f"红标 {r_['flags'].get('count', 0)} 项 → {r_['flags'].get('severity', '无')}")
@@ -663,12 +707,11 @@ def main():
             if not a.no_email and cnt >= 1:
                 subj = open(os.path.join(D, r_["subj_file"]), encoding="utf-8").read().strip()
                 img_args = []
-                if _mail_chart and os.path.exists(_mail_chart):
-                    img_args = ["--image", _mail_chart]
-                elif _mail_chart:
-                    log(f"!! 邮件[{nm}] 未带图：合并大图不存在 {_mail_chart}（邮件仍发纯文本）")
+                _img = r_.get("image") or _mail_chart
+                if _img and os.path.exists(_img):
+                    img_args = ["--image", _img]
                 else:
-                    log(f"!! 邮件[{nm}] 未带图：data/macd_module.json 无 combined_report_png（MACD 链路降级）")
+                    log(f"!! 邮件[{nm}] 未带图：无可用图（chart_paths / macd 合并图均无）")
                 r = subprocess.run([sys.executable, os.path.join(HERE, "email_push.py"),
                                     "--subject", subj, "--body-file", os.path.join(D, r_["body_file"])]
                                    + img_args,
@@ -694,7 +737,12 @@ def main():
         _out_reports = []
         for r_ in reports:
             if _keep(r_):
-                _pushed[r_["name"]] = str(base)
+                _sent_ok = bool((res.get(r_["name"]) or {}).get("feishu_sent"))
+                if _sent_ok:
+                    _pushed[r_["name"]] = str(base)
+                else:
+                    # 没投递成功就不留标记，下一次运行会重试（不再被「已推送」误挡）
+                    _pushed.pop(r_["name"], None)
                 _out_reports.append({
                     "name": r_["name"], "report_md": r_["md"], "cards_file": r_["cards"],
                     "red_count": r_["flags"].get("count", 0),
