@@ -208,7 +208,7 @@
         ]
       },
       "cwd": "{{DATAHUB_ROOT}}",
-      "cmd": "PYTHONPATH={{DATAHUB_ROOT}} /usr/bin/python3 -m data_hub.tech.health_run --name \"任务标签告警兜底\" --timeout 300 -- bash -c 'LARKSUITE_CLI_CONFIG_DIR={{FEISHU_CLI_DIR}} python3 -u -m data_hub.tech.notify --channel email --to {{ALERT_EMAIL}} --level alert --days 7 --title 任务结论标签汇总 --subject-prefix 【任务标签·严重】'",
+      "cmd": "PYTHONPATH={{DATAHUB_ROOT}} /usr/bin/python3 -m data_hub.tech.health_run --name \"任务标签告警兜底\" --timeout 300 -- /usr/bin/python3 {{REPO_ROOT}}/scripts/task_tags_alert_fallback.py --days 7",
       "timeout": 300,
       "enabled": false,
       "depends": [
