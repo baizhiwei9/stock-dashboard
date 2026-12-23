@@ -64,6 +64,22 @@ def last_date(dom):
     return r[0] if r and r[0] else "—"
 
 
+def sfd_rows():
+    """结构因子宽表（struct_factor_daily，一天一行、Abs/Rel 为字段）。
+
+    2026-12-23 起结构因子脚本改存宽表：date 主键，abs_factor / rel_pct 各占一个字段，
+    每天只写 1 行（不再把 120 天序列当 (date,entity,metric) 三元组全量重写）。
+    旧库还没建这张表时返回 []，调用方回退到 facts 表口径。
+    """
+    try:
+        return C.execute(
+            "SELECT date,entity,close,abs_factor,abs_band,rel_pct,rel_band,"
+            "interval,odds,win_rate,price_pct,key_signal "
+            "FROM struct_factor_daily ORDER BY date, entity").fetchall()
+    except sqlite3.OperationalError:
+        return []
+
+
 def pick(dom, ent, cands):
     """cands=[(metric, mult)]，跨 metric 取日期最新的一条，返回 (date, value)"""
     best = None
@@ -281,67 +297,115 @@ def build_index():
                           rows, numcols=(1, 2, 3, 4)),
                     "中证500 的结构风险在多数日报中标注 N/A（该指数 CFC/结构数据未覆盖）。"))
 
-    # 结构因子（2026-12-03 起脚本直写 facts.db，不再落 md，栏目改从库里读）
-    sd = last_date("struct_factor")
-    _ab = last_num("struct_factor", "中证全A", "AbsFactor")
-    _rl = last_num("struct_factor", "中证全A", "RelFactor")
-    if _ab is not None or _rl is not None:
-        kp.append(kpi("结构因子 AbsFactor", fnum(_ab, 2, True) + "σ",
-                      "上穿零轴 = 场外资金回流拐点",
-                      "c-red" if (_ab or 0) > 0 else "c-green"))
-        kp.append(kpi("结构因子 RelFactor", fnum(_rl, 2, True) + "σ",
-                      "< 0 资金流入 / > 0 挤出",
-                      "c-green" if (_rl or 0) < 0 else "c-red"))
-        kp.append(kpi("当前区间", last_txt("struct_factor", "中证全A", "区间") or "—",
-                      "赔率 %s · 胜率 %s" % (last_txt("struct_factor", "中证全A", "赔率信号") or "—",
-                                          last_txt("struct_factor", "中证全A", "胜率信号") or "—"), ""))
+    # 结构因子（2026-12-23 起改读宽表 struct_factor_daily：一天一行，Abs/Rel 是字段；
+    # 表不存在或为空时回退旧 facts 表口径，让两边部署先后都能跑）
+    sfd = sfd_rows()
+    sd = sfd[-1][0] if sfd else last_date("struct_factor")
+    if sfd:
+        _last = sfd[-1]          # date,entity,close,abs,abs_band,rel_pct,rel_band,
+                                 # interval,odds,win,price_pct,key_signal
+        _ab, _abband, _rl, _rlband = _last[3], _last[4], _last[5], _last[6]
+        if _ab is not None or _rl is not None:
+            kp.append(kpi("结构因子 AbsFactor", fnum(_ab, 2, True) + "σ",
+                          _abband or "上穿零轴 = 场外资金回流拐点",
+                          "c-red" if (_ab or 0) > 0 else "c-green"))
+            kp.append(kpi("结构因子 RelFactor",
+                          ("%.1f%%" % (_rl * 100)) if _rl is not None else "—",
+                          "%s（滚动分位：>50%% 挤出 / <50%% 流入）" % (_rlband or ""),
+                          "c-green" if (_rl or 0) < 0.5 else "c-red"))
+            kp.append(kpi("当前区间", _last[7] or "—",
+                          "赔率 %s · 胜率 %s" % (_last[8] or "—", _last[9] or "—"), ""))
 
-    # 趋势图：每天一条，直接读库
-    lb, ss = merge([("AbsFactor（绝对值）", "#58a6ff", ser("struct_factor", "中证全A", "AbsFactor")),
-                    ("RelFactor（相对值）", "#f85149", ser("struct_factor", "中证全A", "RelFactor"))],
-                   last_n=120)
-    if lb:
-        chart("c-struct-trend", "结构因子趋势（中证全A）", lb, ss, 250, "sign2",
-              legend="l-c-struct-trend", zero=True)
-        ch.append(block("结构因子趋势 · 中证全A（%s）" % sd,
-                        '<div class="chart" id="c-struct-trend"></div>'
-                        '<div class="legend" id="l-c-struct-trend"></div>',
-                        "AbsFactor 上穿零轴 = 场外资金回归拐点；RelFactor < 0 资金流入，> 0 资金挤出。"
-                        "每日一条，由结构因子脚本直写数据库累积。"))
-    lb2, ss2 = merge([("中证全A 收盘", "#8b949e", ser("struct_factor", "中证全A", "收盘价"))], last_n=120)
-    if lb2:
-        chart("c-struct-px", "中证全A 收盘价（对照）", lb2, ss2, 200, "f0", legend="l-c-struct-px")
-        ch.append(block("中证全A 收盘价（结构因子对照）",
-                        '<div class="chart" id="c-struct-px"></div>'
-                        '<div class="legend" id="l-c-struct-px"></div>',
-                        "同一取数窗口，方便把因子拐点对上价格位置。"))
-
-    rows = []
-    # 只展示「最新日期」有数据的实体：旧版 md 留下的 5 个宽基停在 2026-11-13，
-    # 一并显示会把 20 天前的数当最新。
-    for n in ["中证全A", "中证全指"] + list(IDX_ORDER):
-        dn = C.execute("SELECT MAX(date) FROM facts WHERE domain='struct_factor' AND entity=? "
-                       "AND metric IN ('AbsFactor','RelFactor')", (n,)).fetchone()[0]
-        if not dn or dn != sd:
-            continue
-        ab = last_num("struct_factor", n, "AbsFactor")
-        rl = last_num("struct_factor", n, "RelFactor")
-        if ab is None and rl is None:
-            continue
-        rows.append([n,
-                     colored(fnum(ab, 2, True) + "σ", cls_of(ab)),
-                     colored(fnum(rl, 2, True) + "σ", cls_of(rl)),
-                     fnum(last_num("struct_factor", n, "价格分位_pct"), 1) + "%",
-                     esc(last_txt("struct_factor", n, "区间") or "—"),
-                     esc(last_txt("struct_factor", n, "赔率信号") or "—"),
-                     esc(last_txt("struct_factor", n, "胜率信号") or "—")])
-    if rows:
+        abs_ser = [(r[0], r[3]) for r in sfd if r[1] == "中证全A" and r[3] is not None]
+        rel_ser = [(r[0], r[5] * 100.0) for r in sfd if r[1] == "中证全A" and r[5] is not None]
+        close_ser = [(r[0], r[2]) for r in sfd if r[1] == "中证全A" and r[2] is not None]
+        key = _last[11] or ""
+        rows = []
+        latest = {r[1]: r for r in sfd}          # 按 date 排序，后者覆盖前者，即最新
+        for n in ["中证全A", "中证全指"] + list(IDX_ORDER):
+            r = latest.get(n)
+            if not r or r[0] != sd:
+                continue
+            ab, rl, pct = r[3], r[5], r[10]
+            if ab is None and rl is None:
+                continue
+            rows.append([n,
+                         colored(fnum(ab, 2, True) + "σ", cls_of(ab)),
+                         colored(("%.1f%%" % (rl * 100)) if rl is not None else "—",
+                                 "c-green" if (rl or 0) < 0.5 else "c-red"),
+                         (fnum(pct, 1) + "%") if pct is not None else "—",
+                         esc(r[7] or "—"), esc(r[8] or "—"), esc(r[9] or "—")])
+    else:
+        # —— 旧口径回退（facts 表 EAV）：旧部署机还没切宽表时保证看板不断图
+        _ab = last_num("struct_factor", "中证全A", "AbsFactor")
+        _rl = last_num("struct_factor", "中证全A", "RelFactor")
+        if _ab is not None or _rl is not None:
+            kp.append(kpi("结构因子 AbsFactor", fnum(_ab, 2, True) + "σ",
+                          "上穿零轴 = 场外资金回流拐点",
+                          "c-red" if (_ab or 0) > 0 else "c-green"))
+            kp.append(kpi("结构因子 RelFactor",
+                          ("%.1f%%" % (_rl * 100)) if _rl is not None else "—",
+                          "滚动分位：>50% 挤出 / <50% 流入",
+                          "c-green" if (_rl or 0) < 0.5 else "c-red"))
+            kp.append(kpi("当前区间", last_txt("struct_factor", "中证全A", "区间") or "—",
+                          "赔率 %s · 胜率 %s" % (last_txt("struct_factor", "中证全A", "赔率信号") or "—",
+                                              last_txt("struct_factor", "中证全A", "胜率信号") or "—"), ""))
+        abs_ser = ser("struct_factor", "中证全A", "AbsFactor")
+        rel_ser = [(d, v * 100.0) for d, v in ser("struct_factor", "中证全A", "RelFactor")]
+        close_ser = ser("struct_factor", "中证全A", "收盘价")
         key = last_txt("struct_factor", "综合", "关键信号") or ""
+        rows = []
+        for n in ["中证全A", "中证全指"] + list(IDX_ORDER):
+            dn = C.execute("SELECT MAX(date) FROM facts WHERE domain='struct_factor' AND entity=? "
+                           "AND metric IN ('AbsFactor','RelFactor')", (n,)).fetchone()[0]
+            if not dn or dn != sd:
+                continue
+            ab = last_num("struct_factor", n, "AbsFactor")
+            rl = last_num("struct_factor", n, "RelFactor")
+            if ab is None and rl is None:
+                continue
+            rows.append([n,
+                         colored(fnum(ab, 2, True) + "σ", cls_of(ab)),
+                         colored(("%.1f%%" % (rl * 100)) if rl is not None else "—",
+                                 "c-green" if (rl or 0) < 0.5 else "c-red"),
+                         fnum(last_num("struct_factor", n, "价格分位_pct"), 1) + "%",
+                         esc(last_txt("struct_factor", n, "区间") or "—"),
+                         esc(last_txt("struct_factor", n, "赔率信号") or "—"),
+                         esc(last_txt("struct_factor", n, "胜率信号") or "—")])
+
+    if abs_ser:
+        lb, ss = merge([("AbsFactor（绝对值，σ）", "#58a6ff", abs_ser)], last_n=120)
+        if lb:
+            chart("c-struct-trend", "结构因子 AbsFactor（中证全A）", lb, ss, 250, "sign2",
+                  legend="l-c-struct-trend", zero=True)
+            ch.append(block("结构因子 AbsFactor · 中证全A（%s）" % sd,
+                            '<div class="chart" id="c-struct-trend"></div>'
+                            '<div class="legend" id="l-c-struct-trend"></div>',
+                            "AbsFactor 是滚动 z-score（σ），上穿零轴 = 场外资金回归拐点。每日一行，直写 struct_factor_daily。"))
+    if rel_ser:
+        lb, ss = merge([("RelFactor（相对值，滚动分位 %）", "#f85149", rel_ser)], last_n=120)
+        if lb:
+            chart("c-struct-rel", "结构因子 RelFactor（中证全A）", lb, ss, 220, "f0",
+                  legend="l-c-struct-rel")
+            ch.append(block("结构因子 RelFactor（相对值 · 滚动分位）· %s" % sd,
+                            '<div class="chart" id="c-struct-rel"></div>'
+                            '<div class="legend" id="l-c-struct-rel"></div>',
+                            "相对值是斜率累计的 120 日滚动百分位：50% 以上=资金挤出，50% 以下=资金流入，接近 100% 为挤出极值。"))
+    if close_ser:
+        lb, ss = merge([("中证全A 收盘", "#8b949e", close_ser)], last_n=120)
+        if lb:
+            chart("c-struct-px", "中证全A 收盘价（对照）", lb, ss, 200, "f0", legend="l-c-struct-px")
+            ch.append(block("中证全A 收盘价（结构因子对照）",
+                            '<div class="chart" id="c-struct-px"></div>'
+                            '<div class="legend" id="l-c-struct-px"></div>',
+                            "同一取数窗口，方便把因子拐点对上价格位置。"))
+
+    if rows:
         tb.append(block("结构因子（AbsFactor / RelFactor）· %s" % sd,
-                        table("RelFactor < 0 = 资金流入，> 0 = 资金流出/挤出",
-                              ["指数", "AbsFactor", "RelFactor", "价格分位", "区间", "赔率", "胜率"],
+                        table("RelFactor 为滚动分位：<50% = 资金流入，>50% = 资金挤出",
+                              ["指数", "AbsFactor(σ)", "RelFactor(分位)", "价格分位", "区间", "赔率", "胜率"],
                               rows, numcols=(1, 2, 3)) + ('<p class="note">关键信号：%s</p>' % esc(key) if key else ""),
-                        "数据由结构因子脚本每日直写 facts.db（domain=struct_factor），不再经 md 中转。"))
+                        "数据由结构因子脚本每日直写 facts.db（宽表 struct_factor_daily，一天一行），不再经 md 中转。"))
 
     # 风险 / 机会信号
     rd_ = last_date("signal")
