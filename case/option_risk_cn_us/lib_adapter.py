@@ -73,9 +73,9 @@ _LIB_PATHS = []
 for _b in _BASE_CANDS:
     if not _b or not os.path.isdir(_b) or _b in _LIB_PATHS:
         continue
-    # 原机上期权计算库在 projects/options_utility；云盘版统一放在 <repo>/options
-    # 同时把 <repo> 本身加入，`import data_hub` 才能解析。
-    for _sub in ("projects/options_utility", "options", ""):
+    # 迁移前在 projects/options_utility 或 <repo>/options；当前也兼容
+    # <repo>/options_utility。同时把 <repo> 本身加入，`import data_hub` 才能解析。
+    for _sub in ("projects/options_utility", "options", "options_utility", ""):
         _p = os.path.join(_b, _sub) if _sub else _b
         if os.path.isdir(_p) and _p not in _LIB_PATHS:
             _LIB_PATHS.append(_p)
@@ -83,20 +83,24 @@ for _b in _BASE_CANDS:
         _p = os.path.join(_b, _sub)
         if os.path.isdir(_p) and _p not in _LIB_PATHS:
             _LIB_PATHS.append(_p)
+_OPTION_ROOTS = []
 for _p in _LIB_PATHS:
     # 2026-11-30：期权库根同时含 calc/ 与 alert/ 两个包。``case/_lib`` 里有个同名
     # ``alert.py`` 模块，若把它排在前面，``from alert.trigger import trigger`` 会解析到
     # 那个单文件模块并报「'alert' is not a package」。期权库根必须**前置**，即使它
     # 已由 PYTHONPATH 出现在 sys.path 里，也要提到最前覆盖 ``alert.py``。
     if os.path.isdir(os.path.join(_p, "alert")) and os.path.isdir(os.path.join(_p, "calc")):
-        try:
-            sys.path.remove(_p)
-        except ValueError:
-            pass
-        sys.path.insert(0, _p)
+        if _p not in _OPTION_ROOTS:
+            _OPTION_ROOTS.append(_p)
     elif _p not in sys.path:
-        # 其余第三方库只做补充，追加到末尾：链路自身的模块必须优先解析。
+        # 其余第三方库只做补充：链路自身的模块必须优先解析。
         sys.path.append(_p)
+# _LIB_PATHS 按优先级排序，而逐项 insert(0) 会让靠后的候选反超；倒序插入
+# 才能保证统一口径解析出的当前期权库优先于末尾的云盘旧副本。
+for _p in reversed(_OPTION_ROOTS):
+    if _p in sys.path:
+        sys.path.remove(_p)
+    sys.path.insert(0, _p)
 
 # ---------------- DataHub（取数） ----------------
 import data_hub as dh  # noqa: E402
@@ -276,5 +280,5 @@ def futures_basic():
 # macro_monthly_report/config.py（DWS_CLI / EMAIL_* / get_auth_code）重名。
 # 库导入完成后把该模块从 sys.modules 摘掉，避免后续通知/邮件模块解析到错误实现。
 _cfg = sys.modules.get("config")
-if _cfg is not None and "/projects/options_utility/" in str(getattr(_cfg, "__file__", "")):
+if _cfg is not None and "/options_utility/" in str(getattr(_cfg, "__file__", "")):
     del sys.modules["config"]
