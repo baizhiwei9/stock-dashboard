@@ -642,6 +642,9 @@ def main():
            "note": (f"报告期 {pstr(rp)} 两融数据未更新，基准日回退 {fb} 步至 {pstr(base)}"
                     if fb else "报告期与基准日一致")},
           os.path.join(D, "run_meta.json"))
+    # 图表：两份报告各自一张（邮件内联 + 报告正文引用）；失败不影响其余链路
+    if not run_script("make_charts.py", timeout=600):
+        log("!! 图表生成失败：本次报告/邮件可能无图")
     if not run_script("build_report.py"):
         sys.exit(3)
     # 报告已拆为两份：各自一套卡片 / 红标 / 邮件 / 正文文件，独立投递
@@ -655,6 +658,20 @@ def main():
          "subj_file": "email_subject_other.txt", "body_file": "email_body_other.txt",
          "md": os.path.join(WORK, f"{REPORT_NAME}_资金流与宽度_{base}.md")},
     ]
+    # 把图表接进报告正文（报告放同目录，md 里用文件名引用）
+    _charts = jload(os.path.join(D, "chart_paths.json"), {}) or {}
+    for r_ in reports:
+        _key = "margin" if r_["name"] == NAME_MARGIN else "other"
+        _src = _charts.get(_key)
+        r_["image"] = None
+        if _src and os.path.exists(_src):
+            _dst = os.path.join(WORK, f"{REPORT_NAME}_{_key}_图_{base}.png")
+            shutil.copyfile(_src, _dst)
+            with open(r_["md"], "a", encoding="utf-8") as _fh:
+                _fh.write(f"\n\n![{r_['name']} 图]({os.path.basename(_dst)})\n")
+            r_["image"] = _dst
+        else:
+            log(f"!! 报告[{r_['name']}] 无图：chart_paths.json 缺 {_key} 或文件不存在")
     for r_ in reports:
         log(f"报告[{r_['name']}] {os.path.basename(r_['md'])}｜"
             f"红标 {r_['flags'].get('count', 0)} 项 → {r_['flags'].get('severity', '无')}")
@@ -690,12 +707,11 @@ def main():
             if not a.no_email and cnt >= 1:
                 subj = open(os.path.join(D, r_["subj_file"]), encoding="utf-8").read().strip()
                 img_args = []
-                if _mail_chart and os.path.exists(_mail_chart):
-                    img_args = ["--image", _mail_chart]
-                elif _mail_chart:
-                    log(f"!! 邮件[{nm}] 未带图：合并大图不存在 {_mail_chart}（邮件仍发纯文本）")
+                _img = r_.get("image") or _mail_chart
+                if _img and os.path.exists(_img):
+                    img_args = ["--image", _img]
                 else:
-                    log(f"!! 邮件[{nm}] 未带图：data/macd_module.json 无 combined_report_png（MACD 链路降级）")
+                    log(f"!! 邮件[{nm}] 未带图：无可用图（chart_paths / macd 合并图均无）")
                 r = subprocess.run([sys.executable, os.path.join(HERE, "email_push.py"),
                                     "--subject", subj, "--body-file", os.path.join(D, r_["body_file"])]
                                    + img_args,

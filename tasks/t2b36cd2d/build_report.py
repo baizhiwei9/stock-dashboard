@@ -944,7 +944,19 @@ def _plain(md: str) -> str:
     for ln in md.splitlines():
         ln = _re.sub(r"^#{1,6}\s*", "", ln).replace("**", "")
         out.append(ln.rstrip())
-    return "\n".join(out).strip()
+    # 换行处理：列表项/正文行之间不插空行（md 块之间自带的 \n\n 会变成“每行一空行”），
+    # 连续空行压成一空行。
+    res = []
+    for ln in out:
+        if not ln.strip():
+            if res and res[-1] != "":
+                res.append("")
+            continue
+        if res and res[-1] == "" and res[-2:-1] and res[-2].lstrip().startswith(("-", "•")) \
+                and ln.lstrip().startswith(("-", "•")):
+            res.pop()                      # 相邻两条 bullet 之间的空行去掉
+        res.append(ln)
+    return "\n".join(res).strip()
 
 
 bodyA = [

@@ -111,7 +111,9 @@ def main(argv=None):
         if st.get("base_date"):
             bases.append(st["base_date"])
         for r in (st.get("reports") or []):
-            if r.get("name") in NAMES.values() and r not in reports:
+            if r.get("name") in NAMES.values():
+                # 同名报告只留最新一条（两腿状态文件里可能各带一份旧记录）
+                reports = [x for x in reports if x.get("name") != r.get("name")]
                 reports.append(r)
         tails += _tail_file(out_files[only], 3)
 

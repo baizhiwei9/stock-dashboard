@@ -28,6 +28,7 @@ CLI:
                        [--image chart.png ...] [--dry-run]
 """
 import argparse
+import json
 import mimetypes
 import os
 import shutil
@@ -165,7 +166,14 @@ def send_via_dws(subject, text_body, staged=None):
             cmd += ["--inline-attachment", path]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
         out = proc.stdout.strip()
-        if '"success": "true"' in out or '"success":"true"' in out:
+        # dws --format json 的 success 有时是布尔 true、有时是字符串 "true"。只匹配字面量
+        # '"success": "true"' 会把布尔输出误判为失败并重试（2026-12-23 带图邮件被发重两次）。
+        ok = False
+        try:
+            ok = json.loads(out).get("success") in (True, "true")
+        except Exception:
+            ok = '"success": "true"' in out or '"success":"true"' in out
+        if ok:
             print(f"[邮件] dws 主通道发送成功 -> {EMAIL_TO}（内联图 {len(staged or [])} 张）")
             return True
         print(f"[邮件] dws 返回异常: {(proc.stderr or out)[:200]}")
