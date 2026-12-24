@@ -414,7 +414,10 @@ class StockCenter(AsyncDashboard):
                 payload, machine, now = entry, self.machine, _now()
             try:
                 norm = self._normalize(payload, machine=machine, now=now)
-                written += self._write_rows(norm["rows"])
+                n = self._write_rows(norm["rows"])
+                if n <= 0:
+                    raise RuntimeError("写库返回 %s 行" % n)
+                written += n
             except Exception:                                # noqa: BLE001
                 traceback.print_exc()
                 remaining.append(entry)
