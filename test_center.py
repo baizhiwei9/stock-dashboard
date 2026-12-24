@@ -140,6 +140,18 @@ def test_ingest_write_failure_does_not_consume_quota(center, monkeypatch):
     assert _push(client, domain="faildom").status_code == 429
 
 
+def test_ingest_zero_written_does_not_consume_quota(center, monkeypatch):
+    """_write_rows 没抛异常但返回 0 行也算没落盘：转队列、不计次。"""
+    client, dash = center
+    monkeypatch.setattr(dash, "_write_rows", lambda rows: 0)
+    bad = _push(client, domain="zerodom")
+    assert bad.status_code == 200, bad.text
+    body = bad.json()
+    assert body["written"] == 0 and body["queued"] == 1
+    assert body["today_count"] == 0
+    assert body["note"].startswith("写库失败转队列")
+
+
 def test_ingest_auth_and_validation(center):
     client, _ = center
     assert _push(client, headers={}).status_code == 401

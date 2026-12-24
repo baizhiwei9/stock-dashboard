@@ -257,6 +257,8 @@ class StockCenter(AsyncDashboard):
 
         try:
             written = self._write_rows(norm["rows"])
+            if written <= 0:
+                raise RuntimeError("写库返回 %d 行" % written)
         except Exception as e:                               # noqa: BLE001
             # 写库失败不丢数据：先入队，等本机 pull.py 或下次启动重放
             try:

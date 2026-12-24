@@ -81,6 +81,19 @@ def test_failure_queues_then_next_run_flushes(stub):
     assert _outbox(ob) == []
 
 
+def test_same_day_retry_failure_still_reports_not_ok(stub):
+    """同一天已在队列里，补发仍失败时不能误报 ok=True。"""
+    fake, calls, ob = stub
+    fake.fail = True
+    r1 = F.forward("realestate_daily", ROWS)
+    assert r1["ok"] is False
+    r2 = F.forward("realestate_daily", ROWS)
+    assert r2["ok"] is False
+    assert r2["outbox"]["pending"] == 1
+    entries = _outbox(ob)
+    assert len(entries) == 1 and entries[0]["attempts"] == 2
+
+
 def test_same_day_failures_stay_single_entry(stub):
     fake, calls, ob = stub
     fake.fail = True

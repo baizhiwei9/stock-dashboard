@@ -355,6 +355,7 @@ def forward(key: str, rows: list, timeout: float = 5.0) -> dict:
             if tok and pending:
                 stats = _flush_pending(
                     pending, lambda pl: _post(pl, url, tok, srv, timeout))
+                stats.pop("_last_err", "")
                 _outbox_save(pending)
                 stats["pending"] = len(pending)
             return {"skipped": "no rows", "outbox": stats}
@@ -386,7 +387,7 @@ def forward(key: str, rows: list, timeout: float = 5.0) -> dict:
 
         _outbox_save(pending)
         stats["pending"] = len(pending)
-        if fresh_ok is False:
+        if fresh_ok is False or (not fresh and cur_key in pending):
             return {"ok": False, "error": last_err[:120], "outbox": stats}
         return {"ok": True, "rows": len((fresh or {}).get("rows") or []),
                 "resp": last_resp[:200], "outbox": stats}
