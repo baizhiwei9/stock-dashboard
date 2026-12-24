@@ -2,14 +2,20 @@ import sys
 from pathlib import Path
 import numpy as np
 import pandas as pd
+import pytest
 
 ROOT = Path(__file__).resolve().parents[0]
 LIB = ROOT / "case/_shared/chanlib"
 if str(LIB) not in sys.path:
     sys.path.insert(0, str(LIB))
 
-import chan_core as cc
-import chan_fractal as cf
+try:
+    import chan_core as cc
+    import chan_fractal as cf
+except ModuleNotFoundError as _exc:  # CI 单仓无 techAnly-summary，仅在本地/运行时跑因果回归
+    if _exc.name == "chanlun":
+        pytest.skip("需要 techAnly-summary（设置 TECH_WS）", allow_module_level=True)
+    raise
 
 
 def _df(seed=1, n=500):
