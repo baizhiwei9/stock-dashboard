@@ -111,6 +111,35 @@ def test_ingest_daily_quota_and_intraday_exempt(center):
         assert got.json()["daily_limit"] is None
 
 
+def test_ingest_write_failure_does_not_consume_quota(center, monkeypatch):
+    """写库失败只入队、不计次：库里还是空的，当天必须还能再推。
+
+    反向同步守住「重复发照常计次」：写库成功的第二次仍是第 2 次、第三次仍 429。
+    """
+    client, dash = center
+
+    def boom(rows):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(dash, "_write_rows", boom)
+    bad = _push(client, domain="faildom")
+    assert bad.status_code == 200, bad.text
+    body = bad.json()
+    assert body["written"] == 0 and body["queued"] == 1
+    assert body["today_count"] == 0, "写库失败被计次了：%s" % body
+    assert body["note"].startswith("写库失败转队列")
+
+    monkeypatch.undo()
+    ok1 = _push(client, domain="faildom")
+    assert ok1.status_code == 200, ok1.text
+    assert ok1.json()["today_count"] == 1
+    ok2 = _push(client, domain="faildom")
+    assert ok2.status_code == 200, ok2.text
+    assert ok2.json()["today_count"] == 2
+    # 幂等重复推送不豁免：这已经是第 3 次，照拦
+    assert _push(client, domain="faildom").status_code == 429
+
+
 def test_ingest_auth_and_validation(center):
     client, _ = center
     assert _push(client, headers={}).status_code == 401

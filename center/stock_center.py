@@ -264,7 +264,10 @@ class StockCenter(AsyncDashboard):
             except Exception as qe:                          # noqa: BLE001
                 raise ApiError(503, "unavailable",
                                "写库失败且入队失败：%s" % str(qe)[:160])
-            cnt = self._bump(day, domain, freq, now)
+            # 写库失败不计次：这次一行都没落进 stock_facts（库里仍是空的），
+            # 配额不能被吃掉，否则当天补推会被 429 挡住。配额只在真正落盘时 +1；
+            # 队列重放（_drain_queue）同样不计次。
+            cnt = self._quota_used(day, domain)
             return {
                 "written": 0, "queued": len(norm["rows"]),
                 "skipped": norm["skipped"], "domain": domain,
