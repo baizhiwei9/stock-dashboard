@@ -179,8 +179,161 @@ def hub_is_self() -> bool:
     return os.path.exists("/root/work/ingest_api/server.py")
 
 
+# ── 本地待发队列（outbox）：转发失败先存下来，下次任务运行补发 ──────────
+# 为什么不直接重试：总服务器对日更 domain 每天只收 2 次成功（写到 stock_facts
+# 才计次，写库失败不计次）。任务本身一天只跑一次，失败当场没必要撞墙，把
+# payload 落到本机、下一次运行时先补更早的那条，比原地重试稳。
+OUTBOX_KEEP_DAYS = 14
+
+
+def outbox_file() -> str:
+    """待发队列路径：DASH_INGEST_OUTBOX > <dashboard 根>/var/ingest_outbox.jsonl。
+
+    不放在 case/_lib/ 里：那儿是要入库的代码目录，运行时状态落在里面容易被打包、
+    也容易被其它用例顺手读到。
+    """
+    root = (os.environ.get("DASHBOARD_ROOT")
+            or os.path.dirname(os.path.dirname(HERE)))
+    return (_cfg("DASH_INGEST_OUTBOX")
+            or os.path.join(root, "var", "ingest_outbox.jsonl"))
+
+
+def _payload_key(payload: dict) -> str:
+    """同一天同一个 domain 只留一条（补发用最新 payload 覆盖，避免重复发）。"""
+    domain = str(payload.get("domain") or "")
+    dates = [str(r.get("date") or "") for r in payload.get("rows") or []
+             if isinstance(r, dict)]
+    dates = [d for d in dates if _DATE_OK.match(d)]
+    return "%s|%s" % (domain, max(dates) if dates else "")
+
+
+def _outbox_load(keep_days: int = OUTBOX_KEEP_DAYS) -> dict:
+    """读待发队列；顺带丢掉过期/损坏条目（不删文件，下次写入时落盘）。"""
+    path = outbox_file()
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = [ln for ln in f.read().splitlines() if ln.strip()]
+    except OSError:
+        return {}
+    out, dropped = {}, 0
+    cutoff = time.time() - keep_days * 86400
+    for ln in raw:
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            dropped += 1
+            continue
+        if not isinstance(e, dict) or not isinstance(e.get("payload"), dict):
+            dropped += 1
+            continue
+        try:
+            ts = float(e.get("queued_ts") or 0)
+        except (TypeError, ValueError):
+            ts = 0
+        if ts < cutoff:
+            dropped += 1
+            continue
+        out[_payload_key(e["payload"])] = e
+    if dropped:
+        _log("待发队列丢弃 %d 条过期/损坏条目（保留 %d 天）" % (dropped, keep_days))
+    return out
+
+
+def _outbox_save(entries: dict) -> None:
+    path = outbox_file()
+    try:
+        d = os.path.dirname(path) or "."
+        os.makedirs(d, exist_ok=True)
+        tmp = path + ".tmp.%d" % os.getpid()
+        with open(tmp, "w", encoding="utf-8") as f:
+            for e in entries.values():
+                f.write(json.dumps(e, ensure_ascii=False) + "\n")
+        os.replace(tmp, path)
+    except OSError as e:
+        _log("待发队列写盘失败（本次转发结果不受影响）: %s" % str(e)[:120])
+
+
+def _outbox_put(entries: dict, payload: dict, err: str) -> None:
+    k = _payload_key(payload)
+    old = entries.get(k) or {}
+    entries[k] = {
+        "payload": payload,
+        "queued_at": old.get("queued_at") or time.strftime("%Y-%m-%d %H:%M:%S"),
+        "queued_ts": old.get("queued_ts") or time.time(),
+        "attempts": int(old.get("attempts") or 0) + 1,
+        "last_error": str(err)[:200],
+    }
+    _log("已存本地待发队列 %s（第 %d 次失败：%s）"
+         % (k, entries[k]["attempts"], entries[k]["last_error"]))
+
+
+def _post(payload: dict, url: str, tok: str, srv: str,
+          timeout: float):
+    """发一次。返回 (ok, 说明, 是否被配额挡住)。永不抛异常。"""
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method="POST")
+    req.add_header("Content-Type", "application/json")
+    req.add_header("X-Ingest-Token", tok)
+    # 机器名：中心按 X-Dashboard-Server 归属数据；缺省由中心记成 center
+    if srv:
+        req.add_header("X-Dashboard-Server", srv)
+    dom = str(payload.get("domain") or "")
+    nrows = len(payload.get("rows") or [])
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            body = r.read().decode("utf-8", "replace")
+        _log("%s → %s 行 %s" % (dom, nrows, body[:160]))
+        return True, body[:200], False
+    except urllib.error.HTTPError as e:
+        try:
+            detail = e.read()[:200].decode("utf-8", "replace")
+        except Exception:                                    # noqa: BLE001
+            detail = ""
+        _log("%s 转发失败 HTTP %s %s" % (dom, e.code, detail))
+        return False, ("HTTP %s %s" % (e.code, detail)).strip()[:200], e.code == 429
+    except (socket.timeout, TimeoutError):
+        _log("%s 转发超时（%.0fs），已留待下次补发" % (dom, timeout))
+        return False, "timeout", False
+    except Exception as e:                                   # noqa: BLE001
+        _log("%s 转发异常（已留待下次补发）: %s" % (dom, str(e)[:160]))
+        return False, str(e)[:200], False
+
+
+def _flush_pending(entries: dict, send) -> dict:
+    """补发队列里的旧条目（按入队时间先到先发）。
+
+    某条被 429 挡住就停手，剩下的继续留在队列里——配额是「成功才计次」，
+    撞墙重试只会白跑。返回 {"sent":, "failed":}，"_last_err" 供调用方复用。
+    """
+    stats = {"sent": 0, "failed": 0, "skipped": 0}
+    last_err = ""
+    for k in sorted(entries, key=lambda x: (entries[x].get("queued_ts") or 0)):
+        ent = entries[k]
+        ok, info, blocked = send(ent["payload"])
+        if ok:
+            entries.pop(k, None)
+            stats["sent"] += 1
+            continue
+        last_err = str(info)
+        ent["attempts"] = int(ent.get("attempts") or 0) + 1
+        ent["last_error"] = last_err[:200]
+        stats["failed"] += 1
+        if blocked:
+            break
+    stats["_last_err"] = last_err
+    return stats
+
+
 def forward(key: str, rows: list, timeout: float = 5.0) -> dict:
-    """落库成功后调用。永不抛异常。"""
+    """落库成功后调用。永不抛异常。
+
+    失败（429 / 超时 / 连接异常）时把 payload 存进本机待发队列（outbox），
+    下次任务运行先补发队列里的旧条目、再发本次；同一天同一 domain 只留一条，
+    补发用最新 payload 覆盖，不会重复发同一天的两份。
+
+    总服务器**不豁免重复推送**：只有真正写进 stock_facts 才计次，写库失败
+    （落盘为空）不计次。所以补发仍会正常占用当天额度，队列只在失败时才增长。
+    """
     try:
         if _cfg("DASH_INGEST_OFF") in ("1", "true", "yes"):
             return {"skipped": "off"}
@@ -189,35 +342,55 @@ def forward(key: str, rows: list, timeout: float = 5.0) -> dict:
         if not _cfg("DASH_INGEST_FORCE") and hub_is_self():
             return {"skipped": "self"}
         url = _cfg("DASH_INGEST_URL") or DEFAULT_URL
-        payload = build_payload(key, rows)
-        if not payload:
-            return {"skipped": "no rows"}
-        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        req = urllib.request.Request(url, data=data, method="POST")
-        req.add_header("Content-Type", "application/json")
         tok = _cfg("DASH_INGEST_TOKEN") or DEFAULT_TOKEN
+        srv = (_cfg("DASH_INGEST_SERVER")
+               or os.environ.get("ASYNC_DASHBOARD_SERVER") or "").strip()
+
+        payload = build_payload(key, rows)
+        pending = _outbox_load()
+        if not payload:
+            # 本次没有可发布的行（全是 missing / 没数据）：队列里欠的在有 token 时
+            # 照旧补发，但对外口径保持历史的 skipped=no rows，调用方不用改判断。
+            stats = {"sent": 0, "failed": 0, "skipped": 0, "pending": len(pending)}
+            if tok and pending:
+                stats = _flush_pending(
+                    pending, lambda pl: _post(pl, url, tok, srv, timeout))
+                stats.pop("_last_err", "")
+                _outbox_save(pending)
+                stats["pending"] = len(pending)
+            return {"skipped": "no rows", "outbox": stats}
         if not tok:
             _log("%s 未配置 token（config/ingest.json 或 DASH_INGEST_TOKEN），跳过转发" % key)
             return {"skipped": "no token"}
-        req.add_header("X-Ingest-Token", tok)
-        # 机器名：中心按 X-Dashboard-Server 归属数据；缺省由中心记成 center
-        srv = (_cfg("DASH_INGEST_SERVER") or os.environ.get("ASYNC_DASHBOARD_SERVER") or "").strip()
-        if srv:
-            req.add_header("X-Dashboard-Server", srv)
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            body = r.read().decode("utf-8", "replace")
-        _log("%s → %s 行 %s" % (key, len(payload["rows"]), body[:160]))
-        return {"ok": True, "rows": len(payload["rows"]), "resp": body[:200]}
-    except urllib.error.HTTPError as e:
-        try:
-            detail = e.read()[:200].decode("utf-8", "replace")
-        except Exception:                                        # noqa: BLE001
-            detail = ""
-        _log("%s 转发失败 HTTP %s %s" % (key, e.code, detail))
-        return {"ok": False, "error": "HTTP %s" % e.code}
-    except (socket.timeout, TimeoutError):
-        _log("%s 转发超时（%.0fs），本地已落库，忽略" % (key, timeout))
-        return {"ok": False, "error": "timeout"}
-    except Exception as e:                                       # noqa: BLE001
+        cur_key = _payload_key(payload)
+        fresh = payload
+        if payload and cur_key in pending:
+            # 同一天同 domain 已在队列里：用本次 payload 刷新后一起补发，
+            # 只发一次（不多发一份同日期数据）。
+            pending[cur_key]["payload"] = payload
+            fresh = {}
+
+        stats = _flush_pending(pending, lambda pl: _post(pl, url, tok, srv, timeout))
+        last_err, last_resp = stats.pop("_last_err", ""), ""
+
+        fresh_ok = None
+        if fresh:
+            ok, info, blocked = _post(fresh, url, tok, srv, timeout)
+            if ok:
+                stats["sent"] += 1
+                fresh_ok = True
+                last_resp = str(info)
+            else:
+                last_err = str(info)
+                _outbox_put(pending, fresh, last_err)
+                fresh_ok = False
+
+        _outbox_save(pending)
+        stats["pending"] = len(pending)
+        if fresh_ok is False or (not fresh and cur_key in pending):
+            return {"ok": False, "error": last_err[:120], "outbox": stats}
+        return {"ok": True, "rows": len((fresh or {}).get("rows") or []),
+                "resp": last_resp[:200], "outbox": stats}
+    except Exception as e:                                   # noqa: BLE001
         _log("%s 转发异常（本地已落库，忽略）: %s" % (key, str(e)[:160]))
         return {"ok": False, "error": str(e)[:160]}

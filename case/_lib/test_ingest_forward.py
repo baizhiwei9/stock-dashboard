@@ -67,20 +67,28 @@ def test_never_raises():
         F.hub_is_self = orig
 
 
-def test_no_token_skips():
-    """没配 token 就别硬发（public 仓库里绝不能有 token），安静跳过。"""
-    os.environ["DASH_INGEST_FORCE"] = "1"
-    os.environ["DASHBOARD_ROOT"] = "/nonexistent-dashboard"
-    os.environ["SD_INGEST_CONF"] = "/nonexistent-ingest.json"
-    orig = F.hub_is_self
-    F.hub_is_self = lambda: False
-    try:
-        r = F.forward("x", [_OK])
-        assert r.get("skipped") == "no token", r
-    finally:
-        F.hub_is_self = orig
-        for k in ("DASH_INGEST_FORCE", "DASHBOARD_ROOT", "SD_INGEST_CONF"):
-            os.environ.pop(k, None)
+def test_no_token_skips(monkeypatch):
+    """没配 token 就别硬发（public 仓库里绝不能有 token），安静跳过。
+
+    本机 secrets.json 的 center 段可能带真 token（部署机就是这样），只关
+    DASHBOARD_ROOT 挡不住，所以这里把三处配置源和网络层一起关掉，保证用例
+    既不会真发、也不会因为机器配置不同而一红一绿。
+    """
+    monkeypatch.setenv("DASH_INGEST_FORCE", "1")
+    monkeypatch.setenv("DASHBOARD_ROOT", "/nonexistent-dashboard")
+    monkeypatch.setenv("SD_INGEST_CONF", "/nonexistent-ingest.json")
+    monkeypatch.delenv("DASH_INGEST_TOKEN", raising=False)
+    monkeypatch.setattr(F, "_conf", lambda: {})
+    monkeypatch.setattr(F, "_hub_conf", lambda: {})
+    monkeypatch.setattr(F, "_secrets_center", lambda: {})
+    monkeypatch.setattr(F, "hub_is_self", lambda: False)
+
+    def _no_net(*a, **k):
+        raise AssertionError("没 token 时不该联网发送：%r" % (a,))
+
+    monkeypatch.setattr(F, "_post", _no_net)
+    r = F.forward("x", [_OK])
+    assert r.get("skipped") == "no token", r
 
 
 def test_task_freq():

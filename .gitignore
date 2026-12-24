@@ -99,3 +99,7 @@ case/_lib/ingest.conf
 
 # 本机运行产物（页面快照 / 同步状态）
 dashboard/
+
+# 转发失败的本地待发队列（机器本地状态，不入库）
+var/ingest_outbox.jsonl
+var/ingest_outbox.jsonl.tmp.*
