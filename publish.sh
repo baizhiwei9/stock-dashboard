@@ -52,6 +52,14 @@ diag() {
 }
 
 [ -f "$HERE/index.html" ] || { echo "$(ts) 发布跳过：index.html 不存在" >> "$LOG"; exit 1; }
+# ALLOW_SKIP 是“这台机不发布”的显式豁免：必须在 push_main 之前生效，
+# 否则本地只看看板的机器也会去推中心站。CLI 不存在但没豁免时继续走
+# push_main（中心站才是主发布），下面再按中心站结果决定退出码。
+if [ ! -x "$CLI" ] && [ "${ALLOW_SKIP:-0}" = "1" ]; then
+    echo "$(ts) 发布跳过（ALLOW_SKIP=1 显式豁免）：未找到 $CLI" >> "$LOG"
+    echo "[publish] 跳过发布：未找到 $CLI，ALLOW_SKIP=1 显式豁免" >&2
+    exit 0
+fi
 if [ -z "$PY" ]; then
     echo "[publish] 发布失败：找不到 python（设 PYTHON 或把 python3 放进 PATH）" >&2
     exit 1
@@ -83,24 +91,30 @@ if [ -f "$DASH_SITE/index.html" ]; then
 fi
 
 # 主站 stock-dashboard.coze.site 是主页面：先把主看板 + ETF 快照推到中心，
-# 再走 Pages；中心推送失败只记告警，Pages 继续发（原 URL 仍可用作兜底）。
+# 再走 Pages；中心站是主发布，push_main 失败不能被 Pages 成功掩盖。
+MAIN_OK=0
+HAS_MAIN=0
 if [ -f "$HERE/push_main.py" ]; then
-    "$PY" "$HERE/push_main.py" >> "$LOG" 2>&1 \
-        || echo "$(ts) [warn] 主站中心推送失败（Pages 继续）" >> "$LOG"
+    HAS_MAIN=1
+    if "$PY" "$HERE/push_main.py" >> "$LOG" 2>&1; then
+        MAIN_OK=1
+    else
+        echo "$(ts) [warn] 主站中心推送失败" >> "$LOG"
+    fi
 fi
 
-# coze-dev 是 Coze Pages 专用 CLI：这台机（NAS）从来没有它，Pages 老通道已废，
-# 真正的发布是上面 push_main（中心站）。没有 CLI 只记一行跳过，不再判失败——
-# 之前这里 exit 1 会把「看板构建发布」判成连败，连带中心推送都跑不到（2026-12-24 修）。
+# coze-dev 是 Coze Pages 专用 CLI：这台机（NAS）从来没有它，Pages 老通道已废。
+# 没有 CLI 时：中心站成功→跳过 Pages 返回 0；中心站失败/不存在→明确失败。
+# （ALLOW_SKIP=1 已在前面豁免整次发布，不会走到这里。）
 if [ ! -x "$CLI" ]; then
-    if [ "${ALLOW_SKIP:-0}" = "1" ]; then
-        echo "$(ts) 发布跳过（ALLOW_SKIP=1 显式豁免）：未找到 $CLI" >> "$LOG"
-        echo "[publish] 跳过 Pages 发布：未找到 $CLI，ALLOW_SKIP=1 显式豁免" >&2
+    if [ "$MAIN_OK" = "1" ]; then
+        echo "$(ts) 发布跳过：未找到 $CLI（中心站已由 push_main 推送；要恢复 Pages 请设 COZE_DEV_CLI）" >> "$LOG"
+        echo "[publish] 跳过 Pages 发布：未找到 $CLI（中心站已推）" >&2
         exit 0
     fi
-    echo "$(ts) 发布跳过：未找到 $CLI（非 Coze 平台属正常，中心站已由 push_main 推送；要恢复 Pages 请设 COZE_DEV_CLI）" >> "$LOG"
-    echo "[publish] 跳过 Pages 发布：未找到 $CLI（中心站已推）" >&2
-    exit 0
+    echo "$(ts) 发布失败：未找到 $CLI，且中心站 push_main 失败/缺失" >> "$LOG"
+    echo "[publish] 发布失败：未找到 $CLI，且中心站 push_main 失败/缺失" >&2
+    exit 1
 fi
 
 OUT=$("$CLI" deploy --format json --source-root "$PUB" --application-type pages \
@@ -146,6 +160,11 @@ try:
     print(d[0] if d else '')
 except Exception: print('')
 " 2>/dev/null)
+            if [ "$HAS_MAIN" = "1" ] && [ "$MAIN_OK" != "1" ]; then
+                echo "$(ts) Pages 发布成功但中心站 push_main 失败 $URL deploy=$DID" >> "$LOG"
+                echo "[publish] 发布失败：Pages 成功但中心站（主发布）失败" >&2
+                exit 1
+            fi
             echo "$(ts) 发布成功 $URL deploy=$DID" >> "$LOG"
             exit 0 ;;
         Failed|Canceled)
