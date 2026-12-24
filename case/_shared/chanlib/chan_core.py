@@ -73,44 +73,34 @@ MIN_BI_GAP = 4   # 处理后K线索引差下限（含分型本身，即"笔至�
 
 
 def normalize_ends(ends):
-    """保证 ends 相邻端点：异向交替 + 间隔>=MIN_BI_GAP。
-    同向相邻 -> 保留更极端者；间隔不足 -> 更极端者上移，否则删除。"""
-    while len(ends) >= 2:
-        a, b = ends[-2], ends[-1]
-        if a[1] == b[1]:
-            if (a[1] == 'top' and b[2] > a[2]) or (a[1] == 'bottom' and b[2] < a[2]):
-                ends[-2] = b
-            del ends[-1]
-        elif abs(a[0] - b[0]) < MIN_BI_GAP:
-            if (b[1] == 'top' and b[2] > a[2]) or (b[1] == 'bottom' and b[2] < a[2]):
-                ends[-2] = b
-            del ends[-1]
-        else:
-            break
-    return ends
+    """线性归一笔端点：异向交替 + 间隔>=MIN_BI_GAP，不回溯删除已确认端点。
 
-
+    同向相邻 -> 保留更极端者；异向但间隔不足或未突破前一端点极值 -> 忽略新分型。
+    旧实现会拿异向的两端直接比价格（top > bottom 恒成立），把已确认端点级联删除，
+    导致笔数被大幅吞并；这里改为只忽略新分型，已确认端点保持不变。
+    """
+    out = []
+    for p in ends:
+        if not out:
+            out.append(p)
+            continue
+        last = out[-1]
+        if p[1] == last[1]:
+            if (p[1] == 'top' and p[2] > last[2]) or (p[1] == 'bottom' and p[2] < last[2]):
+                out[-1] = p
+            continue
+        if abs(p[0] - last[0]) < MIN_BI_GAP:
+            continue
+        if (p[1] == 'top' and p[2] <= last[2]) or (p[1] == 'bottom' and p[2] >= last[2]):
+            continue
+        out.append(p)
+    return out
 
 
 def build_bis(merged):
-    """由分型序列构建笔端点（统一 normalize 保证交替与间隔）。
+    """由分型序列构建笔端点（线性归一，保证交替、间隔与价格极值方向）。
     返回 ends: [(idx, type, price)]"""
-    pivots = detect_pivots(merged)
-    ends = []
-    for p in pivots:
-        if not ends:
-            ends.append(p)
-            continue
-        last = ends[-1]
-        if p[1] == last[1]:
-            # 同向：只保留更极端者
-            if (p[1] == 'top' and p[2] > last[2]) or (p[1] == 'bottom' and p[2] < last[2]):
-                ends[-1] = p
-                ends = normalize_ends(ends)
-        else:
-            ends.append(p)
-            ends = normalize_ends(ends)
-    return normalize_ends(ends)
+    return normalize_ends(detect_pivots(merged))
 
 
 # ================= 15分钟笔（从 DataFrame） =================
@@ -373,6 +363,7 @@ def detect_buy_sell(ends, macd_hist, px_series, min_seg, kind_tag=''):
             elif left and tp == 'bottom':
                 if px_ > zg:
                     events.append({'row': row, 'sig': 1, 'kind': 'B3'})
+                    break        # 同一中枢只认第一次三买，之后中枢已离开
                 left = False
     # ---- 三卖：中枢向下离开后回抽不回中枢（回抽顶 < ZD） ----
     for s, e, zd, zg in detect_zhongshu(ends, min_seg):
@@ -385,11 +376,21 @@ def detect_buy_sell(ends, macd_hist, px_series, min_seg, kind_tag=''):
             elif left and tp == 'top':
                 if px_ < zd:
                     events.append({'row': row, 'sig': -1, 'kind': 'S3'})
+                    break        # 同一中枢只认第一次三卖
                 left = False
+    # 重叠中枢会对同一笔端点重复给出三买/三卖，按 (端点,方向,类型) 去重
+    seen = set()
+    uniq = []
+    for e in events:
+        key = (e['row'], e['sig'], e['kind'])
+        if key in seen:
+            continue
+        seen.add(key)
+        uniq.append(e)
     if kind_tag:
-        for e in events:
+        for e in uniq:
             e['kind'] += kind_tag
-    return events
+    return uniq
 
 
 # ================= 多级别并行信号池 =================

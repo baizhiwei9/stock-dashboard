@@ -8,7 +8,7 @@
   方式二：pandas DataFrame（同字段）
 输出：结构性交易机会 JSON ——
   笔端点 / 中枢结构 / 一二三买卖点（B1·S1 背驰、B2·S2、B3·S3）+ 可选回测统计。
-定版 MACD(20,40,5)，柱面积背驰（弱 10% 判定）；通用沪深300/中证500/期货等标的，
+定版 MACD(10,20,5)（可用 CHAN_MACD_FAST/SLOW/SIGNAL 覆盖），柱面积背驰（弱 10% 判定）；通用沪深300/中证500/期货等标的，
 通用日线/60分钟/15分钟等多级别（级别可由相邻K线时间间隔自动推断或显式指定）。
 
 用法（命令行）：
@@ -26,7 +26,10 @@ import pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import chan_core as cc
 
-MACD_FAST, MACD_SLOW, MACD_SIG = 20, 40, 5   # 定版参数
+MACD_FAST = int(os.environ.get('CHAN_MACD_FAST', '10'))
+MACD_SLOW = int(os.environ.get('CHAN_MACD_SLOW', '20'))
+MACD_SIG = int(os.environ.get('CHAN_MACD_SIGNAL', '5'))
+MACD_DEFAULT = (MACD_FAST, MACD_SLOW, MACD_SIG)   # 与分型版/techAnly 对齐
 LEVEL_FREQ = {'day': 252, '60min': 4 * 252, '15min': 16 * 252, '30min': 8 * 252}
 KIND_CN = {
     'B1': '一买(底背驰)', 'S1': '一卖(顶背驰)',
@@ -106,14 +109,35 @@ def infer_level(df):
     return f'{med:.0f}分钟', max(freq, 252)
 
 
-def get_endpoints(df, base):
-    """按信号基座生成端点序列（原始K线行号轴）。base: struct / ma5-40 / ma10-40"""
+def get_endpoints_ex(df, base):
+    """按信号基座生成端点序列与确认行号映射。base: struct / ma5-40 / ma10-40
+
+    返回 (ends, confirm_map)：
+      ends: [(原始K线行号, 'top'|'bottom', 价格)]，行号为分型中心K线；
+      confirm_map: {端点行号: 确认行号}。分型要等右邻合并K线锁定才算成立，
+      确认行号取下一根合并K线的起始原始行 merged[mi+2]['start_idx']；
+      均线交叉当根收盘即确认，行号不变。
+    """
     if base == 'struct':
         ends, merged, _ = cc.bis_from_df(df)
         raw = [merged[e[0]]['end_idx'] for e in ends]
-        return [(raw[i], ends[i][1], ends[i][2]) for i in range(len(ends))]
+        out = [(raw[i], ends[i][1], ends[i][2]) for i in range(len(ends))]
+        # 右邻合并K线收盘还不算最终确认：下一根原始K线可能被并入右邻、改写其高低点。
+        # 只有出现新的合并K线（merged[mi+2]）时，右邻K线才锁定，分型才算确认。
+        cmap = {}
+        for i, e in enumerate(ends):
+            mi = int(e[0])
+            if mi + 2 < len(merged):
+                cmap[raw[i]] = int(merged[mi + 2]['start_idx'])
+        return out, cmap
     fast, slow = {'ma5-40': (5, 40), 'ma10-40': (10, 40)}[base]
-    return cc.ma_bi_ends(df, fast=fast, slow=slow)
+    ends = cc.ma_bi_ends(df, fast=fast, slow=slow)
+    return ends, {row: row for row, _, _ in ends}
+
+
+def get_endpoints(df, base):
+    """按信号基座生成端点序列（原始K线行号轴）。base: struct / ma5-40 / ma10-40"""
+    return get_endpoints_ex(df, base)[0]
 
 
 def build_structure(df, ends):
@@ -130,15 +154,22 @@ def build_structure(df, ends):
     return {'笔端点': bi_rows, '中枢': zs}
 
 
-def detect_signals(df, ends, macd_combo):
-    """返回交易机会列表（含中文说明）。"""
+def detect_signals(df, ends, macd_combo, confirm_map=None):
+    """返回交易机会列表（含中文说明）。信号行号已推到分型确认之后。"""
     m = cc.macd_on(df, fast=macd_combo[0], slow=macd_combo[1], sig=macd_combo[2])
     ev = cc.detect_buy_sell(ends, m['hist'].values, df['close'].values, cc.MIN_BI_GAP)
     out = []
     for e in ev:
-        row = int(e['row'])
+        end_row = int(e['row'])
+        if confirm_map is not None:
+            if end_row not in confirm_map:
+                continue      # 右邻合并K线尚未锁定，分型未确认，不发信号
+            row = int(confirm_map[end_row])
+        else:
+            row = end_row
         sig = int(e['sig'])
-        out.append({'行号': row, '时间': str(df['time'].iloc[row]),
+        out.append({'行号': row, '确认行号': row, '端点行号': end_row,
+                    '时间': str(df['time'].iloc[row]),
                     '价格': round(float(df['close'].iloc[row]), 4),
                     '方向': '买入' if sig == 1 else '卖出',
                     '类型': e['kind'], '说明': KIND_CN.get(e['kind'], e['kind'])})
@@ -156,9 +187,11 @@ def run_backtest(df, signals, freq):
     return {'指标': met, '交易明细': trades_out}
 
 
-def analyze(data, level='auto', base='struct', macd_combo=(20, 40, 5),
+def analyze(data, level='auto', base='struct', macd_combo=None,
             backtest=False, name=None):
     """主入口。返回结构化结果 dict。"""
+    if macd_combo is None:
+        macd_combo = MACD_DEFAULT
     df, src = normalize_input(data, name=name)
     if level in LEVEL_FREQ:
         level_label, freq = {'day': '日线', '60min': '60分钟', '15min': '15分钟',
@@ -167,8 +200,8 @@ def analyze(data, level='auto', base='struct', macd_combo=(20, 40, 5),
         level_label, freq = infer_level(df)
     else:
         raise ValueError(f'level 仅支持 {list(LEVEL_FREQ)} 或 auto')
-    ends = get_endpoints(df, base)
-    signals = detect_signals(df, ends, macd_combo)
+    ends, confirm_map = get_endpoints_ex(df, base)
+    signals = detect_signals(df, ends, macd_combo, confirm_map)
     result = {
         '_meta': {
             '标的/来源': src, '级别': level_label, '数据根数': int(len(df)),
@@ -193,12 +226,12 @@ def main():
                     help='K线级别（默认 auto 自动推断）')
     ap.add_argument('--base', default='struct', choices=['struct', 'ma5-40', 'ma10-40'],
                     help='信号基座（默认结构版分型笔）')
-    ap.add_argument('--macd', default='20,40,5', help='MACD 参数 fast,slow,sig（默认 20,40,5）')
+    ap.add_argument('--macd', default=None, help='MACD 参数 fast,slow,sig（默认 10,20,5）')
     ap.add_argument('--backtest', action='store_true', help='同时输出回测统计与交易明细')
     ap.add_argument('--name', default=None, help='标的名（用于 _meta 展示）')
     ap.add_argument('--out', default=None, help='结果 JSON 输出路径（缺省打印到 stdout）')
     args = ap.parse_args()
-    macd = tuple(int(x) for x in args.macd.split(','))
+    macd = tuple(int(x) for x in args.macd.split(',')) if args.macd else None
     result = analyze(args.csv, level=args.level, base=args.base, macd_combo=macd,
                      backtest=args.backtest, name=args.name)
     text = json.dumps(result, ensure_ascii=False, indent=2)
