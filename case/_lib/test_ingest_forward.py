@@ -108,10 +108,20 @@ def test_payload_has_freq():
 
 
 def main() -> int:
+    import inspect
+    import pytest
     for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
+        if not (name.startswith("test_") and callable(fn)):
+            continue
+        if "monkeypatch" in inspect.signature(fn).parameters:
+            mp = pytest.MonkeyPatch()
+            try:
+                fn(mp)
+            finally:
+                mp.undo()
+        else:
             fn()
-            print("  ✅", name)
+        print("  ✅", name)
     print("全部通过")
     return 0
 

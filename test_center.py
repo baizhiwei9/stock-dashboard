@@ -121,6 +121,7 @@ def test_ingest_write_failure_does_not_consume_quota(center, monkeypatch):
     def boom(rows):
         raise RuntimeError("disk full")
 
+    orig_write = dash._write_rows
     monkeypatch.setattr(dash, "_write_rows", boom)
     bad = _push(client, domain="faildom")
     assert bad.status_code == 200, bad.text
@@ -129,7 +130,7 @@ def test_ingest_write_failure_does_not_consume_quota(center, monkeypatch):
     assert body["today_count"] == 0, "写库失败被计次了：%s" % body
     assert body["note"].startswith("写库失败转队列")
 
-    monkeypatch.undo()
+    monkeypatch.setattr(dash, "_write_rows", orig_write)
     ok1 = _push(client, domain="faildom")
     assert ok1.status_code == 200, ok1.text
     assert ok1.json()["today_count"] == 1

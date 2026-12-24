@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -24,6 +25,11 @@ import socket
 import time
 import urllib.error
 import urllib.request
+
+try:                                # POSIX 跨进程锁；非 POSIX 环境降级为进程内
+    import fcntl
+except ImportError:                 # pragma: no cover
+    fcntl = None
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONF = os.path.join(HERE, "ingest.conf")
@@ -199,12 +205,36 @@ def outbox_file() -> str:
 
 
 def _payload_key(payload: dict) -> str:
-    """同一天同一个 domain 只留一条（补发用最新 payload 覆盖，避免重复发）。"""
+    """同任务（source/freq）+ domain + 日期只留一条；不同任务共域不能互相覆盖。"""
     domain = str(payload.get("domain") or "")
+    source = str(payload.get("source") or "")
+    freq = str(payload.get("freq") or "")
     dates = [str(r.get("date") or "") for r in payload.get("rows") or []
              if isinstance(r, dict)]
     dates = [d for d in dates if _DATE_OK.match(d)]
-    return "%s|%s" % (domain, max(dates) if dates else "")
+    return "%s|%s|%s|%s" % (domain, source, freq, max(dates) if dates else "")
+
+
+@contextlib.contextmanager
+def _outbox_lock():
+    """跨进程串行化 outbox 的读-改-写/补发，避免并发丢条目或重复发送。"""
+    path = outbox_file() + ".lock"
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        fh = open(path, "a+")
+    except OSError:
+        yield
+        return
+    try:
+        if fcntl is not None:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            if fcntl is not None:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        finally:
+            fh.close()
 
 
 def _outbox_load(keep_days: int = OUTBOX_KEEP_DAYS) -> dict:
@@ -239,18 +269,20 @@ def _outbox_load(keep_days: int = OUTBOX_KEEP_DAYS) -> dict:
     return out
 
 
-def _outbox_save(entries: dict) -> None:
+def _outbox_save(entries: dict) -> bool:
     path = outbox_file()
     try:
         d = os.path.dirname(path) or "."
         os.makedirs(d, exist_ok=True)
-        tmp = path + ".tmp.%d" % os.getpid()
+        tmp = path + ".tmp.%d.%d" % (os.getpid(), time.time_ns())
         with open(tmp, "w", encoding="utf-8") as f:
             for e in entries.values():
                 f.write(json.dumps(e, ensure_ascii=False) + "\n")
         os.replace(tmp, path)
+        return True
     except OSError as e:
         _log("待发队列写盘失败（本次转发结果不受影响）: %s" % str(e)[:120])
+        return False
 
 
 def _outbox_put(entries: dict, payload: dict, err: str) -> None:
@@ -302,13 +334,18 @@ def _post(payload: dict, url: str, tok: str, srv: str,
 def _flush_pending(entries: dict, send) -> dict:
     """补发队列里的旧条目（按入队时间先到先发）。
 
-    某条被 429 挡住就停手，剩下的继续留在队列里——配额是「成功才计次」，
-    撞墙重试只会白跑。返回 {"sent":, "failed":}，"_last_err" 供调用方复用。
+    配额按 domain 判：被 429 挡住只跳过该 domain 其余条目，不阻塞其他 domain。
+    返回 {"sent":, "failed":}，"_last_err" 及 "_blocked_domains" 供调用方复用。
     """
     stats = {"sent": 0, "failed": 0, "skipped": 0}
     last_err = ""
+    blocked_domains = set()
     for k in sorted(entries, key=lambda x: (entries[x].get("queued_ts") or 0)):
         ent = entries[k]
+        dom = str((ent.get("payload") or {}).get("domain") or "")
+        if dom in blocked_domains:
+            stats["skipped"] += 1
+            continue
         ok, info, blocked = send(ent["payload"])
         if ok:
             entries.pop(k, None)
@@ -319,13 +356,24 @@ def _flush_pending(entries: dict, send) -> dict:
         ent["last_error"] = last_err[:200]
         stats["failed"] += 1
         if blocked:
-            break
+            blocked_domains.add(dom)
     stats["_last_err"] = last_err
+    stats["_blocked_domains"] = blocked_domains
     return stats
 
 
 def forward(key: str, rows: list, timeout: float = 5.0) -> dict:
-    """落库成功后调用。永不抛异常。
+    """落库成功后调用。永不抛异常；持有 outbox 跨进程锁。"""
+    try:
+        with _outbox_lock():
+            return _forward_locked(key, rows, timeout)
+    except Exception as e:                                   # noqa: BLE001
+        _log("%s 转发异常（本地已落库，忽略）: %s" % (key, str(e)[:160]))
+        return {"ok": False, "error": str(e)[:160]}
+
+
+def _forward_locked(key: str, rows: list, timeout: float = 5.0) -> dict:
+    """forward 的实际实现（调用方已持有 outbox 锁）。永不抛异常。
 
     失败（429 / 超时 / 连接异常）时把 payload 存进本机待发队列（outbox），
     下次任务运行先补发队列里的旧条目、再发本次；同一天同一 domain 只留一条，
@@ -356,7 +404,10 @@ def forward(key: str, rows: list, timeout: float = 5.0) -> dict:
                 stats = _flush_pending(
                     pending, lambda pl: _post(pl, url, tok, srv, timeout))
                 stats.pop("_last_err", "")
-                _outbox_save(pending)
+                stats.pop("_blocked_domains", None)
+                saved = _outbox_save(pending)
+                if not saved:
+                    stats["outbox_save_error"] = True
                 stats["pending"] = len(pending)
             return {"skipped": "no rows", "outbox": stats}
         if not tok:
@@ -371,21 +422,31 @@ def forward(key: str, rows: list, timeout: float = 5.0) -> dict:
             fresh = {}
 
         stats = _flush_pending(pending, lambda pl: _post(pl, url, tok, srv, timeout))
-        last_err, last_resp = stats.pop("_last_err", ""), ""
+        last_err = stats.pop("_last_err", "")
+        blocked_domains = stats.pop("_blocked_domains", set())
+        last_resp = ""
 
         fresh_ok = None
         if fresh:
-            ok, info, blocked = _post(fresh, url, tok, srv, timeout)
-            if ok:
-                stats["sent"] += 1
-                fresh_ok = True
-                last_resp = str(info)
-            else:
-                last_err = str(info)
+            dom = str(fresh.get("domain") or "")
+            if dom in blocked_domains:
+                last_err = "HTTP 429（同 domain 本轮已被限流）"
                 _outbox_put(pending, fresh, last_err)
                 fresh_ok = False
+            else:
+                ok, info, blocked = _post(fresh, url, tok, srv, timeout)
+                if ok:
+                    stats["sent"] += 1
+                    fresh_ok = True
+                    last_resp = str(info)
+                else:
+                    last_err = str(info)
+                    _outbox_put(pending, fresh, last_err)
+                    fresh_ok = False
 
-        _outbox_save(pending)
+        saved = _outbox_save(pending)
+        if not saved:
+            stats["outbox_save_error"] = True
         stats["pending"] = len(pending)
         if fresh_ok is False or (not fresh and cur_key in pending):
             return {"ok": False, "error": last_err[:120], "outbox": stats}
