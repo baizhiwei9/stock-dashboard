@@ -219,6 +219,29 @@ def resolve_writer(spec: Optional[str] = None):
     return fn, "data_hub.tech.%s" % name, (start, finish, snap)
 
 
+def split_rows_by_domain(rows: List[Dict]) -> Dict[str, List[Dict]]:
+    """按 metric_key 判域拆批。
+
+    data_hub 的 ``upsert_points`` 规定「一批只能落一个域库」，混域直接
+    ``ValueError``；而一个 case 的指标天然可能跨域（realestate_daily 的
+    ``re.*`` 属 house、``macro.tsf.*`` 属 edb，社融章节取数恢复后就是 14 行）。
+    这里先分域再逐批写；单域时仍是一批，与原来行为一致。data_hub 不可用时
+    整体作一批交给 writer（保持旧语义）。
+    """
+    try:
+        from data_hub.storage.router import domain_of_metric_key
+    except Exception:                                           # noqa: BLE001
+        return {"": rows}
+    groups: Dict[str, List[Dict]] = {}
+    for r in rows:
+        try:
+            dom = domain_of_metric_key(r.get("metric_key") or "", strict=False) or ""
+        except Exception:                                       # noqa: BLE001
+            dom = ""
+        groups.setdefault(dom, []).append(r)
+    return groups
+
+
 def call_writer(fn, rows: List[Dict], producer: str) -> Tuple[Optional[int], Optional[int]]:
     """按 CONTRACT 调用 write_points(rows, producer=...) -> (n_ok, n_missing)。"""
     try:
@@ -289,10 +312,23 @@ def publish_one(key: str, dry: bool, writer_spec: Optional[str],
             run_id = start(producer)
         except Exception:                                       # noqa: BLE001
             run_id = None
-    try:
-        got_ok, got_missing = call_writer(fn, rows, producer)
-    except Exception as e:                                      # noqa: BLE001
-        return {"key": key, "ok": False, "msg": "写入失败（%s）：%s" % (label, e)}
+    groups = split_rows_by_domain(rows)
+    got_ok = got_missing = 0
+    _unknown = False
+    for _dom, _part in groups.items():
+        try:
+            _ok, _miss = call_writer(fn, _part, producer)
+        except Exception as e:                                  # noqa: BLE001
+            return {"key": key, "ok": False,
+                    "msg": "写入失败（%s%s）：%s"
+                           % (label, "" if not _dom else "，域 %s" % _dom, e)}
+        if _ok is None:
+            _unknown = True
+            continue
+        got_ok += _ok
+        got_missing += _miss or 0
+    if _unknown:                    # writer 不回计数时保持旧语义：以准备行数为准
+        got_ok, got_missing = None, None
     if callable(finish) and run_id is not None:
         try:
             finish(run_id, str(payload.get("as_of") or rows[0]["obs_date"]),
