@@ -3,8 +3,9 @@
 """笔间隔敏感性分析（缠论口径稳健性）
 
 ⚠️ 历史研究脚本（2026-10-21），仅用于 span/nomerge 等口径敏感性对照，
-不是生产技术分析实现。生产缠论统一走 techAnly-summary
-`chanlun.fractal`（含处理/分型/笔/中枢/MACD），勿在新代码引用本文件的简化算法。
+不是生产技术分析实现。缠论构造已统一到 techAnly-summary
+`chanlun.fractal.chan_zs_v3`（本文件只保留研究驱动/数据加载）；生产结构仍走
+`chanlun.fractal`（含处理/分型/笔/中枢/MACD）。
 
 背景：上一轮 outside_ac.py 用的是「简化分型版」缠论——合并K线 → 分型 → 笔
 （笔端点分型最小间隔 = 3 根 merged bar）→ 中枢直接建在笔上，没有「段」这一层。
@@ -42,6 +43,20 @@ except ImportError:                              # 单独拷出去跑时退到�
 OUT = os.path.join(WS, '.cache/chan_zs_t1')
 RAW = os.path.join(WS, '.cache/weekly_forecast/raw')
 
+# ── 缠论研究口径构造：统一走 techAnly-summary ──────────────────────────
+_CASE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+_LIB = os.path.join(_CASE, "_lib")
+if _LIB not in sys.path:
+    sys.path.insert(0, _LIB)
+try:
+    from tech_root import ensure_tech_on_path as _ensure_tech
+    _ensure_tech(__file__)
+except Exception:  # noqa: BLE001
+    pass
+from chanlun.fractal.chan_zs_v3 import (chan_states, fractals, merge_bars,  # noqa: E402
+                                        build_bi, segs_from_bi, pivot_series,
+                                        segs_from_bi_seg)
+
 import numpy as np
 import pandas as pd
 from scipy.stats import binomtest
@@ -59,116 +74,18 @@ LBL = ['L0 全样本', 'L1 中枢外(上+下)', 'L3 中枢外+AC≥+0.10',
 
 
 # ───────────── 缠论构造（可配 span / merge） ─────────────
-def merge_bars(h, l):
-    out = []
-    for i, (hi, lo) in enumerate(zip(h, l)):
-        if not out:
-            out.append([hi, lo, i, i])
-            continue
-        ph, pl, _, pe = out[-1]
-        if (hi <= ph and lo >= pl) or (hi >= ph and lo <= pl):
-            up = len(out) < 2 or out[-1][0] >= out[-2][0]
-            if up:
-                out[-1] = [max(ph, hi), max(pl, lo), out[-1][2], i]
-            else:
-                out[-1] = [min(ph, hi), min(pl, lo), out[-1][2], i]
-        else:
-            out.append([hi, lo, i, i])
-    return out
 
 
-def fractals(mb):
-    fr = []
-    for i in range(1, len(mb) - 1):
-        a, b, c = mb[i - 1], mb[i], mb[i + 1]
-        if b[0] > a[0] and b[0] > c[0] and b[1] > a[1] and b[1] > c[1]:
-            fr.append((i, 1, b[0]))
-        elif b[0] < a[0] and b[0] < c[0] and b[1] < a[1] and b[1] < c[1]:
-            fr.append((i, -1, b[1]))
-    return fr
 
 
-def build_bi(mb, span=3):
-    fr = fractals(mb)
-    bi = []
-    for idx, t, px in fr:
-        if not bi:
-            bi.append([t, px, idx])
-        elif bi[-1][0] == t:
-            if (t == 1 and px > bi[-1][1]) or (t == -1 and px < bi[-1][1]):
-                bi[-1] = [t, px, idx]
-        else:
-            if abs(idx - bi[-1][2]) >= span:
-                bi.append([t, px, idx])
-    return bi
 
 
-def segs_from_bi(bi):
-    segs = []
-    for k in range(len(bi) - 1):
-        a, b = bi[k], bi[k + 1]
-        segs.append({"up": b[0] == 1,
-                     "lo": min(a[1], b[1]), "hi": max(a[1], b[1]),
-                     "i0": a[2], "i1": b[2]})
-    return segs
 
 
-def pivot_series(segs, mb, n_raw, need=3):
-    """need = 构成中枢所需的重叠笔数（3 为标称三笔重叠）"""
-    zg = np.full(n_raw, np.nan)
-    zd = np.full(n_raw, np.nan)
-    cur = None
-    done_at = []
-    for k, s in enumerate(segs):
-        j1 = s["i1"] + 1
-        raw_end = mb[j1][3] if j1 < len(mb) else n_raw
-        done_at.append((raw_end, k))
-
-    j = 0
-    for i in range(n_raw):
-        while j < len(done_at) and done_at[j][0] <= i:
-            k = done_at[j][1]
-            if k >= need - 1:
-                w = segs[k - need + 1:k + 1]
-                _zg = min(x["hi"] for x in w)
-                _zd = max(x["lo"] for x in w)
-                if _zg > _zd:
-                    cur = (_zd, _zg, k - need + 1)
-            j += 1
-        if cur is not None:
-            zd[i], zg[i] = cur[0], cur[1]
-    return zd, zg
 
 
-def segs_from_bi_seg(bi, per=3):
-    """简化「段」层：每 per 笔合成一段（段内取所有端点极值），中枢建在段上"""
-    segs = []
-    for k in range(0, len(bi) - per + 1, per):
-        w = bi[k:k + per]
-        segs.append({"up": w[-1][0] == 1,
-                     "lo": min(x[1] for x in w), "hi": max(x[1] for x in w),
-                     "i0": w[0][2], "i1": w[-1][2]})
-    return segs
 
 
-def chan_states(close, high, low, span=3, merge=True, need=3, seg=0):
-    if merge:
-        mb = merge_bars(high, low)
-    else:
-        mb = [[h, l, i, i] for i, (h, l) in enumerate(zip(high, low))]
-    n = len(close)
-    if len(mb) < 12:
-        return pd.Series('none', index=close.index)
-    bi = build_bi(mb, span)
-    if len(bi) < need + 1:
-        return pd.Series('none', index=close.index)
-    segs = segs_from_bi_seg(bi, seg) if seg else segs_from_bi(bi)
-    zd, zg = pivot_series(segs, mb, n, need)
-    c = close.values
-    st = np.where(np.isnan(zd), 'none',
-                  np.where((c >= zd) & (c <= zg), 'inside',
-                           np.where(c > zg, 'above', 'below')))
-    return pd.Series(st, index=close.index)
 
 
 # ───────────── 评估 ─────────────
