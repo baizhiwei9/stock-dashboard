@@ -2,7 +2,7 @@
 """ETF存量资金 MACD 栏目 · 每日编排（供「市场融资风险扫描日报」合并链路调用）
 =====================================================================
 单次执行即完成：
-  数据采集（三级回退）→ 五宽基各自独立的总市值/净申赎序列（近100个交易日，**每日重算**）
+  数据采集（DataHub EDB）→ 五宽基各自独立的总市值/净申赎序列（近100个交易日，**每日重算**）
   → MACD(10,20,5) 信号（零轴上金叉/零轴下死叉/上穿零轴/跌破零轴）
   → 机会/风险分类 → 双面板图
   → 落盘 data/macd_module.json（归一化快照，供合并日报读取；数字与 alerts.json 同源）
@@ -29,7 +29,7 @@ D = os.path.join(HERE, "data")
 
 def run(no_fresh=False, start=None, end=None, plot=True):
     build_series.build(start=start, end=end, prefer_fresh=not no_fresh)
-    # 合并图左列主轴＝宽基指数行情：按刚更新的 series 窗口取指数收盘点位（新浪指数日线）
+    # 合并图左列主轴＝宽基指数行情：按刚更新的 series 窗口取指数收盘点位（DataHub EDB INDEX.DAILY）
     # 取数失败不影响链路：plot_macd_all 会自动回退为「仅总市值」单轴口径。
     try:
         fetch_index.build()
@@ -47,9 +47,12 @@ def run(no_fresh=False, start=None, end=None, plot=True):
     comb_path = os.path.join(D, "charts", "all_bases_macd.png")
     combined_chart = comb_path if os.path.exists(comb_path) else None
 
-    rows = [v["rows"] for v in audit["indices"].values()]
-    first = max(v["first"] for v in audit["indices"].values())
-    last = max(v["last"] for v in audit["indices"].values())
+    ok_audit = [v for v in audit["indices"].values() if v.get("ok")]
+    if not ok_audit:
+        raise RuntimeError("五个宽基全部取数失败：栏目四不出数")
+    rows = [v["rows"] for v in ok_audit]
+    first = max(v["first"] for v in ok_audit)
+    last = max(v["last"] for v in ok_audit)
 
     mod = {
         "as_of": last,
