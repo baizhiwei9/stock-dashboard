@@ -65,6 +65,9 @@ IDV = pd.read_csv(os.path.join(D, "industry_div.csv"))
 # 栏目四：ETF存量资金 MACD 快照（由 run_daily.py 的 7b 步骤从 etf_macd_monitor 拷入；缺失时栏目降级）
 _mp = os.path.join(D, "macd_module.json")
 MACD = json.load(open(_mp, encoding="utf-8")) if os.path.exists(_mp) else None
+# 栏目四数据来源标注（与 etf_macd_monitor/datasource.py 保持一致，改口径只改这一处）
+_MACD_DS = "CN.MARKET.ETF.SHARE / ETF.PRICE / INDEX.DAILY"
+
 MACD_ORDER = ["沪深300", "中证500", "中证1000", "创业板", "科创50"]
 # 栏目四「全部子图合并大图」：由 run_daily.py 从 etf_macd_monitor 拷到工作目录根（与报告同级），
 # 路径写入 macd_module.json 的 combined_report_png；供 .md 报告引用与飞书图文卡片上传。
@@ -530,8 +533,8 @@ if MACD:
             f"- **单张合成图**：`{MACD_COMBINED}`（与本报告同目录）\n"
             f"- 合成内容：**{_nbA} 个宽基 × 2 面板 = {_nbA * 2} 个子图**，每行一个宽基——**左列**＝该宽基对应 ETF 组合"
             f"总市值，**右列**＝DIF / DEA / MACD柱（含零轴虚线、信号点标注），不遗漏任一宽基、任一子图。\n"
-            f"- 生成方式：全部由代码生成（`etf_macd_monitor/plot_macd_all.py`；数据经 AKShare→TuShare→网页三级回退"
-            f"自动采集），不使用任何外部手工素材。")
+            f"- 生成方式：全部由代码生成（`etf_macd_monitor/plot_macd_all.py`；数据经 DataHub EDB 数据集"
+            f"（{_MACD_DS}）取得，统一凭据与降级），不使用任何外部手工素材。")
     else:
         _cl = MACD.get("charts", {})
         _macd_sec.append("\n".join(f"- {nm}：`{_cl[nm]}`" for nm in MACD_ORDER if nm in _cl) or "- 未生成图表")
@@ -722,7 +725,7 @@ else:
                    f"每行一个宽基——**左列**＝该宽基对应 ETF 组合总市值，**右列**＝DIF/DEA/MACD柱"
                    f"（含零轴虚线、信号点标注）。\n"
                    f"- 生成方式：全部由代码生成（`etf_macd_monitor/plot_macd_all.py`；数据经 "
-                   f"AKShare→TuShare→网页三级回退自动采集），不使用任何外部手工素材。\n"
+                   f"DataHub EDB 数据集（{_MACD_DS}）取得，统一凭据与降级），不使用任何外部手工素材。\n"
                    f"- 该合成图同时嵌入飞书图文卡片。")
     else:
         cl = MACD.get("charts", {})
