@@ -21,3 +21,6 @@ from chanlun.fractal import chan_fractal as _impl  # noqa: E402
 for _k, _v in vars(_impl).items():
     if not (_k.startswith("__") and _k.endswith("__")):
         globals()[_k] = _v
+
+if __name__ == "__main__":
+    raise SystemExit(_impl.main())
