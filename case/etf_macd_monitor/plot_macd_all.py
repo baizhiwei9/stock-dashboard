@@ -297,7 +297,7 @@ def plot_combined(names=None, out_name=COMBINED_NAME, title_extra=""):
              ha="center", fontsize=8.0, color="#444444")
     fig.text(0.5, 0.028,
              "右列＝该 ETF 组合存量资金 MACD（DIF/DEA/柱，柱=2×(DIF−DEA)，红正绿负）"
-             "　｜　近100个交易日　｜　指数取新浪指数日线，ETF 数据经 AKShare／TuShare／网页多级回退、代码采集",
+             "　｜　近100个交易日　｜　指数取 DataHub EDB CN.MARKET.INDEX.DAILY，ETF 数据经 DataHub EDB 统一取得、代码采集",
              ha="center", fontsize=8.0, color="#444444")
     fig.text(0.5, 0.011,
              "触发口径：零轴上金叉／零轴下死叉／上穿零轴／跌破零轴"

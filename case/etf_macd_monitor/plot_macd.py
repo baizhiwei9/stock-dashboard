@@ -157,7 +157,7 @@ def plot_one(name, title_extra=""):
     ax2.set_xticklabels([_dates_str(ds)[t] for t in ticks], fontsize=9, rotation=0)
 
     fig.text(0.01, 0.004,
-             f"数据：{name}对应ETF份额×单位净值合计（AKShare/TuShare/网页三级回退）　"
+             f"数据：{name}对应ETF份额×收盘价合计（DataHub EDB：CN.MARKET.ETF.SHARE / ETF.PRICE）　"
              f"区间 {ds[0]}~{ds[-1]}　MACD(10,20,5)　柱=2×(DIF−DEA)　红正绿负　"
              f"触发口径：零轴上金叉／零轴下死叉／上穿零轴／跌破零轴（零轴下金叉与零轴上死叉不触发）\n"
              f"重点突出标记：风险＝红色星★，机会＝绿色月，两者均标注于左右两面板区间末点且与标题着色同义",

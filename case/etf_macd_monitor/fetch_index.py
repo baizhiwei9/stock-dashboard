@@ -30,6 +30,15 @@ SER = os.path.join(HERE, "data", "series")
 IDX = os.path.join(HERE, "data", "index")
 
 
+def _drop_stale(name):
+    """指数取数失败时删掉旧序列，绘图回退为仅总市值口径，避免沿用旧点位。"""
+    p = os.path.join(IDX, f"{name}.csv")
+    try:
+        os.remove(p)
+    except OSError:
+        pass
+
+
 def align(df, dates):
     """把指数序列对齐到 series 的交易日网格：缺日 ffill（停牌/无行情沿用前值）。"""
     d = df.set_index("trade_date")["close"].reindex(dates)
@@ -47,15 +56,18 @@ def build(start=None, end=None):
         code = info.get("index_code")
         sp = os.path.join(SER, f"{name}.csv")
         if not code:
+            _drop_stale(name)
             print(f"[skip] {name} 未配置 index_code")
             continue
         if not os.path.exists(sp):
+            _drop_stale(name)
             print(f"[skip] {name} 缺 series 文件")
             continue
         dates = pd.read_csv(sp).trade_date.astype(int).tolist()
         try:
             raw = ds.fetch_index([code], min(start, dates[0]), max(end, dates[-1]))
         except ds.DataUnavailable as e:
+            _drop_stale(name)
             print(f"!! {name} 指数行情取数失败：{str(e)[:160]}")
             audit[name] = {"index_code": code, "ok": False, "error": str(e)[:200]}
             continue

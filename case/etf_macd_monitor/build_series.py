@@ -30,6 +30,15 @@ SER = os.path.join(HERE, "data", "series")
 KEEP = 100
 
 
+def _drop_stale(name):
+    """取数失败时删掉旧序列，避免 macd_signals 继续用上一交易日数据。"""
+    p = os.path.join(SER, f"{name}.csv")
+    try:
+        os.remove(p)
+    except OSError:
+        pass
+
+
 def _index_frame(panel, codes):
     """把长表面板拼成该宽基的「总市值 / 净申赎」两列序列（仅保留全部 ETF 都有数据的日期）。"""
     nav = panel.pivot_table(index="trade_date", columns="ts_code", values="nav").sort_index()
@@ -70,6 +79,7 @@ def build(start=None, end=None, prefer_fresh=True):
         except ds.DataUnavailable as e:
             entry["error"] = str(e)[:300]
             audit["indices"][idx_name] = entry
+            _drop_stale(idx_name)
             print(f"!! {idx_name} 取数失败：{entry['error']}")
             continue
         meta = r["meta"]
@@ -78,6 +88,7 @@ def build(start=None, end=None, prefer_fresh=True):
         if out is None or len(out) < 30:
             entry["error"] = f"有效交易日不足（{0 if out is None else len(out)} 行）"
             audit["indices"][idx_name] = entry
+            _drop_stale(idx_name)
             print(f"!! {idx_name} 序列不足：{entry['error']}")
             continue
         out.to_csv(os.path.join(SER, f"{idx_name}.csv"), index=False)
