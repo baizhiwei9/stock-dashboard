@@ -1,0 +1,106 @@
+{
+  "coverage_target": 0.9,
+  "max_etf_per_index": 6,
+  "selection_rule": "按最新AUM降序累计覆盖≥90%（上限6只）",
+  "indices": {
+    "沪深300": {
+      "index_code": "000300.SH",
+      "etfs": [
+        "510300.SH",
+        "510310.SH",
+        "510330.SH",
+        "159919.SZ",
+        "515330.SH"
+      ],
+      "etf_names": [
+        "华泰柏瑞沪深300ETF",
+        "易方达沪深300ETF",
+        "华夏沪深300ETF",
+        "嘉实沪深300ETF",
+        "天弘沪深300ETF"
+      ],
+      "family_total_aum_yi": 3508.43,
+      "covered_aum_yi": 3212.8,
+      "coverage_pct": 91.6,
+      "snapshot_date": "20261023"
+    },
+    "中证500": {
+      "index_code": "000905.SH",
+      "etfs": [
+        "510500.SH",
+        "159922.SZ",
+        "512500.SH",
+        "510580.SH",
+        "510510.SH"
+      ],
+      "etf_names": [
+        "南方中证500ETF",
+        "嘉实中证500ETF",
+        "华夏中证500ETF",
+        "易方达中证500ETF",
+        "广发中证500ETF"
+      ],
+      "family_total_aum_yi": 787.07,
+      "covered_aum_yi": 719.13,
+      "coverage_pct": 91.4,
+      "snapshot_date": "20261023"
+    },
+    "中证1000": {
+      "index_code": "000852.SH",
+      "etfs": [
+        "512100.SH",
+        "159845.SZ",
+        "560010.SH",
+        "159633.SZ"
+      ],
+      "etf_names": [
+        "南方中证1000ETF",
+        "华夏中证1000ETF",
+        "广发中证1000ETF",
+        "易方达中证1000ETF"
+      ],
+      "family_total_aum_yi": 504.82,
+      "covered_aum_yi": 476.24,
+      "coverage_pct": 94.3,
+      "snapshot_date": "20261023"
+    },
+    "创业板": {
+      "index_code": "399006.SZ",
+      "etfs": [
+        "159915.SZ",
+        "159952.SZ",
+        "159977.SZ",
+        "159948.SZ"
+      ],
+      "etf_names": [
+        "易方达创业板ETF",
+        "广发创业板ETF",
+        "天弘创业板ETF",
+        "南方创业板ETF"
+      ],
+      "family_total_aum_yi": 1187.27,
+      "covered_aum_yi": 1085.18,
+      "coverage_pct": 91.4,
+      "snapshot_date": "20261023"
+    },
+    "科创50": {
+      "index_code": "000688.SH",
+      "etfs": [
+        "588000.SH",
+        "588080.SH",
+        "588050.SH",
+        "588060.SH"
+      ],
+      "etf_names": [
+        "华夏上证科创板50成份ETF",
+        "易方达上证科创板50成份ETF",
+        "工银瑞信上证科创板50成份ETF",
+        "广发上证科创板50成份ETF"
+      ],
+      "family_total_aum_yi": 1945.79,
+      "covered_aum_yi": 1777.19,
+      "coverage_pct": 91.3,
+      "snapshot_date": "20261023"
+    }
+  }
+}

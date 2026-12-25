@@ -45,7 +45,26 @@ import dh  # noqa: E402  DataHub/EDB 唯一取数入口（本工程不再直连�
 import pandas as pd  # noqa: E402
 
 D = os.path.join(HERE, "data")
-MACD_DIR = os.path.join(WORK, "etf_macd_monitor")          # 栏目四：ETF存量资金 MACD 独立工程
+def _resolve_macd_dir():
+    """栏目四引擎目录：环境变量 MACD_DIR > 打包布局（与主链路同级）> 仓库布局（<repo>/case/ 下）。
+
+    2026-12-25：引擎此前只存在于会话目录、未入仓，部署副本找不到 tasks/etf_macd_monitor，
+    栏目四长期降级为「未找到 data/macd_module.json」。改为按候选顺序定位，并把实际
+    尝试过的路径写进失败日志，避免再靠猜。
+    """
+    cands = []
+    env = (os.environ.get("MACD_DIR") or "").strip()
+    if env:
+        cands.append(os.path.abspath(env))
+    cands.append(os.path.join(WORK, "etf_macd_monitor"))
+    cands.append(os.path.join(os.path.dirname(WORK), "case", "etf_macd_monitor"))
+    for c in cands:
+        if os.path.exists(os.path.join(c, "run_chain.py")):
+            return c
+    return cands[0] if env else cands[1]
+
+
+MACD_DIR = _resolve_macd_dir()                             # 栏目四：ETF存量资金 MACD 独立工程
 MACD_CHAIN = os.path.join(MACD_DIR, "run_chain.py")
 REPORT_NAME = "市场融资风险扫描日报"
 NAME_MARGIN = "市场融资风险扫描日报（两融专项）"
@@ -342,7 +361,8 @@ def run_macd_chain(base, timeout=1800):
          供 .md 报告引用与飞书图文卡片上传。
     失败仅告警、不中断其余栏目。"""
     if not os.path.exists(MACD_CHAIN):
-        log(f"!! MACD 链路脚本缺失：{MACD_CHAIN}，栏目四将读取已有快照或标记缺失")
+        log(f"!! MACD 链路脚本缺失：{MACD_CHAIN}（候选：$MACD_DIR / {os.path.join(WORK, 'etf_macd_monitor')} "
+            f"/ {os.path.join(os.path.dirname(WORK), 'case', 'etf_macd_monitor')}），栏目四将读取已有快照或标记缺失")
         return False
     r = subprocess.run([sys.executable, MACD_CHAIN], capture_output=True, text=True,
                        cwd=MACD_DIR, timeout=timeout)
