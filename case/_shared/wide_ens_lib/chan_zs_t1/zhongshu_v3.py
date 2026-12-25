@@ -2,6 +2,8 @@
 # -*- coding: utf-8 -*-
 """缠论中枢 v3 · 日频正确口径 + 中枢外 AC 判定
 
+缠论构造已统一在 techAnly-summary `chanlun.fractal.chan_zs_v3`；本文件只保留数据/评估逻辑。
+
 【修正历史】
 v1（17:47 那轮）致命 bug：每完成一笔就重取最近 3 笔重叠当新中枢 → 中枢一直跟着价格漂，
    寿命只有 10.7 天、13 年切换 313 次、带宽只有日均振幅 2.15 倍。这不是中枢。
@@ -37,6 +39,17 @@ import argparse
 import warnings
 
 warnings.filterwarnings('ignore')
+# ── 缠论研究口径构造：统一走 techAnly-summary ──────────────────────────
+_CASE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+_LIB = os.path.join(_CASE, "_lib")
+if _LIB not in sys.path:
+    sys.path.insert(0, _LIB)
+try:
+    from tech_root import ensure_tech_on_path as _ensure_tech
+    _ensure_tech(__file__)
+except Exception:  # noqa: BLE001
+    pass
+from chanlun.fractal.chan_zs_v3 import chan_v3, pivots_v3  # noqa: E402
 try:
     from wsenv import WS                     # case/_shared/wide_ens_lib/wsenv.py
 except ImportError:                              # 单独拷出去跑时退到文件所在仓根
@@ -47,80 +60,13 @@ import numpy as np
 import pandas as pd
 from scipy.stats import binomtest, spearmanr
 
-from span_sens import merge_bars, build_bi, segs_from_bi, IDX, RAW
+from span_sens import IDX, RAW
 
 OUT = os.path.join(WS, '.cache/chan_zs_t1')
 
 
-def pivots_v3(segs, mb, n_raw):
-    """中枢：三笔重叠成立 → 锁定 → 延伸 → 一笔完全离开即结束"""
-    done = []
-    for k, s in enumerate(segs):
-        j1 = s['i1'] + 1
-        done.append(mb[j1][3] if j1 < len(mb) else n_raw)
-
-    plist = []
-    k = 0
-    while k + 2 < len(segs):
-        w = segs[k:k + 3]
-        zg = min(x['hi'] for x in w)
-        zd = max(x['lo'] for x in w)
-        if zg <= zd:
-            k += 1
-            continue
-        end = k + 2
-        m = k + 3
-        while m < len(segs):
-            s = segs[m]
-            if (s['lo'] <= zg) and (s['hi'] >= zd):
-                end = m          # 仍重叠 → 延伸
-                m += 1
-            else:
-                break            # 一笔完全离开 → 中枢结束
-        plist.append((k, end, zd, zg))
-        k = end                  # 离开笔作为下一中枢的起点
-
-    zd_a = np.full(n_raw, np.nan)
-    zg_a = np.full(n_raw, np.nan)
-    pid = np.full(n_raw, -1, dtype=int)
-    for idx, (s0, s1, zd, zg) in enumerate(plist):
-        t_on = done[s0 + 2]
-        t_off = done[s1] if s1 < len(segs) else n_raw
-        lo_i = min(max(t_on, 0), n_raw)
-        hi_i = min(max(t_off, 0), n_raw)
-        if hi_i > lo_i:
-            zd_a[lo_i:hi_i] = zd
-            zg_a[lo_i:hi_i] = zg
-            pid[lo_i:hi_i] = idx
-
-    # ⚠️ 关键修正（2026-10-21 23:05）：中枢结束到下一个中枢成立之间有空窗，
-    # 这段价格仍是「相对上一个中枢」的离开段，不能标成「无中枢」。
-    # 用上一个中枢的 ZD/ZG 前向填充，直到新中枢成立。
-    if len(plist):
-        for i in range(1, n_raw):
-            if not np.isfinite(zd_a[i]) and np.isfinite(zd_a[i - 1]):
-                zd_a[i] = zd_a[i - 1]
-                zg_a[i] = zg_a[i - 1]
-                pid[i] = pid[i - 1]
-    return zd_a, zg_a, pid, plist
 
 
-def chan_v3(close, high, low, span=3):
-    mb = merge_bars(high.values if hasattr(high, 'values') else high,
-                    low.values if hasattr(low, 'values') else low)
-    n = len(close)
-    if len(mb) < 12:
-        return pd.DataFrame({'zd': np.nan, 'zg': np.nan, 'chan': 'none', 'pid': -1}, index=close.index)
-    bi = build_bi(mb, span)
-    if len(bi) < 4:
-        return pd.DataFrame({'zd': np.nan, 'zg': np.nan, 'chan': 'none', 'pid': -1}, index=close.index)
-    segs = segs_from_bi(bi)
-    zd, zg, pid, _ = pivots_v3(segs, mb, n)
-    c = close.values
-    st = np.where(~np.isfinite(zd), 'none',
-                  np.where((c >= zd) & (c <= zg), 'inside',
-                           np.where(c > zg, 'above', 'below')))
-    return pd.DataFrame({'zd': zd, 'zg': zg, 'chan': st, 'pid': pid}, index=close.index)
 
 
 def load():

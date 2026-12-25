@@ -13,6 +13,8 @@
 | `datahub_fetch.py` | 取数层：五宽基日线、利差因子、跨市场因子（**全部走 DataHub**） |
 | `wide_ens/` | 候选家族训练/选模/卡片（`hunt70` `multi_scale` `enhanced` `train_one` `unified_*` `wd_refresh` …） |
 | `chan_zs_t1/` | 缠论中枢 v3 + AC + 波动档 + 双轨台账（`today_dual` `dual_ledger` `zhongshu_v3` `span_sens` `vol_layer`） |
+
+`chan_zs_t1/` 的缠论构造函数由 techAnly-summary `chanlun.fractal.chan_zs_v3` 提供，本目录只保留数据加载、研究驱动与评估。
 | `wide_daily/` | 日频面板与横向比较（`core` `compare_horizon`） |
 | `research_wf/` | walk-forward 特征构建（`xm_incr_test`） |
 | `bin/` | `trade_day.py`（DataHub 交易日历）、`marketdb.py`（只读垫片，实际未被宽基任务用） |
