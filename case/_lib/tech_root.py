@@ -29,13 +29,20 @@ import sys
 
 ENV_NAMES = ("TECHANLY_ROOT", "TECHANLY_HOME", "TECH_WS", "TECHANLY_WS")
 MARKER = os.path.join("chanlun", "multiscale", "chanlun_backtest", "index_factors.py")
+CHAN_MARKER = os.path.join("chanlun", "fractal", "chan_fractal.py")
 _STRUCT_MARKERS = ("members.toml", "members.public.toml", "bootstrap.sh")
 _SUBMODULE = "chanlun.multiscale.chanlun_backtest.index_factors"
+_CHAN_SUBMODULE = "chanlun.fractal.chan_fractal"
 
 
 def _is_tech_root(path):
     """目录确为 techAnly-summary 源码根（含正本模块），不是同名残留目录。"""
     return bool(path) and os.path.isfile(os.path.join(path, MARKER))
+
+
+def _is_chan_root(path):
+    """目录含 chanlun/fractal 分型正本（缠论分型脚本只需分型库，不要求 multiscale）。"""
+    return bool(path) and os.path.isfile(os.path.join(path, CHAN_MARKER))
 
 
 def _chanlun_importable():
@@ -44,6 +51,34 @@ def _chanlun_importable():
         return importlib.util.find_spec(_SUBMODULE) is not None
     except (ImportError, ValueError, AttributeError):
         return False
+
+
+def _chan_importable():
+    """当前解释器是否已能解析 chanlun.fractal 分型正本。"""
+    try:
+        return importlib.util.find_spec(_CHAN_SUBMODULE) is not None
+    except (ImportError, ValueError, AttributeError):
+        return False
+
+
+def _installed_chan_root():
+    """已安装 chanlun 包反推出的源码根（含 chanlun/fractal 正本）。"""
+    try:
+        spec = importlib.util.find_spec("chanlun")
+    except (ImportError, ValueError, AttributeError):
+        return ""
+    if spec is None:
+        return ""
+    for loc in list(getattr(spec, "submodule_search_locations", None) or []):
+        root = os.path.dirname(os.path.abspath(loc))
+        if _is_chan_root(root):
+            return root
+    origin = getattr(spec, "origin", None)
+    if origin and origin.endswith(".py"):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(origin)))
+        if _is_chan_root(root):
+            return root
+    return ""
 
 
 def _installed_tech_root():
@@ -157,4 +192,40 @@ def ensure_tech_on_path(start=None):
             sys.path.insert(0, path)
         importlib.invalidate_caches()
         return path
+    return ""
+
+
+def ensure_chan_on_path(start=None):
+    """确保 chanlun.fractal 正本可 import（按 techAnly 分型库根校验）。
+
+    与 ``ensure_tech_on_path`` 同一候选顺序，但校验的是
+    ``chanlun/fractal/chan_fractal.py`` 而非 multiscale 因子模块：
+    缠论分型脚本/chanlib shim 只需分型库。返回源码根、``"installed"`` 或空串。
+    """
+    for name in ENV_NAMES:
+        value = (os.environ.get(name) or "").strip()
+        if not value:
+            continue
+        path = os.path.abspath(os.path.expanduser(value))
+        if not _is_chan_root(path):
+            continue
+        if path not in sys.path:
+            sys.path.insert(0, path)
+        importlib.invalidate_caches()
+        return path
+
+    # 先查源码根再探已安装包：find_spec 会缓存 chanlun/chanlun.fractal 的
+    # namespace 路径，若被机器上残留的旧 editable 安装抢先命中，后续即使
+    # 找到了正确源码根也仍会导入旧包。
+    for path in tech_candidates(start):
+        if not _is_chan_root(path):
+            continue
+        path = os.path.abspath(path)
+        if path not in sys.path:
+            sys.path.insert(0, path)
+        importlib.invalidate_caches()
+        return path
+
+    if _chan_importable():
+        return _installed_chan_root() or "installed"
     return ""

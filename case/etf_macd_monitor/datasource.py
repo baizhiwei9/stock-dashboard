@@ -38,8 +38,6 @@ DS_SHARE = "CN.MARKET.ETF.SHARE"
 DS_PRICE = "CN.MARKET.ETF.PRICE"
 DS_INDEX = "CN.MARKET.INDEX.DAILY"
 
-_AK_ENV = ("AK_DATA_ROOT", "EDB_REPO", "DATA_HUB_PATH", "DATAHUB_DIR")
-
 
 class DataUnavailable(RuntimeError):
     """DataHub 取数失败（区别于「当日确实无数据」）。"""
@@ -50,21 +48,12 @@ _EDB = None
 
 def _ak_roots():
     """ak_data 仓库根候选（按优先级）。必须先定位再导入：pylibs 里可能装了旧副本，
-    其 EDB 指向别的库文件（实测无 ETF 数据），先 import 会命中它而静默取到空表。"""
-    cands = []
-    for k in _AK_ENV:
-        v = (os.environ.get(k) or "").strip()
-        if v:
-            cands.append(os.path.abspath(v))
-    ws = _paths.workspace()
-    if ws:
-        cands += [os.path.join(ws, "ak-data"), os.path.join(ws, "projects", "ak-data"),
-                  os.path.join(ws, "projects", "AnchorStructor", "ak-data")]
-    out = []
-    for d in cands:
-        if d and d not in out and os.path.isdir(os.path.join(d, "ak_data", "edb")):
-            out.append(d)
-    return out
+    其 EDB 指向别的库文件（实测无 ETF 数据），先 import 会命中它而静默取到空表。
+
+    统一走 ``_paths.ak_dirs()``（复用 case/_lib/akdata_root.py）：支持
+    AKDATA_ROOT / AK_DATA_DIR、仓库同级 ../ak-data 与 DUMATE_WORKSPACE 的解包。
+    """
+    return _paths.ak_dirs()
 
 
 def _edb():
@@ -75,7 +64,8 @@ def _edb():
     roots = _ak_roots()
     if not roots:
         raise DataUnavailable(
-            "找不到 ak_data.edb（DataHub 数据层）：可设 AK_DATA_ROOT/EDB_REPO 指向 ak-data 仓库")
+            "找不到 ak_data.edb（DataHub 数据层）：可设 AKDATA_ROOT/AK_DATA_ROOT/AK_DATA_DIR/EDB_REPO "
+            "指向 ak-data 仓库，并确认 data_hub 仓库（DATAHUB_ROOT）可用")
     for d in reversed(roots):             # 逆序插到 0 位，使首个候选排在 sys.path 最前
         if d in sys.path:
             sys.path.remove(d)

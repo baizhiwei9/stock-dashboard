@@ -43,9 +43,10 @@ for c, df in frames.items():
                  "笔数": len(r["结构"]["笔端点"]), "中枢数": len(r["结构"]["中枢"]),
                  "机会数": len(r["交易机会"])})
     for op in r["交易机会"]:
-        rows.append({"ts_code": c, "name": NAME.get(c, c), "行号": op["行号"], "时间": op["时间"],
+        rows.append({"ts_code": c, "name": NAME.get(c, c), "行号": op["行号"],
+                     "端点行号": op.get("端点行号", op["行号"]), "时间": op["时间"],
                      "价格": op["价格"], "方向": op["方向"], "类型": op["类型"], "说明": op["说明"]})
-sig = pd.DataFrame(rows).drop_duplicates(["ts_code", "行号", "类型"])
+sig = pd.DataFrame(rows).drop_duplicates(["ts_code", "行号", "类型", "端点行号"])
 sig.to_csv(os.path.join(WORK, "chan_signals_all.csv"), index=False, encoding="utf-8-sig")
 pd.DataFrame(meta).to_csv(os.path.join(WORK, "chan_meta.csv"), index=False, encoding="utf-8-sig")
 print("去重信号 %d 条，涉及 %d 只" % (len(sig), sig.ts_code.nunique()))

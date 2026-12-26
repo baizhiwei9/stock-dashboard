@@ -63,6 +63,44 @@ MACD = json.load(open(_mp, encoding="utf-8")) if os.path.exists(_mp) else None
 _MACD_DS = "CN.MARKET.ETF.SHARE / ETF.PRICE / INDEX.DAILY"
 
 MACD_ORDER = ["沪深300", "中证500", "中证1000", "创业板", "科创50"]
+
+def _macd_n_bases(macd, order):
+    """宽基总数：优先快照 n_bases，缺失时按实际产出的 bases 计（不写死 5）。"""
+    if not macd:
+        return 0
+    try:
+        n = int(macd.get("n_bases") or 0)
+    except (TypeError, ValueError):
+        n = 0
+    bases = macd.get("bases") or {}
+    return n if n > 0 else len([x for x in order if x in bases])
+
+
+def _macd_missing_note(macd, order):
+    """缺失宽基及原因（有宽基未产出时显式列出，避免写成「未触发」）。"""
+    if not macd:
+        return ""
+    bases = macd.get("bases") or {}
+    missing = [x for x in order if x not in bases]
+    if not missing:
+        return ""
+    info = macd.get("missing_bases") or macd.get("missing") or {}
+    parts = []
+    for nm in missing:
+        d = info.get(nm) if isinstance(info, dict) else None
+        if isinstance(d, dict):
+            reason = str(d.get("error") or d.get("reason") or "").strip()
+            codes = d.get("missing_codes") or []
+            if codes:
+                reason = (reason + "；" if reason else "") + "缺代码 " + ",".join(str(c) for c in codes)
+        else:
+            reason = str(d).strip() if d else ""
+        parts.append(nm + "（" + (reason or "未产出序列（取数失败或有效交易日不足）") + "）")
+    return "缺失宽基：" + "、".join(parts)
+
+
+_nb = _macd_n_bases(MACD, MACD_ORDER) if MACD else 0
+_missing_txt = _macd_missing_note(MACD, MACD_ORDER) if MACD else ""
 # 栏目四「全部子图合并大图」：由 run_daily.py 从 etf_macd_monitor 拷到工作目录根（与报告同级），
 # 路径写入 macd_module.json 的 combined_report_png；供 .md 报告引用与飞书图文卡片上传。
 MACD_COMBINED = (MACD.get("combined_report_png") if MACD else None)
@@ -510,7 +548,7 @@ if QA:
 # 该节内容全部由脚本按快照确定性生成，不使用模型即时撰写。快照缺失时整节降级不出图。
 _macd_sec = []
 if MACD:
-    _nbA = len([n for n in MACD_ORDER if n in mb])
+    _nbA = _nb
     _macd_sec.append("## 附栏目 · ETF存量资金MACD突破监控（全部子图合并大图）")
     _macd_sec.append(
         f"> 口径：与《{NAME_OTHER}》报告的「栏目四（存量资金MACD）」**同源同图**（同一 `data/macd_module.json` 快照），"
@@ -521,6 +559,9 @@ if MACD:
         f"触发口径：**零轴上金叉 / 零轴下死叉 / 上穿零轴 / 跌破零轴**（零轴下金叉、零轴上死叉不触发）。"
         f"今日触发 **{MACD['n_triggered']}/{MACD['n_bases']}** 宽基｜{MK_OPP}机会 **{len(MACD['opportunity'])}** 项 · "
         f"{MK_RISK}风险 **{len(MACD['risk'])}** 项。")
+    if _missing_txt:
+        _macd_sec.append(f"> **数据覆盖提示**：{_missing_txt}。以上统计仅基于已产出的 {_nb} 个宽基；"
+                         f"缺失宽基未纳入统计，不能视为未触发。")
     if MACD_COMBINED:
         _macd_sec.append(
             f"![ETF存量资金MACD全部子图合并大图]({os.path.basename(MACD_COMBINED)})\n\n"
@@ -533,17 +574,17 @@ if MACD:
     else:
         _cl = MACD.get("charts", {})
         _macd_sec.append("\n".join(f"- {nm}：`{_cl[nm]}`" for nm in MACD_ORDER if nm in _cl) or "- 未生成图表")
-    _macd_sec.append("### 一、五宽基信号明细（金额单位：亿元，4 位小数）")
+    _macd_sec.append(f"### 一、宽基信号明细（{_nb} 个宽基，金额单位：亿元，4 位小数）")
     _macd_sec.append(table(["宽基", "当日信号", "DIF", "DEA", "MACD柱", "净申赎", "机会/风险标记"],
                            [[r[0], r[1], r[2], r[3], r[4], r[5], r[10]] for r in macd_rows]))
     _macd_sec.append("### 二、机会 / 风险判定依据")
     _macd_sec.append(f"**{MK_OPP} 机会项**\n" + ("\n".join(macd_opp) if macd_opp else "- 无"))
     _macd_sec.append(f"**{MK_RISK} 风险项**\n"
-                     + ("\n".join(macd_risk) if macd_risk else "- 无（当日五宽基均无 MACD 风险信号与大额赎回）"))
+                     + ("\n".join(macd_risk) if macd_risk else f"- 无（当日 {_nb} 个宽基均无 MACD 风险信号与大额赎回）"))
     _macd_sec.append(
         f"### 三、与两融栏目的联动阅读\n"
-        f"- 本栏目读数为**存量资金趋势信号**：五宽基 ETF 存量资金净申赎处近{mwin['n_trading_days']}日高位，"
-        f"{n_res}/5 宽基触发「大额申购共振」（净申赎额 > 85% 分位），大额赎回 {n_red}/5 项。\n"
+        f"- 本栏目读数为**存量资金趋势信号**：{_nb} 个宽基 ETF 存量资金净申赎处近{mwin['n_trading_days']}日高位，"
+        f"{n_res}/{_nb} 宽基触发「大额申购共振」（净申赎额 > 85% 分位），大额赎回 {n_red}/{_nb} 项。\n"
         f"- 与两融栏目对照：场内杠杆端（融资余额）仍在持续净流出、宽基 ETF 获逆势净申购——"
         f"两者共同指向「**宽基增量承接、场内杠杆去化**」的分歧盘结构，本报告内一并呈现以便交叉印证。\n"
         f"- {MK_RISK} 提示：大额申购共振属存量资金趋势信号，不构成反转确认；"
@@ -578,7 +619,7 @@ mdA.append(table(["项目", "状态", "关键读数"], [
     ["③ 强平脆弱前 10", f"{MK_RISK} {len(risk10)} 只", "融资占比>8% 且偿还加速且股价创新低"],
     ["④ 存量资金MACD（附）",
      (f"{MK_OPP} 机会 {len(MACD['opportunity'])} · {MK_RISK} 风险 {len(MACD['risk'])}" if MACD else "数据缺失"),
-     (f"五宽基触发 {MACD['n_triggered']}/{MACD['n_bases']}｜数据日期 {MACDDSHOW}｜见下方「附栏目」（与资金流与宽度报告同源同图）"
+     (f"{_nb} 个宽基触发 {MACD['n_triggered']}/{MACD['n_bases']}｜数据日期 {MACDDSHOW}｜见下方「附栏目」（与资金流与宽度报告同源同图）"
       if MACD else "未找到 data/macd_module.json")],
 ]))
 
@@ -657,7 +698,7 @@ mdB.append(table(["栏目", "状态", "关键读数"], [
     ["② 市场宽度", f"{B['level']}（{B['wstate']}）{B_MARK}",
      f"涨跌比 {B['ad_ratio']}｜站上20MA {B['r20']}%｜创新低 {B['nl20']}家｜综合分位 P{B['composite_pct']}"],
     ["③ ETF存量资金MACD", (f"{MK_OPP}机会 {len(MACD['opportunity'])} / {MK_RISK}风险 {len(MACD['risk'])}" if MACD else "数据缺失"),
-     (f"五宽基触发 {MACD['n_triggered']}/{MACD['n_bases']}｜大额申购共振 {n_res}/5｜大额赎回 {n_red}/5｜数据日期 {MACDDSHOW}"
+     (f"{_nb} 个宽基触发 {MACD['n_triggered']}/{MACD['n_bases']}｜大额申购共振 {n_res}/{_nb}｜大额赎回 {n_red}/{_nb}｜数据日期 {MACDDSHOW}"
       if MACD else "未找到 data/macd_module.json（MACD 链路未执行）")],
     ["联动结论", f"{cross_verdict} {act_mark(cross_action)}", f"操作建议：{cross_action}"],
 ]))
@@ -697,7 +738,7 @@ else:
     mdB.append(f"### 一、栏目读数（数据日期 {MACDDSHOW}）\n"
                f"- **数据日期：{MACDDSHOW}（{wd(MACDDATE)}）**——MACD 栏目独立取数，"
                f"与两融基准日 {DSHOW}（{wd(DATE)}）各按自身最新可得日标注。\n"
-               f"- 监控口径：五宽基各自**独立**监控其对应 ETF 组合的**总市值**与**净申赎**序列，互不混合；"
+               f"- 监控口径：{_nb} 个宽基各自**独立**监控其对应 ETF 组合的**总市值**与**净申赎**序列，互不混合；"
                f"合并图左列同时叠加该宽基**对应指数收盘点位**，用于识别「总市值上行 vs 指数下行」的背离。\n"
                f"- 参数与窗口：MACD **(10,20,5)**｜滚动窗口 **近{mwin['n_trading_days']}个交易日**"
                f"（{pk(mwin['first_date'])} ~ {pk(mwin['last_date'])}）｜"
@@ -706,14 +747,17 @@ else:
                f"（零轴下金叉与零轴上死叉不触发）。\n"
                f"- 今日触发：**{MACD['n_triggered']}/{MACD['n_bases']}** 宽基｜"
                f"{MK_OPP}机会 **{len(MACD['opportunity'])}** 项 · {MK_RISK}风险 **{len(MACD['risk'])}** 项")
-    mdB.append("### 二、五宽基信号明细（金额单位：亿元，4 位小数）")
+    if _missing_txt:
+        mdB.append(f"> **数据覆盖提示**：{_missing_txt}。以上统计仅基于已产出的 {_nb} 个宽基；"
+                   f"缺失宽基未纳入统计，不能视为未触发。")
+    mdB.append(f"### 二、宽基信号明细（{_nb} 个宽基，金额单位：亿元，4 位小数）")
     mdB.append(table(["宽基", "当日信号", "DIF", "DEA", "MACD柱", "净申赎",
                       "85%分位", "15%分位", "大额申购共振", "大额赎回", "机会/风险标记"], macd_rows))
     mdB.append("### 三、机会 / 风险判定依据")
     mdB.append(f"**{MK_OPP} 机会项**\n" + ("\n".join(macd_opp) if macd_opp else "- 无"))
-    mdB.append(f"**{MK_RISK} 风险项**\n" + ("\n".join(macd_risk) if macd_risk else "- 无（当日五宽基均无 MACD 风险信号与大额赎回）"))
+    mdB.append(f"**{MK_RISK} 风险项**\n" + ("\n".join(macd_risk) if macd_risk else f"- 无（当日 {_nb} 个宽基均无 MACD 风险信号与大额赎回）"))
     mdB.append("### 四、合并大图（全部子图合成为单张）")
-    _nbase = len([n for n in MACD_ORDER if n in mb])
+    _nbase = _nb
     if MACD_COMBINED:
         mdB.append(f"![ETF存量资金MACD全部子图合并大图]({os.path.basename(MACD_COMBINED)})\n\n"
                    f"- **单张合成图（落于本报告同目录）**：`{MACD_COMBINED}`\n"
@@ -727,8 +771,8 @@ else:
         cl = MACD.get("charts", {})
         mdB.append("\n".join(f"- {nm}：`{cl[nm]}`" for nm in MACD_ORDER if nm in cl) or "- 未生成图表")
     mdB.append("### 五、栏目解读")
-    mdB.append(f"- {MK_OPP} 五宽基 ETF 存量资金净申赎普遍处于近100日高位：**{n_res}/5** 宽基触发"
-               f"「大额申购共振」（净申赎额 > 85% 分位），大额赎回 **{n_red}/5** 项；"
+    mdB.append(f"- {MK_OPP} {_nb} 个宽基 ETF 存量资金净申赎普遍处于近100日高位：**{n_res}/{_nb}** 宽基触发"
+               f"「大额申购共振」（净申赎额 > 85% 分位），大额赎回 **{n_red}/{_nb}** 项；"
                f"{MK_OPP} 机会宽基：" + ("、".join(MACD['opportunity']) if MACD['opportunity'] else "无") + "。"
                + (f"其中中证500 同时出现「上穿零轴」的动量拐点信号（DIF 由负转正，"
                   f"{mb['中证500']['dif_now_yi']:.4f} 亿元）。" if '中证500' in mb and '上穿零轴' in mb['中证500'].get('signals_today', []) else "") + "\n"
@@ -746,7 +790,7 @@ mdB.append(table(["宽度状态", "杠杆状态", "综合判定", "操作建议"
                    for i, t in enumerate(table5)]))
 mdB.append(f"**综合操作建议：{cross_action} {act_mark(cross_action)}。** 当前市场处于“宽度极端收缩 + 两融持续出清 + 资金向宽基集中、行业遭赎回”的组合："
            f"杠杆去化尚未完成（净偿还未连续收窄、余额仍创新低），但宽度已现底背离、宽基 ETF 获大额逆势申购"
-           + (f"、五宽基存量资金现 {MK_OPP} {n_res}/5 大额申购共振（栏目四）" if MACD else "") +
+           + (f"、{_nb} 个宽基存量资金现 {MK_OPP} {n_res}/{_nb} 大额申购共振（栏目四）" if MACD else "") +
            f"，属左侧观察区间而非右侧买点。防御为主，等待“净偿还连续 3 日收窄 + 站上20MA比例回升至 30% 以上”的确认信号。")
 
 mdB.append("## 报告标红清单（资金流与宽度）")
@@ -830,10 +874,11 @@ if MACD:
          f"参数 MACD(10,20,5)｜窗口 近{mwin['n_trading_days']}个交易日（{pk(mwin['first_date'])}~{pk(mwin['last_date'])}）｜分位数本次重算\n"
          f"触发口径：零轴上金叉 / 零轴下死叉 / 上穿零轴 / 跌破零轴\n"
          f"今日触发 **{MACD['n_triggered']}/{MACD['n_bases']}** 宽基｜{MK_OPP}机会 {len(MACD['opportunity'])} · {MK_RISK}风险 {len(MACD['risk'])}｜"
-         f"大额申购共振 {n_res}/5 · 大额赎回 {n_red}/5\n\n```\n" + _macd_tbl_A + "\n```\n"
+         f"大额申购共振 {n_res}/{_nb} · 大额赎回 {n_red}/{_nb}\n\n```\n" + _macd_tbl_A + "\n```\n"
          f"\n**{MK_OPP} 机会**：{'；'.join(MACD['opportunity']) or '无'}\n"
          f"**{MK_RISK} 风险**：{'；'.join(MACD['risk']) or '无'}\n"
-         f"（图：全部子图合并大图，{len([n for n in MACD_ORDER if n in mb])} 宽基 × 2 面板）", C_MACD))
+         f"（图：全部子图合并大图，{_nb} 宽基 × 2 面板）"
+         + (f"\n**覆盖提示**：{_missing_txt}" if _missing_txt else ""), C_MACD))
 else:
     cards_margin.append(
         (f"{NAME_MARGIN} · 存量资金MACD | " + DSHOW + " | 来自 DoMate",
@@ -852,7 +897,8 @@ if MACD:
     _other_macd = (f"\n**③ ETF存量资金MACD（{MACDDSHOW}）：触发 {MACD['n_triggered']}/{MACD['n_bases']}**\n"
                    f"{MK_OPP}机会 {len(MACD['opportunity'])}（{'、'.join(MACD['opportunity']) or '无'}）｜"
                    f"{MK_RISK}风险 {len(MACD['risk'])}（{'、'.join(MACD['risk']) or '无'}）\n"
-                   f"大额申购共振 {n_res}/5 · 大额赎回 {n_red}/5\n")
+                   f"大额申购共振 {n_res}/{_nb} · 大额赎回 {n_red}/{_nb}\n"
+                   + (f"覆盖提示：{_missing_txt}\n" if _missing_txt else ""))
 else:
     _other_macd = "\n**③ ETF存量资金MACD：数据缺失**\n"
 _other_red = "\n".join(f"- {MK_RISK} {x}" for x in red_other) if red_other else "- 无"
@@ -868,9 +914,10 @@ if MACD:
                  f"参数 MACD(10,20,5)｜窗口 近{mwin['n_trading_days']}个交易日（{pk(mwin['first_date'])}~{pk(mwin['last_date'])}）｜分位数本次重算\n"
                  f"触发口径：零轴上金叉 / 零轴下死叉 / 上穿零轴 / 跌破零轴\n"
                  f"今日触发 **{MACD['n_triggered']}/{MACD['n_bases']}** 宽基｜{MK_OPP}机会 {len(MACD['opportunity'])} · {MK_RISK}风险 {len(MACD['risk'])}｜"
-                 f"大额申购共振 {n_res}/5 · 大额赎回 {n_red}/5\n\n```\n" + macd_tbl + "\n```\n"
+                 f"大额申购共振 {n_res}/{_nb} · 大额赎回 {n_red}/{_nb}\n\n```\n" + macd_tbl + "\n```\n"
                  f"\n**{MK_OPP} 机会**：{'；'.join(MACD['opportunity']) or '无'}\n"
-                 f"**{MK_RISK} 风险**：{'；'.join(MACD['risk']) or '无'}")
+                 f"**{MK_RISK} 风险**：{'；'.join(MACD['risk']) or '无'}"
+                 + (f"\n**覆盖提示**：{_missing_txt}" if _missing_txt else ""))
 else:
     macd_card = (f"{NAME_OTHER} · 存量资金MACD | " + DSHOW + " | 来自 DoMate",
                  "**④ ETF存量资金MACD突破监控**\n数据缺失：未找到 data/macd_module.json。")
@@ -979,7 +1026,7 @@ bodyA += [
     (f"ETF存量资金MACD（附，数据日期 {MACDDSHOW}）：触发 {MACD['n_triggered']}/{MACD['n_bases']}｜"
      f"机会 {len(MACD['opportunity'])}（{'、'.join(MACD['opportunity']) or '无'}）｜"
      f"风险 {len(MACD['risk'])}（{'、'.join(MACD['risk']) or '无'}）｜"
-     f"大额申购共振 {n_res}/5 · 大额赎回 {n_red}/5｜MACD(10,20,5) 近{mwin['n_trading_days']}日窗口（分位本次重算）"
+     f"大额申购共振 {n_res}/{_nb} · 大额赎回 {n_red}/{_nb}｜MACD(10,20,5) 近{mwin['n_trading_days']}日窗口（分位本次重算）"
      if MACD else "ETF存量资金MACD：数据缺失"),
 ]
 bodyA += ra_mail
@@ -1002,7 +1049,7 @@ bodyB += [
     (f"ETF存量资金MACD（数据日期 {MACDDSHOW}）：触发 {MACD['n_triggered']}/{MACD['n_bases']}｜"
      f"机会 {len(MACD['opportunity'])}（{'、'.join(MACD['opportunity']) or '无'}）｜"
      f"风险 {len(MACD['risk'])}（{'、'.join(MACD['risk']) or '无'}）｜"
-     f"大额申购共振 {n_res}/5 · 大额赎回 {n_red}/5｜MACD(10,20,5) 近{mwin['n_trading_days']}日窗口（分位本次重算）"
+     f"大额申购共振 {n_res}/{_nb} · 大额赎回 {n_red}/{_nb}｜MACD(10,20,5) 近{mwin['n_trading_days']}日窗口（分位本次重算）"
      if MACD else "ETF存量资金MACD：数据缺失"),
     f"联动结论：{cross_verdict} → 操作建议：{cross_action}",
     "",

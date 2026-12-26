@@ -61,10 +61,13 @@ for f in files:
     ops = r.get("交易机会", []) or []
     bottoms = {p["行号"] for p in r.get("结构", {}).get("笔端点", []) if p.get("类型") == "底"}
     for op in ops:
-        sig.append({"ts_code": c, "名称": NAME.get(c, c), "行号": op.get("行号"), "日期": str(op.get("时间"))[:10],
+        ln = op.get("行号")
+        end_ln = op.get("端点行号", ln)
+        sig.append({"ts_code": c, "名称": NAME.get(c, c), "行号": ln, "端点行号": end_ln,
+                    "日期": str(op.get("时间"))[:10],
                     "价格": op.get("价格"), "方向": op.get("方向"), "类型": op.get("类型"),
-                    "说明": op.get("说明"), "距末日K线": n - 1 - (op.get("行号") or 0),
-                    "落在笔底": bool((op.get("行号") in bottoms))})
+                    "说明": op.get("说明"), "距末日K线": n - 1 - (ln or 0),
+                    "落在笔底": bool(end_ln in bottoms)})
     meta.append({"ts_code": c, "名称": NAME.get(c, c), "bars": n,
                  "起": str(df.date.iloc[0].date()), "止": str(df.date.iloc[-1].date()),
                  "笔数": len(r.get("结构", {}).get("笔端点", [])), "中枢数": len(r.get("结构", {}).get("中枢", [])),

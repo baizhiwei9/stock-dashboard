@@ -19,6 +19,16 @@ from config import CHAN_VALID_BARS  # noqa: E402
 METHOD_NAME = "缠论分型"
 
 
+def _confirm_row(o):
+    """信号确认行（新口径 确认行号/行号 均为确认行；兼容旧实现仅 行号）。"""
+    return int(o.get("确认行号", o.get("行号", 0)))
+
+
+def _end_row(o):
+    """分型端点行（结构匹配用 端点行号；兼容旧实现 行号=端点行）。"""
+    return int(o.get("端点行号", o.get("行号", 0)))
+
+
 def signal(df):
     """df: 标准日线 DataFrame；返回 (view, detail)"""
     d = df.copy()
@@ -30,21 +40,22 @@ def signal(df):
     opps = res.get("交易机会") or []
     if not opps:
         return "震荡", "无买卖点"
-    # 去重（同一 行号+方向+类型 只留一个）并按行号升序
+    # 去重（同一 确认行+端点行+方向+类型 只留一个）并按确认行升序
     seen = set()
     uniq = []
     for o in opps:
-        k = (o["行号"], o["方向"], o["类型"])
+        k = (_confirm_row(o), _end_row(o), o["方向"], o["类型"])
         if k not in seen:
             seen.add(k)
             uniq.append(o)
-    uniq.sort(key=lambda x: int(x["行号"]))
+    uniq.sort(key=lambda x: (_confirm_row(x), _end_row(x)))
     last_sig = uniq[-1]
-    gap = max(0, len(d) - 1 - int(last_sig["行号"]))
+    # 新鲜度按确认行计算（确认行号/行号），端点行只用于结构匹配
+    gap = max(0, len(d) - 1 - _confirm_row(last_sig))
     if gap > CHAN_VALID_BARS:
         return "震荡", f"最近{last_sig['方向']}点({last_sig['类型']})已失效{gap}根"
     price_now = float(d["close"].iloc[-1])
-    sig_px = float(last_sig["价格"])
+    sig_px = float(last_sig["价格"])          # 端点行收盘价（结构买/卖点价），非确认价
     if last_sig["方向"] == "买入":
         if price_now < sig_px:
             return "震荡", f"{last_sig['类型']}买点@{sig_px:.4f}已跌破(现价{price_now:.4f})"

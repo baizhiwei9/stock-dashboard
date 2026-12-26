@@ -49,7 +49,15 @@ def run(no_fresh=False, start=None, end=None, plot=True):
 
     ok_audit = [v for v in audit["indices"].values() if v.get("ok")]
     if not ok_audit:
-        raise RuntimeError("五个宽基全部取数失败：栏目四不出数")
+        raise RuntimeError(f"{len(audit['indices'])} 个宽基全部取数失败：栏目四不出数")
+    missing_bases = {}
+    for name, v in audit["indices"].items():
+        if v.get("ok"):
+            continue
+        item = {"error": v.get("error") or "未产出序列"}
+        if v.get("missing_codes"):
+            item["missing_codes"] = v["missing_codes"]
+        missing_bases[name] = item
     rows = [v["rows"] for v in ok_audit]
     first = max(v["first"] for v in ok_audit)
     last = max(v["last"] for v in ok_audit)
@@ -65,6 +73,7 @@ def run(no_fresh=False, start=None, end=None, plot=True):
         "opportunity": alerts["opportunity"],
         "risk": alerts["risk"],
         "both_sides": alerts["both_sides"],
+        "missing_bases": missing_bases,
         "charts": chart_map,
         "combined_chart": combined_chart,
         "bases": alerts["bases"],
