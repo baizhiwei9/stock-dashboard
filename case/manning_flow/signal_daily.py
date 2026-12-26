@@ -423,7 +423,7 @@ def send_feishu(results, opp_list, risk_list, hold_list, warn_list,
     }
     
     try:
-        resp = requests.post(WEBHOOK_URL, json={"msg_type": "interactive", "card": card}, timeout=15)
+        resp = _app_post( json={"msg_type": "interactive", "card": card}, timeout=15)
         result = resp.json()
         if result.get("code") == 0 or result.get("StatusCode") == 0:
             print("\n飞书信号卡片发送成功!")
@@ -431,6 +431,40 @@ def send_feishu(results, opp_list, risk_list, hold_list, warn_list,
             print(f"\n飞书返回: {result}")
     except Exception as e:
         print(f"\n飞书发送失败: {e}")
+
+def _app_post(*_a, **_kw):
+    """webhook 直发改走自建应用（2026-12-26 用户口径：webhook 关停，统一 app，能带图）。
+    兼容三种入参：卡片 payload（含 card）、纯文本 payload、裸卡片；保留
+    .status_code / .text / .json() 形态，调用方判断逻辑不用改。"""
+    import json as _json
+    payload = _kw.get("json") or (_a[0] if _a else None)
+    ok = False
+    try:
+        from data_hub.notify import legacy_send
+        text = ""
+        if isinstance(payload, dict) and "card" not in payload:
+            msg_type = payload.get("msg_type")
+            content = payload.get("content")
+            if msg_type == "text" or isinstance(content, str):
+                try:
+                    text = _json.loads(content).get("text", "") if isinstance(content, str) else str(content)
+                except Exception:                              # noqa: BLE001
+                    text = str(content or "")
+        if text:
+            ok, _res = legacy_send.send_text(text)
+        else:
+            ok, _res = legacy_send.send_card(payload)
+    except Exception as exc:                                   # noqa: BLE001
+        print("[_app_post] 发送失败：%s" % str(exc)[:160])
+
+    class _R:
+        status_code = 200 if ok else 500
+        text = "app:%s" % ("ok" if ok else "fail")
+
+        @staticmethod
+        def json():
+            return {"code": 0 if ok else -1, "msg": "app"}
+    return _R()
 
 
 if __name__ == "__main__":
