@@ -154,6 +154,16 @@ def ac1vmd_daily(df):
     return pd.Series(views, index=df.index)
 
 
+def _chan_confirm_row(o):
+    """信号确认行（新口径 确认行号/行号 均为确认行；兼容旧实现仅 行号）。"""
+    return int(o.get("确认行号", o.get("行号", 0)))
+
+
+def _chan_end_row(o):
+    """分型端点行（结构匹配用 端点行号；兼容旧实现 行号=端点行）。"""
+    return int(o.get("端点行号", o.get("行号", 0)))
+
+
 def chan_daily(df):
     """缠论分型 逐日观点。
     与 chan.signal() 相同语义：逐历史日重跑 analyze（截至当日数据），
@@ -175,13 +185,14 @@ def chan_daily(df):
         seen = set()
         uniq = []
         for o in opps:
-            k = (o["行号"], o["方向"], o["类型"])
+            k = (_chan_confirm_row(o), _chan_end_row(o), o["方向"], o["类型"])
             if k not in seen:
                 seen.add(k)
                 uniq.append(o)
-        uniq.sort(key=lambda x: int(x["行号"]))
+        uniq.sort(key=lambda x: (_chan_confirm_row(x), _chan_end_row(x)))
         last_sig = uniq[-1]
-        gap = i - int(last_sig["行号"])
+        # 新鲜度按确认行计算；结构价用 价格（端点行收盘）
+        gap = i - _chan_confirm_row(last_sig)
         if gap > CHAN_VALID_BARS:
             continue
         price_now = float(d["close"].iloc[i])

@@ -37,8 +37,10 @@ for c in sorted(pool.ts_code):
                     "距末日K线": n - 1 - pt["行号"]})
     for op in r["交易机会"]:
         ln = op.get("行号")
-        b = bottoms.get(ln)
-        sig.append({"ts_code": c, "名称": NAME.get(c, c), "行号": ln, "日期": str(op.get("时间"))[:10],
+        end_ln = op.get("端点行号", ln)
+        b = bottoms.get(end_ln)
+        sig.append({"ts_code": c, "名称": NAME.get(c, c), "行号": ln, "端点行号": end_ln,
+                    "日期": str(op.get("时间"))[:10],
                     "价格": op.get("价格"), "方向": op.get("方向"), "类型": op.get("类型"), "说明": op.get("说明"),
                     "距末日K线": n - 1 - (ln or 0),
                     "落在笔底": bool(b is not None),
