@@ -11,6 +11,9 @@ from email.mime.text import MIMEText
 from email.utils import formataddr, formatdate
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_LIB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "_lib")
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
 
 # ── DataHub 统一取数入口（禁止直连 akshare / 新浪）──
 def _hub_candidates(_start):
@@ -104,8 +107,6 @@ def _secret(dotted, *env_names, default=''):
         return default
 
 
-FEISHU_WEBHOOK_URL = _secret('feishu.webhook', 'FEISHU_WEBHOOK_URL', 'FEISHU_WEBHOOK')
-FEISHU_CHAT_ID = _secret('feishu.chat_id', 'FEISHU_CHAT_ID')  # AI股票消息群
 
 # === 邮件配置（凭据一律走 app_secrets，代码里不留明文）===
 SMTP_HOST = _secret('email.smtp_host', 'SMTP_HOST', default='smtp.163.com')
@@ -573,45 +574,18 @@ def send_to_feishu(report_content):
         ]
     }
 
-    # 优先 lark-cli
-    try:
-        card_json = json.dumps(card_body, ensure_ascii=False)
-        cmd = [
-            'lark-cli', 'im', '+messages-send',
-            '--as', 'bot',
-            '--chat-id', FEISHU_CHAT_ID,
-            '--content', card_json,
-            '--msg-type', 'interactive',
-        ]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-        if result.returncode == 0:
-            resp_data = json.loads(result.stdout) if result.stdout else {}
-            if resp_data.get('ok'):
-                print(f"✓ 报告已发送到飞书群 (lark-cli)")
-                return True
-            else:
-                print(f"✗ lark-cli 返回异常: {result.stdout[:300]}")
-        else:
-            print(f"✗ lark-cli 失败: {result.stderr[:300]}")
-    except Exception as e:
-        print(f"✗ lark-cli 异常: {e}")
-
-    # fallback: webhook
-    if not FEISHU_WEBHOOK_URL:
-        return False
     payload = {"msg_type": "interactive", "card": card_body}
     try:
-        response = requests.post(FEISHU_WEBHOOK_URL, json=payload, timeout=10)
-        if response.status_code == 200:
-            result = response.json()
-            if result.get('code') == 0 or result.get('StatusCode') == 0:
-                print("✓ 报告已发送到飞书（webhook fallback）")
-                return True
-            else:
-                print(f"✗ 飞书 webhook 失败: {result}")
+        from feishu_push import push_card_to_feishu
+        ok = push_card_to_feishu(payload, app_only=True)
+        if ok:
+            print("✓ 报告已发送到飞书群（自建应用）")
+        else:
+            print("✗ 飞书发送失败")
+        return bool(ok)
     except Exception as e:
-        print(f"✗ 飞书 webhook 异常: {e}")
-    return False
+        print(f"✗ 飞书发送异常: {e}")
+        return False
 
 
 def main():

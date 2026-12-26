@@ -149,10 +149,10 @@ def ak_dirs():
 
 
 def bootstrap():
-    """把依赖目录与 DataHub 仓库根加进 sys.path（幂等）。"""
-    for d in lib_dirs() + hub_dirs():
-        if d not in sys.path:
-            sys.path.insert(0, d)
+    """把依赖目录与 DataHub 仓库根加进 sys.path（幂等；先列出的候选优先级更高）。"""
+    ordered = [d for d in dict.fromkeys(lib_dirs() + hub_dirs()) if d not in sys.path]
+    if ordered:
+        sys.path[:0] = ordered
 
 
 def font_files():

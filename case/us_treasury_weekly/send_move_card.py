@@ -3,7 +3,7 @@
 """MOVE 波动率专项监控报告：独立于美债监控任务。
 
 读取 data/ice_move_record.json（逐周记录），把本次需求数据放在卡片最前，
-通过飞书 webhook 推送 lark_md 卡片；同时输出 Markdown 报告文件。
+通过自建应用推送 lark_md 卡片；同时输出 Markdown 报告文件。
 """
 import json
 import os
@@ -74,14 +74,10 @@ def build_card(rec):
 
 
 def send(payload):
-    req = urllib.request.Request(
-        WEBHOOK,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    """通过自建应用（app-only）推送卡片；webhook 已关停。"""
+    sys.path.insert(0, os.path.abspath(os.path.join(BASE_DIR, "..", "_lib")))
+    from feishu_push import app_post
+    return app_post(payload, timeout=30).json()
 
 
 def write_report(rec):

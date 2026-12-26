@@ -197,31 +197,22 @@ def run_scan(send: bool = False, summary_only: bool = False):
 
 
 def _send_reports(reports):
-    """经 case/_lib/feishu_creds 的机器人 webhook 发群消息（凭据走 secrets / 环境变量）。
-
-    原实现 ``from notifier import send_to_chat`` 依赖一个从未入库的模块，--send 必炸；
-    这里改用仓库内已有的凭据模块，chat_id 不再写死在 config 里（webhook 已绑定目标群）。
-    """
+    """经 case/_lib/feishu_push 自建应用通道发群消息（webhook 已关停）。"""
     _lib = str(_CASE_DIR.parent / "_lib")
     if _lib not in sys.path:
         sys.path.insert(0, _lib)
     try:
-        from feishu_creds import WEBHOOK_URL
+        from feishu_push import app_post
     except Exception as e:
-        print(f"  发送失败：读不到飞书凭据（{e}）")
+        print(f"  发送失败：读不到统一飞书通道（{e}）")
         return
-    import urllib.request
     for title, content in reports:
-        body = json.dumps({"msg_type": "text",
-                           "content": {"text": f"{title}\n{content}"}},
-                          ensure_ascii=False).encode("utf-8")
-        req = urllib.request.Request(WEBHOOK_URL, data=body,
-                                     headers={"Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                print(f"  已发送：{title}（HTTP {resp.status}）")
-        except Exception as e:
-            print(f"  发送失败 {title}：{e}")
+        resp = app_post({"msg_type": "text",
+                         "content": {"text": f"{title}\n{content}"}}, timeout=15)
+        if resp.ok:
+            print(f"  已发送：{title}")
+        else:
+            print(f"  发送失败 {title}：{resp.json().get('msg')}")
         time.sleep(2)  # 限流
 
 

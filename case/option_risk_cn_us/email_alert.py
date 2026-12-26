@@ -260,41 +260,20 @@ def send_via_smtp(subject, html_body, text_body="", images=None, dry_run=False):
     return False
 
 
-def _feishu_webhook():
-    """取飞书群机器人 webhook：优先与卡片推送同一配置（feishu_config）。"""
-    try:
-        import feishu_config as fc
-        url = getattr(fc, "WEBHOOK_URL", "")
-        if url:
-            return url
-    except Exception:
-        pass
-    try:
-        from config import FEISHU_WEBHOOK
-        return FEISHU_WEBHOOK or ""
-    except Exception:
-        return ""
-
-
 def notify_feishu(text, title=""):
-    """邮件发送失败时在飞书消息侧通知（同一 webhook，纯文本消息）。"""
-    url = _feishu_webhook()
-    if not url:
-        print("[通知] 未取到飞书 webhook，失败通知未发送")
-        return False
+    """邮件发送失败时在飞书消息侧通知（自建应用通道，纯文本消息）。"""
     try:
-        import requests
+        from feishu_push import app_post
     except Exception as e:
-        print("[通知] requests 不可用，失败通知未发送: %s" % str(e)[:120])
+        print("[通知] 统一飞书通道不可用，失败通知未发送: %s" % str(e)[:120])
         return False
     body = {"msg_type": "text",
             "content": {"text": (("%s\n" % title) if title else "") + (text or "")}}
     try:
-        r = requests.post(url, json=body, headers={"Content-Type": "application/json"},
-                          timeout=20)
+        r = app_post(body, timeout=20)
         d = r.json()
         print("[通知] 飞书失败通知回执:", json.dumps(d, ensure_ascii=False)[:200])
-        return d.get("code") == 0 or d.get("StatusCode") == 0
+        return bool(r.ok)
     except Exception as e:
         print("[通知] 飞书失败通知发送异常: %s" % str(e)[:200])
         return False

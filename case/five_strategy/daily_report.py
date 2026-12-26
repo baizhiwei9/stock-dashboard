@@ -450,7 +450,7 @@ class ChanlunStrategy:
 # ============================================================
 # 飞书 Webhook 配置（敏感值统一走 app_secrets，代码里不留明文）
 # ============================================================
-for _sp in (os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'case', '_lib'),
+for _sp in (os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '_lib'),
             '/Coze/Drive/股市监控画布/stock-dashboard/case/_lib'):
     if os.path.isdir(_sp) and _sp not in sys.path:
         sys.path.insert(0, _sp)
@@ -473,8 +473,6 @@ def _secret(dotted, *env_names, default=''):
     except Exception:  # noqa: BLE001
         return default
 
-
-FEISHU_WEBHOOK_URL = _secret('feishu.webhook', 'FEISHU_WEBHOOK_URL')
 
 # ============================================================
 # 品种代码映射
@@ -2111,15 +2109,7 @@ def generate_report(results):
 
 
 def send_to_feishu(report_content):
-    """通过飞书 Webhook 发送报告（富文本卡片格式）"""
-    global FEISHU_WEBHOOK_URL
-    env_webhook = _dh_secret('FEISHU_WEBHOOK', '')
-    if env_webhook:
-        FEISHU_WEBHOOK_URL = env_webhook
-    if not FEISHU_WEBHOOK_URL:
-        print("未配置飞书 Webhook，跳过发送")
-        return False
-
+    """通过自建应用发送报告（富文本卡片格式；webhook 通道已关停）"""
     # 提取标题（第一行 # 开头的内容）
     title = "涨跌预测日报"
     lines = report_content.strip().split('\n')
@@ -2149,18 +2139,13 @@ def send_to_feishu(report_content):
         }
     }
     try:
-        response = requests.post(FEISHU_WEBHOOK_URL, json=payload, timeout=10)
-        if response.status_code == 200:
-            result = response.json()
-            if result.get('code') == 0 or result.get('StatusCode') == 0:
-                print("✓ 报告已发送到飞书（富文本卡片）")
-                return True
-            else:
-                print(f"✗ 飞书发送失败: {result}")
-                return False
+        from feishu_push import push_card_to_feishu
+        ok = push_card_to_feishu(payload, app_only=True)
+        if ok:
+            print("✓ 报告已发送到飞书（富文本卡片）")
         else:
-            print(f"✗ 飞书请求失败: {response.status_code}")
-            return False
+            print("✗ 飞书发送失败")
+        return bool(ok)
     except Exception as e:
         print(f"✗ 飞书发送异常: {e}")
         return False

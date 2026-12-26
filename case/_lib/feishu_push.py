@@ -186,12 +186,31 @@ def _extract_title_from_content(content: str) -> str:
 
 
 # ── 发送（统一实现）────────────────────────────────────────────────
-def push_card_to_feishu(card_dict: dict, chat_id=None) -> bool:
-    """发交互式卡片。card_dict 既可以是整卡，也可以是 ``{"card": {...}}`` 包装。"""
+def push_card_to_feishu(card_dict: dict, chat_id=None, app_only: bool = False) -> bool:
+    """发交互式卡片。card_dict 既可以是整卡，也可以是 ``{"card": {...}}`` 包装。
+
+    ``app_only=True``：明确只走自建应用（禁用 webhook / lark-cli 回退），
+    用于 webhook 通道已关停、统一走应用身份的任务。
+    """
     if not isinstance(card_dict, dict):
         return _noop("card_dict 不是 dict")
     card = card_dict.get("card") if "card" in card_dict else card_dict
     cfg = _cfg(chat_id)
+    if app_only:
+        if _notify is None:
+            return _noop("data_hub.notify 不可用：发送实现缺失")
+        target = (cfg.get("feishu") or {}).get("chat_id") or None
+        try:
+            results = _notify.routing.push_card(card, chat_id=target, cfg=cfg,
+                                                app_only=True)
+            ok = bool(results) and all(r.get("ok") for r in results)
+            if not ok:
+                detail = "｜".join(str(r.get("msg") or r.get("error") or "") for r in results)
+                print("[feishu_push] 应用通道卡片未发出去：%s" % detail[:160], flush=True)
+            return ok
+        except Exception as e:                               # noqa: BLE001
+            print("[feishu_push] 卡片推送失败，已忽略：%s" % str(e)[:160], flush=True)
+            return False
     if not _channel_ok(cfg):
         return _noop("未配置飞书通道（app_id/app_secret/chat_id、webhook_url 或 lark-cli）")
     try:
@@ -235,6 +254,72 @@ def upload_image(token: str = "", img_path: str = "") -> str:
     except Exception as e:                                   # noqa: BLE001
         print("[feishu_push] 图片上传失败：%s" % str(e)[:160], flush=True)
         return ""
+
+
+class AppPostResponse:
+    """兼容 requests.Response 的最小返回形态（.status_code / .text / .json()）。"""
+
+    def __init__(self, ok: bool, msg: str = ""):
+        self.ok = bool(ok)
+        self._msg = msg or "app"
+        self.status_code = 200 if self.ok else 500
+        self.text = json.dumps(self.json(), ensure_ascii=False)
+
+    def json(self) -> dict:
+        return {"code": 0 if self.ok else -1,
+                "msg": "app" if self.ok else self._msg}
+
+
+def _extract_text_payload(payload) -> str:
+    """从历史 webhook payload 中提取纯文本正文；卡片或非法结构返回空串。
+
+    兼容 ``{"msg_type":"text","content":{"text":"正文"}}`` 与
+    ``content`` 为 JSON 字符串的两种历史写法。
+    """
+    if not isinstance(payload, dict) or "card" in payload:
+        return ""
+    msg_type = payload.get("msg_type")
+    content = payload.get("content")
+    if isinstance(content, dict):
+        text = content.get("text")
+        return text if msg_type == "text" and isinstance(text, str) else ""
+    if isinstance(content, str):
+        try:
+            parsed = json.loads(content)
+        except Exception:                                     # noqa: BLE001
+            parsed = None
+        if isinstance(parsed, dict) and isinstance(parsed.get("text"), str):
+            return parsed["text"] if msg_type == "text" else ""
+        return content if msg_type == "text" else ""
+    return ""
+
+
+def app_post(*_a, **_kw) -> AppPostResponse:
+    """自建应用发送 drop-in（历史 sender 的 ``_app_post`` 统一实现）。
+
+    兼容卡片 payload（含 ``card``）、裸卡片、纯文本 payload；走
+    ``data_hub.notify.legacy_send``（app-only，按 FEISHU_ROUTE 分流）。
+    不抛异常，失败体现在返回对象的 ``status_code`` / ``json()`` 中。
+    """
+    payload = _kw.get("json")
+    if payload is None and _a:
+        payload = _a[0]
+    ok = False
+    msg = ""
+    try:
+        from data_hub.notify import legacy_send
+        if payload is None:
+            raise ValueError("缺少 payload")
+        text = _extract_text_payload(payload)
+        if text:
+            ok, _res = legacy_send.send_text(text)
+        else:
+            ok, _res = legacy_send.send_card(payload)
+        msg = "ok" if ok else "app send failed"
+    except Exception as exc:                                 # noqa: BLE001
+        msg = str(exc)[:160]
+        print("[app_post] 发送失败：%s" % msg, flush=True)
+    return AppPostResponse(ok, msg)
 
 
 def _chunk_markdown(markdown: str, limit: int = 3500):
@@ -337,4 +422,4 @@ def push_report_full_to_feishu(report_path: str, chat_id=None) -> bool:
 
 __all__ = ["ready", "markdown_to_card", "push_card_to_feishu", "push_to_feishu",
            "send_report", "push_image_to_feishu", "push_report_full_to_feishu",
-           "upload_image"]
+           "upload_image", "app_post", "AppPostResponse"]

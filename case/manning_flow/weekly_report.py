@@ -67,13 +67,7 @@ OUTPUT_DIR = os.path.dirname(os.path.abspath(__file__))
 # 避免脚本目录散落 CSV，也避免迁移后与会话目录各存一套面板、各算一份 ANB。
 CACHE_DIR = os.path.join(OUTPUT_DIR, 'data')
 os.makedirs(CACHE_DIR, exist_ok=True)
-# 凭据统一走 app_secrets（见 DEPLOY.md「敏感配置」）。
-# ⚠️ 这里必须**惰性导入**：本机没配 feishu.webhook 时，顶层 import 会让整个脚本在
-# 读取 app_secrets 阶段就抛 SecretMissing，连 --no-send 的取数与校验都跑不了，
-# 迁移/回归验证因此失去意义。改为只在真正发送时取 webhook，缺配置就只在推送阶段报错。
-def _get_webhook() -> str:
-    from feishu_config import WEBHOOK_URL  # noqa: E402
-    return WEBHOOK_URL
+# 飞书统一走 case/_lib/feishu_push 自建应用通道（webhook 已关停）。
 # 沙箱依赖持久化: pip 安装到工作区内 .pydeps, 避免 /tmp 被清理后模块丢失
 LOCAL_DEPS = os.path.join(OUTPUT_DIR, '.pydeps')
 if os.path.isdir(LOCAL_DEPS):
@@ -618,7 +612,6 @@ def send_feishu(top1_ind, top3_list, anb_row, net_row, net_ratio_row, report_dat
     }
     
     try:
-        webhook = _get_webhook()
         resp = _app_post( json=msg, timeout=15)
         result = resp.json()
         print(f"飞书发送: {resp.status_code} - {result.get('StatusMessage', resp.text[:80])}")
@@ -753,38 +746,22 @@ def main():
     print("\n完成!")
 
 def _app_post(*_a, **_kw):
-    """webhook 直发改走自建应用（2026-12-26 用户口径：webhook 关停，统一 app，能带图）。
-    兼容三种入参：卡片 payload（含 card）、纯文本 payload、裸卡片；保留
-    .status_code / .text / .json() 形态，调用方判断逻辑不用改。"""
-    import json as _json
-    payload = _kw.get("json") or (_a[0] if _a else None)
-    ok = False
-    try:
-        from data_hub.notify import legacy_send
-        text = ""
-        if isinstance(payload, dict) and "card" not in payload:
-            msg_type = payload.get("msg_type")
-            content = payload.get("content")
-            if msg_type == "text" or isinstance(content, str):
-                try:
-                    text = _json.loads(content).get("text", "") if isinstance(content, str) else str(content)
-                except Exception:                              # noqa: BLE001
-                    text = str(content or "")
-        if text:
-            ok, _res = legacy_send.send_text(text)
-        else:
-            ok, _res = legacy_send.send_card(payload)
-    except Exception as exc:                                   # noqa: BLE001
-        print("[_app_post] 发送失败：%s" % str(exc)[:160])
-
-    class _R:
-        status_code = 200 if ok else 500
-        text = "app:%s" % ("ok" if ok else "fail")
-
-        @staticmethod
-        def json():
-            return {"code": 0 if ok else -1, "msg": "app"}
-    return _R()
+    """兼容 shim：统一实现在 case/_lib/feishu_push.app_post（app-only）。"""
+    import os as _os, sys as _sys
+    _d = _os.path.dirname(_os.path.abspath(__file__))
+    for _ in range(6):
+        _cand = _os.path.join(_d, "case", "_lib", "feishu_push.py")
+        if _os.path.isfile(_cand):
+            _lib = _os.path.dirname(_cand)
+            if _lib not in _sys.path:
+                _sys.path.insert(0, _lib)
+            break
+        _p = _os.path.dirname(_d)
+        if _p == _d:
+            break
+        _d = _p
+    from feishu_push import app_post
+    return app_post(*_a, **_kw)
 
 
 if __name__ == '__main__':

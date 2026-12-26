@@ -335,15 +335,15 @@ def _upload_image(png, app_id, app_secret):
 
 
 def push_card(card):
-    import requests
-    hook, app_id, app_secret = _feishu_creds()
-    if not hook:
-        print("[飞书] 未配置 feishu.webhook，跳过推送")
+    """推送交互式卡片（自建应用通道；webhook 已关停）。"""
+    try:
+        from feishu_push import push_card_to_feishu
+        ok = push_card_to_feishu(card, app_only=True)
+        print("[飞书] 卡片:", "成功" if ok else "失败")
+        return bool(ok)
+    except Exception as e:  # noqa: BLE001
+        print("[飞书] 卡片推送异常:", str(e)[:200])
         return False
-    r = requests.post(hook, json={"msg_type": "interactive", "card": card}, timeout=30).json()
-    ok = r.get("StatusCode") == 0 or r.get("code") == 0
-    print("[飞书] 卡片:", "成功" if ok else "失败", str(r)[:200])
-    return ok
 
 
 def _send_smtp163(subject, body, image=None):
@@ -506,7 +506,7 @@ def main():
 
     img_key = ""
     if not args.no_feishu:
-        hook, app_id, app_secret = _feishu_creds()
+        _, app_id, app_secret = _feishu_creds()
         if PNG and os.path.exists(PNG):
             if app_id and app_secret:
                 img_key = _upload_image(PNG, app_id, app_secret)

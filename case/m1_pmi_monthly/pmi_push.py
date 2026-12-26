@@ -243,38 +243,22 @@ def main():
         print("[PMI推送] 状态已保存（同月幂等）")
 
 def _app_post(*_a, **_kw):
-    """webhook 直发改走自建应用（2026-12-26 用户口径：webhook 关停，统一 app，能带图）。
-    兼容三种入参：卡片 payload（含 card）、纯文本 payload、裸卡片；保留
-    .status_code / .text / .json() 形态，调用方判断逻辑不用改。"""
-    import json as _json
-    payload = _kw.get("json") or (_a[0] if _a else None)
-    ok = False
-    try:
-        from data_hub.notify import legacy_send
-        text = ""
-        if isinstance(payload, dict) and "card" not in payload:
-            msg_type = payload.get("msg_type")
-            content = payload.get("content")
-            if msg_type == "text" or isinstance(content, str):
-                try:
-                    text = _json.loads(content).get("text", "") if isinstance(content, str) else str(content)
-                except Exception:                              # noqa: BLE001
-                    text = str(content or "")
-        if text:
-            ok, _res = legacy_send.send_text(text)
-        else:
-            ok, _res = legacy_send.send_card(payload)
-    except Exception as exc:                                   # noqa: BLE001
-        print("[_app_post] 发送失败：%s" % str(exc)[:160])
-
-    class _R:
-        status_code = 200 if ok else 500
-        text = "app:%s" % ("ok" if ok else "fail")
-
-        @staticmethod
-        def json():
-            return {"code": 0 if ok else -1, "msg": "app"}
-    return _R()
+    """兼容 shim：统一实现在 case/_lib/feishu_push.app_post（app-only）。"""
+    import os as _os, sys as _sys
+    _d = _os.path.dirname(_os.path.abspath(__file__))
+    for _ in range(6):
+        _cand = _os.path.join(_d, "case", "_lib", "feishu_push.py")
+        if _os.path.isfile(_cand):
+            _lib = _os.path.dirname(_cand)
+            if _lib not in _sys.path:
+                _sys.path.insert(0, _lib)
+            break
+        _p = _os.path.dirname(_d)
+        if _p == _d:
+            break
+        _d = _p
+    from feishu_push import app_post
+    return app_post(*_a, **_kw)
 
 
 if __name__ == "__main__":

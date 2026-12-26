@@ -22,6 +22,9 @@ from email.utils import formataddr
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
+_LIB_DIR = os.path.abspath(os.path.join(HERE, "..", "_lib"))
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
 
 import brief                                            # noqa: E402
 import config                                           # noqa: E402
@@ -29,11 +32,10 @@ import config                                           # noqa: E402
 
 # ---------------- 飞书 ----------------
 def send_feishu(payload):
+    """推送飞书卡片（自建应用通道；webhook 已关停）。"""
     import feishu_media
+    from feishu_push import push_card_to_feishu
 
-    if not config.FEISHU_WEBHOOK:
-        print("[飞书] 未配置 webhook（FEISHU_WEBHOOK_URL / secrets.json feishu.webhook），跳过")
-        return False
     try:
         tok = feishu_media.token()
         keys = {}
@@ -45,15 +47,8 @@ def send_feishu(payload):
                 print(f"[飞书] 图片 {k} 上传失败，卡片将缺该图")
         card = _card_v1(payload, keys)
         feishu_media.dump_card({"msg_type": "interactive", "card": card}, config.OUT_DIR)
-        body = json.dumps({"msg_type": "interactive", "card": card},
-                          ensure_ascii=False).encode()
-        req = __import__("urllib.request", fromlist=["Request"]).Request(
-            config.FEISHU_WEBHOOK, data=body,
-            headers={"Content-Type": "application/json"})
-        res = json.loads(__import__("urllib.request", fromlist=["urlopen"]).urlopen(
-            req, timeout=30).read())
-        ok = res.get("code") == 0 or res.get("StatusCode") == 0
-        print("[飞书] 卡片" + ("发送成功" if ok else f"返回错误: {str(res)[:200]}"))
+        ok = push_card_to_feishu({"msg_type": "interactive", "card": card}, app_only=True)
+        print("[飞书] 卡片" + ("发送成功" if ok else "发送失败"))
         return ok
     except Exception as exc:                              # noqa: BLE001
         print("[飞书] 发送异常:", str(exc)[:200])
