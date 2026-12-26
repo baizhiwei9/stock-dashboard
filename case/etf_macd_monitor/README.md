@@ -31,12 +31,18 @@
 - 净值/价格 `CN.MARKET.ETF.PRICE`（`close`，DataHub 优先 `fund_daily`、缺失退 `fund_nav`）
 - 指数 `CN.MARKET.INDEX.DAILY`（`close`）
 
-本工程**不直连 AKShare / TuShare 网关、不内置任何 token**。`ak_data` 仓库根按
-`AK_DATA_ROOT` / `EDB_REPO` → 工作区候选目录定位，并把仓库本体的 `ak_data` 插到
-`sys.path` 最前（`pylibs` 里的旧安装副本其 EDB 指向别的库文件，先 import 会静默取到空表）。
+本工程**不直连 AKShare / TuShare 网关、不内置任何 token**。`ak_data` / `data_hub`
+仓库根复用 `case/_lib/akdata_root.py`、`case/_lib/hub_root.py` 的统一解析：
+`AKDATA_ROOT` / `AK_DATA_ROOT` / `AK_DATA_DIR` / `EDB_REPO`、`DATAHUB_ROOT` 等环境变量
+优先，其次仓库同级 `../ak-data` / `../datahub-multi-tier` 与工作区候选目录；调度环境里
+`DUMATE_WORKSPACE` 指向 `ses_*` 会话目录时先剥到工作区根再定位。仓库本体的 `ak_data`
+会被插到 `sys.path` 最前（`pylibs` 里的旧安装副本其 EDB 指向别的库文件，先 import 会
+静默取到空表）。
 DataHub 不可用或某宽基取数失败时跳过该宽基并在 `data/series_audit.json` 记录原因，
-同时删掉该宽基旧序列、不用旧值冒充当日；五宽基全失败则整条链路报错，栏目四不出数。
-指数取数失败时同样删掉旧指数序列，合并图自动回退为仅总市值口径。
+同时删掉该宽基旧序列、不用旧值冒充当日；全部宽基失败则整条链路报错，栏目四不出数。
+单个 ETF 缺份额/行情时按可用 ETF 构建序列并记录 `missing_codes` / `coverage`，不再整只
+宽基丢弃；有效交易日不足也在 audit 中写清缺失代码。指数取数失败时同样删掉旧指数序列，
+合并图自动回退为仅总市值口径。
 
 ## 部署位置
 

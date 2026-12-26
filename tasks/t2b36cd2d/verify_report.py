@@ -189,7 +189,7 @@ for sec in ["一、宽度等级", "二、轨一触发项", "三、轨二分位",
 chkA("报告总览（两融专项）" in repA, "报告A 含「报告总览（两融专项）」")
 chkB("报告总览（资金流与宽度）" in repB, "报告B 含「报告总览（资金流与宽度）」")
 chkB("四栏目联动综合结论" in repB, "报告B 含四栏目联动综合结论")
-for sec in ["一、栏目读数", "二、五宽基信号明细", "三、机会 / 风险判定依据", "四、合并大图", "五、栏目解读"]:
+for sec in ["一、栏目读数", "二、宽基信号明细", "三、机会 / 风险判定依据", "四、合并大图", "五、栏目解读"]:
     chkB(sec in repB, f"MACD五小节（报告B）：{sec}")
 # 栏目四：全部子图合并为单张（含全部宽基 × 2 面板）
 _mm = json.load(open(os.path.join(D, "macd_module.json"), encoding="utf-8")) if os.path.exists(
@@ -214,7 +214,7 @@ chkB("🔴⭐" in repB and "🟢🌙" in repB, "报告B 含风险标记 🔴⭐ 
 chkB("末列标记：" in repB, "报告B 声明末列标记口径（机会/风险）")
 chkA(repA.count("| 标记 |") >= 1, f"报告A 汇总表含「标记」列（命中 {repA.count('| 标记 |')} 处）")
 chkB(repB.count("| 标记 |") >= 1, f"报告B ETF 明细表含「标记」列（命中 {repB.count('| 标记 |')} 处）")
-chkB("机会/风险标记" in repB, "报告B MACD 五宽基明细表含「机会/风险标记」列")
+chkB("机会/风险标记" in repB, "报告B MACD 宽基明细表含「机会/风险标记」列")
 chkA(repA.count("🔴⭐") >= 3 and repA.count("🟢🌙") >= 3,
      f"报告A 标记覆盖：风险 {repA.count('🔴⭐')} 处 / 机会 {repA.count('🟢🌙')} 处")
 chkB(repB.count("🔴⭐") >= 5 and repB.count("🟢🌙") >= 5,
@@ -428,12 +428,12 @@ if _MA_SEC in repA:
          f"报告A 附栏目声明子图数量 {_nb}×2={_nb * 2}")
     chkA("同源同图" in _MAB and "不重复取数、不重复计算" in _MAB,
          "报告A 附栏目声明与报告B「同源同图」且不重复取数/计算")
-    chkA(all(s in _MAB for s in ("一、五宽基信号明细", "二、机会 / 风险判定依据", "三、与两融栏目的联动阅读")),
-         "报告A 附栏目含 五宽基明细 / 机会风险判定依据 / 联动阅读 三小节")
-    chkA("| 宽基 | 当日信号 |" in repA, "报告A 附栏目含五宽基明细表")
+    chkA(all(s in _MAB for s in ("一、宽基信号明细", "二、机会 / 风险判定依据", "三、与两融栏目的联动阅读")),
+         "报告A 附栏目含 宽基明细 / 机会风险判定依据 / 联动阅读 三小节")
+    chkA("| 宽基 | 当日信号 |" in repA, "报告A 附栏目含宽基明细表")
     for _bname in (_mm.get("bases", {}) or {}):
         chkA(f"| {_bname} |" in repA, f"报告A 附栏目明细含宽基行：{_bname}")
-    chkA(f"五宽基触发 {_mm.get('n_triggered')}/{_mm.get('n_bases')}" in repA,
+    chkA(f"{_nb} 个宽基触发 {_mm.get('n_triggered')}/{_mm.get('n_bases')}" in repA,
          "报告A 附栏目/总览触发数与 macd_module.json 一致")
     chkB(bool(_comb) and os.path.basename(_comb) in repB, "报告B 与报告A 引用同一张合并大图（同源同图）")
     _ebA2 = open(os.path.join(D, "email_body_margin.txt"), encoding="utf-8").read()

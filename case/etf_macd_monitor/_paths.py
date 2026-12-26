@@ -22,9 +22,31 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))          # <repo>/case/etf_macd_monitor -> <repo>
+LIB = os.path.join(REPO, "case", "_lib")
 
 # 工作区候选：环境变量优先，随后从仓库目录逐级上溯（工作区里一定有 pylibs 目录）
 _WS_ENV = ("DUMATE_WORKSPACE", "WORKSPACE", "AK_RUN_ROOT")
+_AK_ENV = ("AK_DATA_ROOT", "AKDATA_ROOT", "AK_DATA_DIR", "EDB_REPO",
+           "DATA_HUB_PATH", "DATAHUB_DIR")
+_HUB_ENV = ("DATAHUB_ROOT", "DATA_HUB_PATH", "DATAHUB_DIR", "EDB_REPO")
+
+
+def ensure_lib():
+    """把 case/_lib 挂进 sys.path（复用统一根解析，重复调用无副作用）。"""
+    if os.path.isdir(LIB) and LIB not in sys.path:
+        sys.path.insert(0, LIB)
+    return LIB
+
+
+def _strip_ses(path):
+    """调度器把 DUMATE_WORKSPACE 指向会话目录（ses_*）时剥到工作区根。"""
+    p = os.path.abspath(path)
+    while os.path.basename(p).startswith("ses_"):
+        parent = os.path.dirname(p)
+        if parent == p:
+            break
+        p = parent
+    return p
 
 
 def _ws_candidates():
@@ -32,6 +54,8 @@ def _ws_candidates():
     for k in _WS_ENV:
         v = (os.environ.get(k) or "").strip()
         if v:
+            if k == "DUMATE_WORKSPACE":
+                v = _strip_ses(v)
             out.append(os.path.abspath(v))
     p = REPO
     for _ in range(6):
@@ -71,9 +95,19 @@ def lib_dirs():
 
 
 def hub_dirs():
-    """DataHub（data_hub 包）所在仓库根：ak_data.edb 的存储层依赖它。"""
+    """DataHub（data_hub 包）所在仓库根：ak_data.edb 的存储层依赖它。
+
+    走统一解析 ``case/_lib/hub_root.py``（含 DATAHUB_ROOT 与仓库同级 checkout），
+    再补工作区/仓库同级候选；只返回真实含 data_hub/ 的目录。
+    """
     out = []
-    for k in ("DATA_HUB_PATH", "EDB_REPO", "DATAHUB_DIR"):
+    ensure_lib()
+    try:
+        from hub_root import hub_candidates as _hub_candidates
+        out += list(_hub_candidates(__file__))
+    except Exception:                                      # noqa: BLE001
+        pass
+    for k in _HUB_ENV:
         v = (os.environ.get(k) or "").strip()
         if v:
             out.append(os.path.abspath(v))
@@ -82,8 +116,36 @@ def hub_dirs():
         out += [os.path.join(ws, "projects", "AnchorStructor", "datahub-multi-tier"),
                 os.path.join(ws, "projects", "datahub-three-tier"),
                 os.path.join(ws, "datahub")]
-    out.append(os.path.join(os.path.dirname(REPO), "datahub-multi-tier"))
-    return [d for d in dict.fromkeys(out) if os.path.isdir(os.path.join(d, "data_hub"))]
+    parent = os.path.dirname(REPO)
+    out += [os.path.join(parent, "datahub-multi-tier"),
+            os.path.join(parent, "datahub-three-tier"),
+            os.path.join(parent, ".repos", "datahub-multi-tier")]
+    return [d for d in dict.fromkeys(out) if d and os.path.isdir(os.path.join(d, "data_hub"))]
+
+
+def ak_dirs():
+    """ak_data（EDB 实现）仓库根候选，复用统一解析并兜底工作区/仓库同级目录。"""
+    out = []
+    for k in _AK_ENV:
+        v = (os.environ.get(k) or "").strip()
+        if v:
+            out.append(os.path.abspath(v))
+    ensure_lib()
+    try:
+        from akdata_root import candidates as _ak_candidates
+        out += list(_ak_candidates(__file__))
+    except Exception:                                      # noqa: BLE001
+        pass
+    ws = workspace()
+    if ws:
+        out += [os.path.join(ws, "ak-data"), os.path.join(ws, "projects", "ak-data"),
+                os.path.join(ws, "projects", "AnchorStructor", "ak-data")]
+    parent = os.path.dirname(REPO)
+    out += [os.path.join(parent, "ak-data"), os.path.join(parent, "ak-data-master"),
+            os.path.join(parent, ".repos", "ak-data"),
+            os.path.join(parent, ".repos", "ak-data-master")]
+    return [d for d in dict.fromkeys(out)
+            if d and os.path.isdir(os.path.join(d, "ak_data", "edb"))]
 
 
 def bootstrap():

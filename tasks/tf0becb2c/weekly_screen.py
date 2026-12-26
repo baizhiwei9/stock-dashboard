@@ -282,12 +282,17 @@ def chan_smc(codes):
             if pt.get("类型") != "底": continue
             nx = pts[i + 1] if i + 1 < len(pts) else None
             bots[pt["行号"]] = (str(pt["时间"])[:10], bool(nx is not None and nx.get("类型") == "顶"))
-        buys = [(o["行号"], o["类型"], str(o["时间"])[:10]) for o in r["交易机会"] if o.get("方向") == "买入"]
-        sells = {o["行号"] for o in r["交易机会"] if o.get("方向") == "卖出"}
+        buys = [(o.get("端点行号", o.get("行号")), o.get("行号") or 0,
+                 o["类型"], str(o.get("时间"))[:10])
+                for o in r["交易机会"] if o.get("方向") == "买入"]
+        sells = [o.get("行号") for o in r["交易机会"]
+                 if o.get("方向") == "卖出" and o.get("行号") is not None]
         ch = None
-        for ln, typ, dt in sorted(buys, reverse=True):
-            if n - 1 - ln <= 30 and not any(s > ln for s in sells) and ln in bots:
-                ch = {"类型": typ, "日期": dt, "距末日K线": n - 1 - ln, "笔底": bots[ln][0], "向上笔已确认": bots[ln][1]}
+        for end_ln, sig_ln, typ, dt in sorted(buys, key=lambda x: x[1], reverse=True):
+            if (n - 1 - sig_ln <= 30 and not any(s > sig_ln for s in sells)
+                    and end_ln in bots):
+                ch = {"类型": typ, "日期": dt, "距末日K线": n - 1 - sig_ln,
+                      "笔底": bots[end_ln][0], "向上笔已确认": bots[end_ln][1]}
                 break
         # ---- SMC（修正口径） ----
         bos = []

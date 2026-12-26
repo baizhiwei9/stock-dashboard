@@ -8,7 +8,10 @@ _LIB = _os.path.join(_CASE, "_lib")
 if _LIB not in _sys.path:
     _sys.path.insert(0, _LIB)
 try:
-    from tech_root import ensure_tech_on_path as _ensure
+    try:
+        from tech_root import ensure_chan_on_path as _ensure
+    except ImportError:
+        from tech_root import ensure_tech_on_path as _ensure
     _ensure(__file__)
 except Exception:  # noqa: BLE001
     pass

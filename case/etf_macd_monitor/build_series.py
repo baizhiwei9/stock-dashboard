@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""构建五个宽基各自独立的总市值序列与净申赎额序列（近 100 个交易日）
+"""构建各宽基各自独立的总市值序列与净申赎额序列（近 100 个交易日）
 
 口径
 ----
@@ -40,11 +40,19 @@ def _drop_stale(name):
 
 
 def _index_frame(panel, codes):
-    """把长表面板拼成该宽基的「总市值 / 净申赎」两列序列（仅保留全部 ETF 都有数据的日期）。"""
+    """把长表面板拼成该宽基的「总市值 / 净申赎」两列序列。
+
+    只按**实际取到数据的 ETF** 构建（单只代码缺份额/行情时不再整只宽基丢弃），
+    并仅在可用 ETF 当日都有数据的日期上求和，n_etf 记录实际参与只数。
+    """
+    present = set(panel["ts_code"].astype(str).unique()) if "ts_code" in panel else set()
+    avail = [c for c in codes if str(c) in present]
+    if not avail:
+        return None
     nav = panel.pivot_table(index="trade_date", columns="ts_code", values="nav").sort_index()
     sh = panel.pivot_table(index="trade_date", columns="ts_code", values="share").sort_index()
-    nav = nav.reindex(columns=codes).ffill()
-    sh = sh.reindex(columns=codes).ffill()
+    nav = nav.reindex(columns=avail).ffill()
+    sh = sh.reindex(columns=avail).ffill()
     mv = sh * nav                        # 每只 ETF 当日总市值（元）
     sub = sh.diff() * nav.shift(1)       # 每只 ETF 当日净申赎额（元）
     valid = mv.notna().all(axis=1)
@@ -55,7 +63,7 @@ def _index_frame(panel, codes):
         "trade_date": mv.index.astype(int),
         "mktcap": mv.sum(axis=1),
         "net_sub": sub.sum(axis=1),
-        "n_etf": int(len(codes)),
+        "n_etf": int(len(avail)),
     }).reset_index(drop=True)
     return out.tail(KEEP).reset_index(drop=True)
 
@@ -84,31 +92,48 @@ def build(start=None, end=None, prefer_fresh=True):
             continue
         meta = r["meta"]
         ds.save_audit(idx_name, meta)
+        missing = [c for c in codes if c in set(meta.get("missing_codes") or [])]
+        entry["missing_codes"] = missing
+        entry["n_etf_configured"] = len(codes)
+        if len(missing) == len(codes):
+            entry["error"] = (f"配置 ETF 全部缺失（{len(codes)} 只：{','.join(codes)}）；"
+                              f"缺少份额或行情数据")[:300]
+            audit["indices"][idx_name] = entry
+            _drop_stale(idx_name)
+            print(f"!! {idx_name} 取数失败：{entry['error']}")
+            continue
         out = _index_frame(r["panel"], codes)
         if out is None or len(out) < 30:
-            entry["error"] = f"有效交易日不足（{0 if out is None else len(out)} 行）"
+            reason = ("可用 ETF 无共同有效交易日（0 行）" if out is None
+                      else f"有效交易日不足（{len(out)} 行）")
+            extra = (f"；缺失 ETF 代码：{','.join(missing)}（{len(missing)}/{len(codes)} 只）"
+                     if missing else "")
+            entry["error"] = (f"{reason}{extra}")[:300]
             audit["indices"][idx_name] = entry
             _drop_stale(idx_name)
             print(f"!! {idx_name} 序列不足：{entry['error']}")
             continue
         out.to_csv(os.path.join(SER, f"{idx_name}.csv"), index=False)
+        n_avail = int(len(meta["codes"]))
         entry.update({"ok": True, "rows": int(len(out)),
                       "first": int(out["trade_date"].iloc[0]),
                       "last": int(out["trade_date"].iloc[-1]),
-                      "n_etf": int(meta["rows"] and len(meta["codes"])),
-                      "missing_codes": meta["missing_codes"],
+                      "n_etf": n_avail,
+                      "n_etf_configured": len(codes),
+                      "coverage": round(n_avail / len(codes), 4) if codes else 0.0,
+                      "missing_codes": missing,
                       "source": "DataHub EDB"})
         audit["indices"][idx_name] = entry
         print(f"{idx_name:<6} {entry['first']}~{entry['last']} {entry['rows']} 交易日 "
-              f"ETF {len(meta['codes'])}/{len(codes)}"
-              + (f"（缺 {','.join(meta['missing_codes'])}）" if meta["missing_codes"] else ""))
+              f"ETF {n_avail}/{len(codes)} 覆盖 {entry['coverage'] * 100:.1f}%"
+              + (f"（缺 {','.join(missing)}）" if missing else ""))
 
     json.dump(audit, open(os.path.join(HERE, "data", "series_audit.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=2)
     n_ok = sum(1 for v in audit["indices"].values() if v.get("ok"))
     print(f"[saved] {SER}/*.csv（{n_ok}/{len(cfg['indices'])} 个宽基）")
     if n_ok == 0:
-        raise RuntimeError("五个宽基全部取数失败：DataHub 不可用，栏目四不出数")
+        raise RuntimeError(f"{len(cfg['indices'])} 个宽基全部取数失败：DataHub 不可用，栏目四不出数")
     return audit
 
 
