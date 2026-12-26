@@ -54,7 +54,8 @@ import sys
 APP = "stock-dashboard"
 _PREFIX_ENV = "DASHBOARD_NOTIFY_SUBJECT_PREFIX"
 _CHAT_ENV = "NOTIFY_APP_STOCK_DASHBOARD_FEISHU_CHAT_ID"
-_CHAT_KEYS = ("stocks", "tugou", "tags", "bond_macro")
+_CHAT_KEYS = ("stocks", "tugou", "tags", "bond_macro", "private")
+# private = 与机器人单聊（周报改单聊用，2026-12-26 用户口径 B）
 _CHANNELS = ("feishu", "email")
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
