@@ -1431,20 +1431,14 @@ class FeishuNotifier:
             }
         }
 
+        # 2026-12-26 用户口径：webhook 通道关停，统一走自建应用（能带图、按 FEISHU_ROUTE 分流）
         try:
-            data = json.dumps(payload).encode('utf-8')
-            req = urllib.request.Request(
-                cls.WEBHOOK_URL,
-                data=data,
-                headers={'Content-Type': 'application/json'}
-            )
-            resp = urllib.request.urlopen(req, timeout=10)
-            result = json.loads(resp.read().decode('utf-8'))
-            if result.get('StatusCode') == 0 or result.get('code') == 0:
+            from data_hub.notify import legacy_send
+            ok, _res = legacy_send.send_card(payload)
+            if ok:
                 return True
-            else:
-                print(f"[飞书发送失败] {result}")
-                return False
+            print("[飞书发送失败] app 通道未全部成功")
+            return False
         except Exception as e:
             print(f"[飞书发送失败] {e}")
             return False
