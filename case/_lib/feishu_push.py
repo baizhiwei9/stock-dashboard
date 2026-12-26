@@ -49,7 +49,9 @@ _KEYS = ("app_id", "app_secret", "webhook_url", "chat_id")
 # 群 id 不写死在仓库里：走 notify_init 的具名群口径（secrets 的 feishu.chats.bond_macro，
 # 或环境变量 NOTIFY_APP_STOCK_DASHBOARD_FEISHU_CHAT_ID_BOND_MACRO）；没配就回落默认群。
 _BOND_MACRO_KEY = "bond_macro"
-_BOND_MACRO_SECTIONS = {"futures", "macro"}
+# 2026-12-26：bond / fiscal 也算宏观类，一同发「债券宏观」群（此前只认 futures/macro，
+# 美债周报、财政类任务因此落到默认股票群）。
+_BOND_MACRO_SECTIONS = {"futures", "macro", "bond", "fiscal"}
 
 
 def _task_key() -> str:
@@ -85,6 +87,14 @@ def default_chat() -> str:
     具名群没配时它会回落默认群（宁可发错群也要发），这里打一行提示说明是回落。
     """
     key = _task_key()
+    # 任务级改道（2026-12-26 用户口径 B）：env FEISHU_ROUTE=macro|stock|dm 优先，
+    # 命中时不再看 section——周报按类别分流（宏观群/股票群/单聊）。
+    route = (os.environ.get("FEISHU_ROUTE") or "").strip().lower()
+    if route in ("macro", "stock", "dm") and _ni is not None:
+        cid, _src = _ni.resolve_chat({"macro": "bond_macro", "stock": "stocks",
+                                      "dm": "private"}[route])
+        if cid:
+            return cid
     if not key or _task_section(key) not in _BOND_MACRO_SECTIONS:
         return ""
     if _ni is None:
