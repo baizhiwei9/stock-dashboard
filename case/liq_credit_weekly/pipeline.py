@@ -379,11 +379,7 @@ def dispatch(ctx):
     if os.environ.get("LIQ_PUSH", "").strip() not in ("1", "true", "yes"):
         ctx.log("dispatch 跳过飞书推送：未设 LIQ_PUSH=1（迁移期默认不发）")
         return 0
-    if not (_dh_secret("CREDIT_FEISHU_HOOK", "") or "").strip():
-        ctx.log("dispatch 跳过推送：未配置 CREDIT_FEISHU_HOOK（凭据走 case/_lib/feishu_creds）")
-        return 0
-
-    # 真发时用原脚本的卡片构建 + push（webhook 由 feishu_creds 提供）
+    # 真发时用原脚本的卡片构建 + push（自建应用通道，webhook 已关停）
     rc = _py(ctx, (
         "import sys, os, json\n"
         "for p in %r:\n"

@@ -60,15 +60,10 @@ def _case_data_dir():
 
 DATA_DIR = _case_data_dir()
 EQ_CACHE = os.path.join(DATA_DIR, 'cn_eq_index.json')
-# 飞书 webhook 不写明文：走 case/_lib/feishu_creds（缺凭据时 HOOK 为空，推送自然跳过）
-try:
-    _LIB = os.path.join(os.path.dirname(_HERE), '_lib')
-    if _LIB not in sys.path:
-        sys.path.insert(0, _LIB)
-    import feishu_creds as _FC
-    HOOK = _dh_secret('CREDIT_FEISHU_HOOK', '') or _FC.WEBHOOK_URL or ''
-except Exception:                                    # noqa: BLE001
-    HOOK = _dh_secret('CREDIT_FEISHU_HOOK', '') or ''
+# 飞书统一走 case/_lib/feishu_push 自建应用通道（webhook 已关停）
+_LIB = os.path.join(os.path.dirname(_HERE), '_lib')
+if _LIB not in sys.path:
+    sys.path.insert(0, _LIB)
 SIGN = '📎 来自钉钉OpenClaw'
 
 CN_IDX = [('000300.SH', '沪深300'), ('000905.SH', '中证500'), ('000852.SH', '中证1000'),
@@ -1342,33 +1337,17 @@ def build_us(c):
 
 # ======================= 推送 =======================
 def push(card, label):
-    """推飞书卡片。
-
-    ⚠️ 飞书 webhook 失败也返 HTTP 200（body 里 code≠0），只判 HTTP 状态会把
-    「没发出去」当成发成功（老代码就是 `js.get('code')==0 or StatusCode==0`，
-    后半段对 bot/v2/hook 的响应根本不存在，等于只认 code）。这里统一只认 code。
-    ⚠️ HOOK 从 case/_lib/feishu_creds 读，源码里不写明文；空 HOOK 直接判失败。
-    """
-    if not HOOK:
-        print(f'[{label}] 未配置飞书 webhook（case/_lib/feishu_creds）→ 跳过推送')
-        return False
-    body = json.dumps({'msg_type': 'interactive', 'card': card}, ensure_ascii=False)
+    """推飞书卡片（自建应用通道，app-only；webhook 已关停）。"""
     try:
-        import requests
-        r = requests.post(HOOK, data=body.encode('utf-8'),
-                          headers={'Content-Type': 'application/json'}, timeout=30)
-        http = r.status_code
-        try:
-            js = r.json()
-        except Exception:
-            js = {'raw': (r.text or '')[:300]}
+        from feishu_push import app_post
+        resp = app_post({'msg_type': 'interactive', 'card': card}, timeout=30)
+        d = resp.json()
     except Exception as e:                               # noqa: BLE001
         print(f'[{label}] 请求异常 {e!r}')
         return False
-    ok = (js.get('code') == 0)
-    print(f'[{label}] http={http} ok={ok} size={len(body)}B '
-          f'resp={json.dumps(js, ensure_ascii=False)[:200]}')
-    return ok
+    print(f'[{label}] http={resp.status_code} ok={resp.ok} '
+          f'resp={json.dumps(d, ensure_ascii=False)[:200]}')
+    return bool(resp.ok)
 
 
 MAIL_STATE = os.path.join(DATA_DIR, 'liq_credit_weekly_mail_state.json')

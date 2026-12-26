@@ -367,10 +367,6 @@ def main(push=True):
         return
 
     # ---- 推送飞书（一条交互式卡片：图表图片 + 报告要点）----
-    hook = app_secrets.get("feishu.webhook", "")
-    if not hook:
-        print("[飞书] 未配置 feishu.webhook")
-        return
     # 先按最新数据重绘图表（保证图片与报告同源），再上传取 image_key
     import render_chart
     render_chart.main(push=False)
@@ -432,9 +428,9 @@ def main(push=True):
             "header": {"template": "red", "title": {"tag": "plain_text",
                       "content": f"中美库存周期切换预测报告 | 中国截至 {cn['last'][:4]}-{cn['last'][4:]}、美国截至 {usc['last'][:4]}-{usc['last'][4:]} | 来自 DoMate"}},
             "elements": elements}
-    r = requests.post(hook, json={"msg_type": "interactive", "card": card}, timeout=30)
-    res = r.json()
-    print("[飞书] 响应:", str(res)[:300], "| image_key:", img_key)
+    from feishu_push import push_card_to_feishu
+    ok = push_card_to_feishu({"msg_type": "interactive", "card": card}, app_only=True)
+    print("[飞书] 发送" + ("成功" if ok else "失败"), "| image_key:", img_key)
 
 
 if __name__ == "__main__":

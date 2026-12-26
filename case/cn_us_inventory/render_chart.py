@@ -5,7 +5,6 @@ import os
 import sys
 import numpy as np
 import pandas as pd
-import requests
 from PIL import Image, ImageDraw, ImageFont
 
 
@@ -326,25 +325,10 @@ def main(push=True):
     if not push:
         return
 
-    # 上传 + 推送飞书
-    hook = app_secrets.get("feishu.webhook", "")
-    app_id = app_secrets.get("feishu.app_id", "")
-    app_secret = app_secrets.get("feishu.app_secret", "")
-    if not (hook and app_id and app_secret):
-        print("[飞书] 未配置 feishu.webhook / app_id / app_secret，跳过推送")
-        return
-    tok = requests.post(TOKEN_URL, json={"app_id": app_id,
-                                         "app_secret": app_secret}, timeout=30).json()
-    t = tok.get("tenant_access_token")
-    print("token:", "ok" if t else str(tok)[:200])
-    with open(OUT_PNG, "rb") as fh:
-        up = requests.post(UPLOAD_URL, headers={"Authorization": "Bearer %s" % t},
-                           files={"image": ("chart.png", fh, "image/png")},
-                           data={"image_type": "message"}, timeout=60).json()
-    key = (up.get("data") or {}).get("image_key")
-    print("image_key:", key, "" if key else str(up)[:200])
-    r = requests.post(hook, json={"msg_type": "image", "content": {"image_key": key}}, timeout=30).json()
-    print("[飞书图片]", "发送成功" if r.get("code") == 0 or r.get("StatusCode") == 0 else str(r)[:200])
+    # 上传 + 推送飞书（自建应用通道；webhook 已关停）
+    from feishu_push import push_image_to_feishu
+    ok = push_image_to_feishu(OUT_PNG)
+    print("[飞书图片]", "发送成功" if ok else "发送失败")
 
 
 if __name__ == "__main__":

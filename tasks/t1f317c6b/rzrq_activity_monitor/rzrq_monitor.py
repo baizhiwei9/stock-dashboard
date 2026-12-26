@@ -115,17 +115,25 @@ def build_feishu_payload(ltd, row, act, pct, yoy_chg, yoy_base, n_hist,
 
 
 def push_feishu(payload, label='rzrq'):
-    hook = _feishu_hook()
-    if not hook:
-        print('[feishu] 未找到飞书 webhook 配置，跳过推送', flush=True)
-        return False
+    """推送飞书卡片（自建应用通道 app-only；webhook 已关停）。"""
+    import os as _os, sys as _sys
+    d = _os.path.dirname(_os.path.abspath(__file__))
+    for _ in range(8):
+        cand = _os.path.join(d, 'case', '_lib', 'feishu_push.py')
+        if _os.path.isfile(cand):
+            lib = _os.path.dirname(cand)
+            if lib not in _sys.path:
+                _sys.path.insert(0, lib)
+            break
+        parent = _os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
     try:
-        data = json.dumps(payload).encode('utf-8')
-        req = urllib.request.Request(hook, data=data,
-                                     headers={'Content-Type': 'application/json'})
-        resp = json.loads(urllib.request.urlopen(req, timeout=15).read().decode('utf-8'))
-        ok = resp.get('code') == 0
-        print(f'[feishu] {label} 推送{"成功" if ok else "失败: " + str(resp)}',
+        from feishu_push import app_post
+        resp = app_post(payload, timeout=15)
+        ok = bool(resp.ok)
+        print(f'[feishu] {label} 推送{"成功" if ok else "失败: " + str(resp.json())}',
               flush=True)
         return ok
     except Exception as e:

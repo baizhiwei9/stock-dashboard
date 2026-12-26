@@ -10,8 +10,6 @@ from email.header import Header
 from email.mime.text import MIMEText
 from email.utils import formataddr
 
-import requests
-
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from config import (DWS_CLI, EMAIL_FROM, EMAIL_HOST, EMAIL_PORT, EMAIL_TO,
                     EMAIL_USER, FEISHU_WEBHOOK, get_auth_code)
@@ -42,15 +40,16 @@ def build_feishu_card(title, md_content, max_len=3800):
 
 
 def send_feishu_card(title, md_content, max_len=3800):
-    """飞书交互式卡片消息（webhook，msg_type=interactive）。"""
-    if not FEISHU_WEBHOOK:
-        print("[飞书] 未配置 webhook，跳过")
-        return False
+    """飞书交互式卡片消息（自建应用通道；webhook 已关停）。"""
     payload = {"msg_type": "interactive",
                "card": build_feishu_card(title, md_content, max_len=max_len)}
     try:
-        r = requests.post(FEISHU_WEBHOOK, json=payload, timeout=30)
-        res = r.json()
+        import os as _os, sys as _sys
+        _lib = _os.path.abspath(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', "_lib"))
+        if _lib not in _sys.path:
+            _sys.path.insert(0, _lib)
+        from feishu_push import app_post
+        res = app_post(payload, timeout=30).json()
         if res.get("code") == 0 or res.get("StatusCode") == 0:
             print("[飞书] 交互式卡片发送成功")
             return True
