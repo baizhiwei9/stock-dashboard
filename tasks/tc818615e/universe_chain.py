@@ -29,7 +29,16 @@ def main():
     ths_topo = load(os.path.join(dd, "ths_topology.json"), {"topology": {}})["topology"]
     res = load(os.path.join(dd, "sw_topology_src.json"), {"industries": []})
     sw_topo = {x["name"]: x.get("neighbors") for x in res["industries"]}
-    fcfg = load(os.path.join(dd, "重点行业口径层级.json"), {"focus": {}})
+    # 重点行业口径层级是任务口径（静态映射，不是每日产出）：data/ 下没有就取任务目录里
+    # 随仓库分发的那份，否则 focus_check 为空、硬门禁必然报「重点行业核查缺 机器人/…」。
+    fcfg = {"focus": {}}
+    for fp in (os.path.join(dd, "重点行业口径层级.json"),
+               os.path.join(T, "重点行业口径层级.json")):
+        fcfg = load(fp, None) or fcfg
+        if fcfg.get("focus"):
+            break
+    if not fcfg.get("focus"):
+        print("[warn] 未找到重点行业口径层级.json，focus_check 将为空")
 
     def topo(r):
         if r["type"] == "申万三级":
