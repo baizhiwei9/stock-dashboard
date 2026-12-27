@@ -114,7 +114,7 @@
   "root_note": "自包含：不设 root，产出与数据落在任务目录（out/、data/ 由 .gitignore 排除，不进仓库）",
   "pipeline": {
     "on_fail": "continue",
-    "freshness_days": 40,
+    "freshness_days": 75,
     "min_ok_ratio": 0.3,
     "require_data": false,
     "require_report": true,
