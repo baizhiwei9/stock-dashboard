@@ -7,6 +7,7 @@
 用法: python3 run_report.py [--task-dir DIR] [--no-push] [--skip-fetch]
 """
 import argparse
+import datetime
 import json
 import os
 import subprocess
@@ -16,38 +17,12 @@ import time
 import requests
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CFG_SES = "ses_gffe5f86bdd5bfffeXHo4SFOaOa2sWG"
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+from ws_paths import CFG_SES, pick_ws  # noqa: E402
 
 
-def pick_ws():
-    """解析工作区根目录（含 pylibs / 凭据 py 的目录）。
-
-    调度环境里 DUMATE_WORKSPACE 可能指向会话目录（.../workspace/ses_xxx），
-    直接拼接 ses_*/pylibs 会 ModuleNotFoundError，故按候选逐级回溯。
-    """
-    env = (os.environ.get("DUMATE_WORKSPACE") or "").rstrip("/")
-    cands = []
-    if env:
-        cands += [env, os.path.dirname(env)]
-    d = HERE
-    for _ in range(10):
-        d = os.path.dirname(d) or "/"
-        if d in cands:
-            if d == "/":
-                break
-            continue
-        cands.append(d)
-        if d == "/":
-            break
-    for c in cands:
-        for sub in (os.path.join(c, CFG_SES, "pylibs"), os.path.join(c, "pylibs"),
-                    os.path.join(c, "projects", "precious-task", "case", "_lib")):
-            if os.path.isfile(os.path.join(sub, "ts_config.py")):
-                return c, sub
-    return env or HERE, os.path.join(env or HERE, CFG_SES, "pylibs")
-
-
-WS, CFG = pick_ws()
+WS, CFG = pick_ws(HERE)
 PL = os.path.join(WS, "pylibs")
 for p in (CFG, PL):
     if os.path.isdir(p) and p not in sys.path:
@@ -128,8 +103,12 @@ def main():
     cfg["report_name"] = "将军成长股拓扑选股"
     tdate = latest_trade_date()
     if not tdate:
-        print("[warn] 未取到最近交易日，沿用配置时点", cfg["asof"])
-        tdate = cfg["asof"].replace("-", "")
+        if cfg.get("asof"):
+            print("[warn] 未取到最近交易日，沿用配置时点", cfg["asof"])
+            tdate = str(cfg["asof"]).replace("-", "")
+        else:
+            tdate = datetime.date.today().strftime("%Y%m%d")
+            print("[warn] 未取到最近交易日且配置无时点，暂用当天 %s" % tdate)
     cfg["asof"] = "%s-%s-%s" % (tdate[:4], tdate[4:6], tdate[6:8])
     cfg["table_asof"] = cfg["asof"]
     json.dump(cfg, open(cfg_path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)

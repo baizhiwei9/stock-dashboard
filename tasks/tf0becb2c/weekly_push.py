@@ -25,7 +25,8 @@ def _resolve_paths(_env):
     """
     from pathlib import Path
     _data = "ses_gffe5e6ceeb364ffeNZ3DY2SCHDLO20"
-    _cands = [Path(_env)] if _env else []
+    _envp = Path(_env) if _env else None
+    _cands = ([_envp] + list(_envp.parents)) if _envp else []
     _p = Path(__file__).resolve()
     _cands += list(_p.parents)
     for _r in _cands:
@@ -34,7 +35,12 @@ def _resolve_paths(_env):
     for _r in _cands:
         if (_r / "ses_gffe5e9bb55354ffe9Rg1AoYf1k3lwu").is_dir() or (_r / ".fonts").is_dir():
             return str(_r.resolve()), str((_r / _data).resolve())
-    _base = Path(_env) if _env else _p.parents[5]
+    if _envp:
+        _base = _envp
+        while _base.name.startswith("ses_") and _base.parent != _base:
+            _base = _base.parent
+    else:
+        _base = _p.parents[5]
     return str(_base), str(_base / _data)
 
 ROOT, WS = _resolve_paths(WS)
@@ -158,10 +164,24 @@ def interactive_card(q, data, img_key=None, list_key=None):
             "elements": els}
 
 
+def _legacy_push_mod():
+    """按文件路径加载 tech_consensus_daily/feishu_push.py（取 token/upload_image）。
+
+    不能 `import feishu_push`：该模块名与 case/_lib/feishu_push.py 同名，且
+    sys.modules 缓存会让后续 `_app_post` 的 shim 命中旧模块（没有 app_post）。
+    """
+    import importlib.util
+    _path = PUSH_MOD + "/feishu_push.py"
+    _spec = importlib.util.spec_from_file_location(
+        "_weekly_push_legacy_feishu_push", _path)
+    _mod = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_mod)
+    return _mod
+
+
 def upload(path):
     try:
-        sys.path.insert(0, PUSH_MOD)
-        import feishu_push
+        feishu_push = _legacy_push_mod()
         cfg = conf()
         token = feishu_push._tenant_token(cfg["APP_ID"], cfg["APP_SECRET"])
         return feishu_push.upload_image(token, path)
@@ -206,22 +226,36 @@ def main():
         print("[push] 交互卡片 code=%s msg=%s img=%s" % (js.get("code", js.get("StatusCode")), str(js)[:120], bool(key)))
 
 def _app_post(*_a, **_kw):
-    """兼容 shim：统一实现在 case/_lib/feishu_push.app_post（app-only）。"""
-    import os as _os, sys as _sys
-    _d = _os.path.dirname(_os.path.abspath(__file__))
-    for _ in range(6):
-        _cand = _os.path.join(_d, "case", "_lib", "feishu_push.py")
-        if _os.path.isfile(_cand):
-            _lib = _os.path.dirname(_cand)
-            if _lib not in _sys.path:
-                _sys.path.insert(0, _lib)
-            break
-        _p = _os.path.dirname(_d)
-        if _p == _d:
-            break
-        _d = _p
-    from feishu_push import app_post
-    return app_post(*_a, **_kw)
+    """兼容 shim：统一实现在 case/_lib/feishu_push.app_post（app-only）。
+
+    用唯一模块名按文件路径加载统一实现，避免与同名 feishu_push 模块（例如
+    tech_consensus_daily/feishu_push.py）在 sys.modules 里互相串扰。
+    """
+    import importlib.util as _iu, os as _os, sys as _sys
+    _name = "_case_lib_feishu_push_app_post"
+    _mod = _sys.modules.get(_name)
+    if _mod is None:
+        _d = _os.path.dirname(_os.path.abspath(__file__))
+        _path = None
+        for _ in range(6):
+            _cand = _os.path.join(_d, "case", "_lib", "feishu_push.py")
+            if _os.path.isfile(_cand):
+                _path = _cand
+                break
+            _p = _os.path.dirname(_d)
+            if _p == _d:
+                break
+            _d = _p
+        if _path is None:
+            raise ImportError("未找到 case/_lib/feishu_push.py")
+        _lib = _os.path.dirname(_path)
+        if _lib not in _sys.path:
+            _sys.path.insert(0, _lib)
+        _spec = _iu.spec_from_file_location(_name, _path)
+        _mod = _iu.module_from_spec(_spec)
+        _sys.modules[_name] = _mod
+        _spec.loader.exec_module(_mod)
+    return _mod.app_post(*_a, **_kw)
 
 
 if __name__ == "__main__":

@@ -297,8 +297,10 @@ def _extract_text_payload(payload) -> str:
 def app_post(*_a, **_kw) -> AppPostResponse:
     """自建应用发送 drop-in（历史 sender 的 ``_app_post`` 统一实现）。
 
-    兼容卡片 payload（含 ``card``）、裸卡片、纯文本 payload；走
-    ``data_hub.notify.legacy_send``（app-only，按 FEISHU_ROUTE 分流）。
+    兼容卡片 payload（含 ``card``）、裸卡片、纯文本 payload。目标群走
+    :func:`default_chat`（section → 债券宏观群 / ``FEISHU_ROUTE`` 分流）；
+    它解析出目标时用 ``data_hub.notify.routing`` 显式发到该群（app-only），
+    未设路由时退回 ``data_hub.notify.legacy_send``（app-only）。
     不抛异常，失败体现在返回对象的 ``status_code`` / ``json()`` 中。
     """
     payload = _kw.get("json")
@@ -307,15 +309,32 @@ def app_post(*_a, **_kw) -> AppPostResponse:
     ok = False
     msg = ""
     try:
-        from data_hub.notify import legacy_send
         if payload is None:
             raise ValueError("缺少 payload")
         text = _extract_text_payload(payload)
-        if text:
-            ok, _res = legacy_send.send_text(text)
+        card = payload.get("card") if (isinstance(payload, dict)
+                                       and isinstance(payload.get("card"), dict)) else payload
+        target = default_chat()
+        routing = getattr(_notify, "routing", None) if _notify is not None else None
+        sender = getattr(routing, "push_text" if text else "push_card", None)
+        if target and sender is not None:
+            if text:
+                res = sender(text, chat_id=target, cfg=_cfg(target), app_only=True)
+            else:
+                res = sender(card, chat_id=target, cfg=_cfg(target), app_only=True)
+            ok = bool(res) and all(r.get("ok") for r in res)
+            if ok:
+                msg = "ok"
+            else:
+                msg = "｜".join(str(r.get("msg") or r.get("error") or "")
+                               for r in (res or [])).strip("｜") or "app send failed"
         else:
-            ok, _res = legacy_send.send_card(payload)
-        msg = "ok" if ok else "app send failed"
+            from data_hub.notify import legacy_send
+            if text:
+                ok, _res = legacy_send.send_text(text)
+            else:
+                ok, _res = legacy_send.send_card(payload)
+            msg = "ok" if ok else "app send failed"
     except Exception as exc:                                 # noqa: BLE001
         msg = str(exc)[:160]
         print("[app_post] 发送失败：%s" % msg, flush=True)
