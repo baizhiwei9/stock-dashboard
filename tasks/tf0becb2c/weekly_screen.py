@@ -38,7 +38,8 @@ def _resolve_paths(_env):
     """
     from pathlib import Path
     _data = "ses_gffe5e6ceeb364ffeNZ3DY2SCHDLO20"
-    _cands = [Path(_env)] if _env else []
+    _envp = Path(_env) if _env else None
+    _cands = ([_envp] + list(_envp.parents)) if _envp else []
     _p = Path(__file__).resolve()
     _cands += list(_p.parents)
     for _r in _cands:
@@ -47,7 +48,12 @@ def _resolve_paths(_env):
     for _r in _cands:
         if (_r / "ses_gffe5e9bb55354ffe9Rg1AoYf1k3lwu").is_dir() or (_r / ".fonts").is_dir():
             return str(_r.resolve()), str((_r / _data).resolve())
-    _base = Path(_env) if _env else _p.parents[5]
+    if _envp:
+        _base = _envp
+        while _base.name.startswith("ses_") and _base.parent != _base:
+            _base = _base.parent
+    else:
+        _base = _p.parents[5]
     return str(_base), str(_base / _data)
 
 ROOT, WS = _resolve_paths(WS)

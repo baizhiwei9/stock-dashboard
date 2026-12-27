@@ -1,6 +1,14 @@
 # -*- coding: utf-8 -*-
 import os as _os
-WS = (_os.environ.get("DUMATE_WORKSPACE") or "").rstrip("/")
+import sys as _sys
+
+_HERE = _os.path.dirname(_os.path.abspath(__file__))
+if _HERE not in _sys.path:
+    _sys.path.insert(0, _HERE)
+from ws_paths import pick_ws as _pick_ws  # noqa: E402
+
+# 独立运行时也要自己归一化工作区根（DUMATE_WORKSPACE 可能是 ses_* 会话目录）。
+WS = _pick_ws(_HERE)[0].rstrip("/")
 """「将军成长股拓扑选股」飞书交互式卡片（全市场口径）
 
 结构：消息头 → 全市场链路概览 → 重点行业全链路核查（含剔除层级与原因）

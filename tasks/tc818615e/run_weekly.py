@@ -19,6 +19,10 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+from ws_paths import pick_ws  # noqa: E402
+
 WS = os.path.abspath(os.path.join(HERE, "..", ".."))
 TITLE_TPL = "将军成长股拓扑选股 × 预期差周报 ｜ %s ｜ 来自 DoMate"
 
@@ -67,6 +71,11 @@ def main():
     ap.add_argument("--skip-fetch", action="store_true", help="透传给 run_report.py（复用已缓存行情）")
     a = ap.parse_args()
     T = os.path.abspath(a.task_dir)
+    # 子步骤统一拿到归一化后的工作区根（DUMATE_WORKSPACE 可能是 ses_* 会话目录，
+    # 子进程不会继承 run_report 内部的改写，必须由编排层先归一化再传下去）。
+    ws_root, _ = pick_ws(HERE)
+    base_env = dict(os.environ)
+    base_env["DUMATE_WORKSPACE"] = ws_root
     gap_out = os.path.join(T, "data", "gap")
     gap_json = os.path.join(gap_out, "summary.json")
     rc_gap = 0
@@ -78,7 +87,7 @@ def main():
             print("[warn] 找不到 consensus_gap 目录（设 CONSENSUS_GAP_DIR 指过去）", flush=True)
             rc_gap = 3
         else:
-            env = dict(os.environ)
+            env = dict(base_env)
             env["PYTHONPATH"] = os.pathsep.join([gd, env.get("PYTHONPATH", "")]).strip(os.pathsep)
             dh = find_datahub()
             if dh:
@@ -94,7 +103,7 @@ def main():
         cmd = [sys.executable, os.path.join(T, "run_report.py"), "--task-dir", T, "--no-push"]
         if a.skip_fetch:
             cmd.append("--skip-fetch")
-        rc_gg = run(cmd, cwd=T, env=dict(os.environ), label="② 将军成长股全市场链路（取数→选股→分图→门禁）")
+        rc_gg = run(cmd, cwd=T, env=base_env, label="② 将军成长股全市场链路（取数→选股→分图→门禁）")
         if rc_gg != 0:
             print("[fail] 将军链路失败（退出码 %s），中止，不推送" % rc_gg, flush=True)
             return 1
@@ -113,7 +122,7 @@ def main():
         cmd += ["--gap-json", gap_arg]
     if a.no_push:
         cmd.append("--dry-run")
-    rc_push = run(cmd, cwd=T, env=dict(os.environ), label="③ 合并卡片（选出了什么 + 预期差 + 分图）")
+    rc_push = run(cmd, cwd=T, env=base_env, label="③ 合并卡片（选出了什么 + 预期差 + 分图）")
     if rc_push != 0:
         print("[fail] 卡片推送失败（退出码 %s）" % rc_push, flush=True)
         return 1

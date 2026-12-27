@@ -107,19 +107,33 @@ def send_report(img_path, header, markdown):
     return True
 
 def _app_post(*_a, **_kw):
-    """兼容 shim：统一实现在 case/_lib/feishu_push.app_post（app-only）。"""
-    import os as _os, sys as _sys
-    _d = _os.path.dirname(_os.path.abspath(__file__))
-    for _ in range(6):
-        _cand = _os.path.join(_d, "case", "_lib", "feishu_push.py")
-        if _os.path.isfile(_cand):
-            _lib = _os.path.dirname(_cand)
-            if _lib not in _sys.path:
-                _sys.path.insert(0, _lib)
-            break
-        _p = _os.path.dirname(_d)
-        if _p == _d:
-            break
-        _d = _p
-    from feishu_push import app_post
-    return app_post(*_a, **_kw)
+    """兼容 shim：统一实现在 case/_lib/feishu_push.app_post（app-only）。
+
+    本文件自身名为 feishu_push.py：`import feishu_push` 会命中本模块（没有
+    app_post）而抛 ImportError，故按文件路径用唯一模块名加载统一实现。
+    """
+    import importlib.util as _iu, os as _os, sys as _sys
+    _name = "_case_lib_feishu_push_app_post"
+    _mod = _sys.modules.get(_name)
+    if _mod is None:
+        _d = _os.path.dirname(_os.path.abspath(__file__))
+        _path = None
+        for _ in range(6):
+            _cand = _os.path.join(_d, "case", "_lib", "feishu_push.py")
+            if _os.path.isfile(_cand):
+                _path = _cand
+                break
+            _p = _os.path.dirname(_d)
+            if _p == _d:
+                break
+            _d = _p
+        if _path is None:
+            raise ImportError("未找到 case/_lib/feishu_push.py")
+        _lib = _os.path.dirname(_path)
+        if _lib not in _sys.path:
+            _sys.path.insert(0, _lib)
+        _spec = _iu.spec_from_file_location(_name, _path)
+        _mod = _iu.module_from_spec(_spec)
+        _sys.modules[_name] = _mod
+        _spec.loader.exec_module(_mod)
+    return _mod.app_post(*_a, **_kw)
