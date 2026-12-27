@@ -1,6 +1,4 @@
 # -*- coding: utf-8 -*-
-import os as _os
-WS = (_os.environ.get("DUMATE_WORKSPACE") or "").rstrip("/")
 """周度执行入口（全市场口径）
 
 链路：刷新全市场数据 → 全链路过滤（起点＝全市场行业+概念清单）→ 选股 → 合成图 → 硬门禁 → 推送飞书
@@ -17,16 +15,50 @@ import time
 
 import requests
 
-WS = (WS + "")
+HERE = os.path.dirname(os.path.abspath(__file__))
+CFG_SES = "ses_gffe5f86bdd5bfffeXHo4SFOaOa2sWG"
+
+
+def pick_ws():
+    """解析工作区根目录（含 pylibs / 凭据 py 的目录）。
+
+    调度环境里 DUMATE_WORKSPACE 可能指向会话目录（.../workspace/ses_xxx），
+    直接拼接 ses_*/pylibs 会 ModuleNotFoundError，故按候选逐级回溯。
+    """
+    env = (os.environ.get("DUMATE_WORKSPACE") or "").rstrip("/")
+    cands = []
+    if env:
+        cands += [env, os.path.dirname(env)]
+    d = HERE
+    for _ in range(10):
+        d = os.path.dirname(d) or "/"
+        if d in cands:
+            if d == "/":
+                break
+            continue
+        cands.append(d)
+        if d == "/":
+            break
+    for c in cands:
+        for sub in (os.path.join(c, CFG_SES, "pylibs"), os.path.join(c, "pylibs"),
+                    os.path.join(c, "projects", "precious-task", "case", "_lib")):
+            if os.path.isfile(os.path.join(sub, "ts_config.py")):
+                return c, sub
+    return env or HERE, os.path.join(env or HERE, CFG_SES, "pylibs")
+
+
+WS, CFG = pick_ws()
 PL = os.path.join(WS, "pylibs")
-CFG = os.path.join(WS, "ses_gffe5f86bdd5bfffeXHo4SFOaOa2sWG", "pylibs")
-sys.path.insert(0, PL)
-sys.path.insert(0, CFG)
+for p in (CFG, PL):
+    if os.path.isdir(p) and p not in sys.path:
+        sys.path.insert(0, p)
+# 子脚本沿用 DUMATE_WORKSPACE + "ses_*/pylibs" 的写法：统一改写成工作区根，
+# 否则会话目录错位会导致整条链路 import ts_config 失败。
+os.environ["DUMATE_WORKSPACE"] = WS
 import ts_config  # noqa
 
 TOKEN, URL = ts_config.TS_TOKEN, ts_config.TS_HTTP_URL
 S = requests.Session()
-HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def call(api, params, retry=3):
@@ -85,7 +117,14 @@ def main():
     a = ap.parse_args()
     T = a.task_dir
     cfg_path = os.path.join(T, "config.json")
-    cfg = json.load(open(cfg_path, encoding="utf-8"))
+    # config.json 由链路自身生成（universe_chain 写 table/universe，select_stocks 写
+    # directions），但本轮是全新任务目录时它不会存在；先落一份只含时点的种子，
+    # 其余字段全部由实跑数据填充，不在这里写死任何名单。
+    if os.path.isfile(cfg_path):
+        cfg = json.load(open(cfg_path, encoding="utf-8"))
+    else:
+        print("[seed] config.json 不存在，先落种子（仅时点，名单由链路生成）")
+        cfg = {}
     cfg["report_name"] = "将军成长股拓扑选股"
     tdate = latest_trade_date()
     if not tdate:
