@@ -52,8 +52,10 @@ DAY = ["CN.REBAR.FUT", "CN.FUT.JM", "CN.FUT.SC", "CN.FUT.CU", "CN.FUT.AL",
        "CN.COMMODITY.CCPI", "GLOBAL.BRENT", "GLOBAL.LME.CU", "GLOBAL.LME.AL",
        "CN.EXINV.RB", "CN.EXINV.CU", "CN.EXINV.AL", "CN.EXINV.TA", "CN.EXINV.MA", "CN.EXINV.EG"]
 
-m = api.get_wide(MONTH, start="2024-01-01", force_refresh=True)
-d = api.get_wide(DAY, start="2025-06-01", force_refresh=True)
+from wide_merge import fetch_wide_with_history  # noqa: E402
+
+m = fetch_wide_with_history(api, MONTH, start="2024-01-01")
+d = fetch_wide_with_history(api, DAY, start="2025-06-01")
 d.index = pd.to_datetime(d.index)
 m.index = pd.to_datetime(m.index)
 m.to_csv(os.path.join(DATA, "edb_monthly.csv"), encoding="utf-8-sig")
@@ -102,19 +104,25 @@ print(mm[cols].tail(16).round(2).to_string())
 
 # 四象限持续月数
 q = mm["quad"].dropna()
-cur = q.iloc[-1]
-n = 0
-for v in reversed(q.tolist()):
-    if v == cur:
-        n += 1
-    else:
-        break
-res["quad"] = {"current": cur, "months": int(n), "since": str(q.index[-n].date()), "last_month_quad": q.iloc[-2] if len(q) > 1 else None}
+if len(q):
+    cur = q.iloc[-1]
+    n = 0
+    for v in reversed(q.tolist()):
+        if v == cur:
+            n += 1
+        else:
+            break
+    res["quad"] = {"current": cur, "months": int(n), "since": str(q.index[-n].date()), "last_month_quad": q.iloc[-2] if len(q) > 1 else None}
+else:
+    res["quad"] = {"current": None, "months": 0, "since": None, "last_month_quad": None}
 # 名义/实际库存连续同向月数 + 背离
 inv = mm["CN.PROFIT.INV.YOY"].dropna()
 real = mm["real_inv"].dropna()
-print(f"\n名义库存同比 {inv.iloc[-1]:.1f}% ({inv.index[-1].strftime('%Y-%m')})  实际库存同比 {real.iloc[-1]:.2f}%")
-print("近6月 名义/实际:", [(i.strftime('%y-%m'), round(a, 1), round(b, 1)) for i, a, b in list(zip(inv.index, inv, real))[-6:]])
+if len(inv) and len(real):
+    print(f"\n名义库存同比 {inv.iloc[-1]:.1f}% ({inv.index[-1].strftime('%Y-%m')})  实际库存同比 {real.iloc[-1]:.2f}%")
+    print("近6月 名义/实际:", [(i.strftime('%y-%m'), round(a, 1), round(b, 1)) for i, a, b in list(zip(inv.index, inv, real))[-6:]])
+else:
+    print(f"\n[WARN] 名义/实际库存序列为空（名义 {len(inv)} 行，实际 {len(real)} 行），跳过摘要")
 
 # 宽度历史（月度）
 print("\n=== 宽度月度（近8期）===")
