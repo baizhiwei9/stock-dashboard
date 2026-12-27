@@ -6,84 +6,84 @@
   "chart": "库存周期与利润转移图表.png",
   "metrics": [
     {
-      "key": "macro_weekly.key_numbers.inv_yoy",
+      "key": "macro.inv.yoy",
       "sec": "MACRO.INV",
       "name": "工业企业产成品存货同比",
       "unit": "%",
       "dec": 1
     },
     {
-      "key": "macro_weekly.key_numbers.real_inv",
+      "key": "macro.inv.real",
       "sec": "MACRO.INV",
       "name": "实际库存同比",
       "unit": "%",
       "dec": 2
     },
     {
-      "key": "macro_weekly.key_numbers.ppi",
+      "key": "macro.ppi",
       "sec": "MACRO.INV",
       "name": "PPI同比",
       "unit": "%",
       "dec": 2
     },
     {
-      "key": "macro_weekly.key_numbers.rev_yoy",
+      "key": "macro.rev.yoy",
       "sec": "MACRO.INV",
       "name": "营业收入同比",
       "unit": "%",
       "dec": 1
     },
     {
-      "key": "macro_weekly.key_numbers.inv_days",
+      "key": "macro.inv.days",
       "sec": "MACRO.INV",
       "name": "存货周转天数",
       "unit": "天",
       "dec": 1
     },
     {
-      "key": "macro_weekly.key_numbers.ar_days",
+      "key": "macro.ar.days",
       "sec": "MACRO.INV",
       "name": "应收账款周转天数",
       "unit": "天",
       "dec": 1
     },
     {
-      "key": "macro_weekly.key_numbers.opm",
+      "key": "macro.opm",
       "sec": "MACRO.INV",
       "name": "营业利润率",
       "unit": "%",
       "dec": 2
     },
     {
-      "key": "macro_weekly.key_numbers.pmi",
+      "key": "macro.pmi",
       "sec": "MACRO.INV",
       "name": "PMI",
       "unit": "",
       "dec": 1
     },
     {
-      "key": "macro_weekly.key_numbers.m1",
+      "key": "macro.m1",
       "sec": "MACRO.INV",
       "name": "M1同比",
       "unit": "%",
       "dec": 1
     },
     {
-      "key": "macro_weekly.key_numbers.cum_yoy",
+      "key": "macro.profit.cum_yoy",
       "sec": "MACRO.PROFIT",
       "name": "规上工业利润累计同比",
       "unit": "%",
       "dec": 1
     },
     {
-      "key": "macro_weekly.key_numbers.month_yoy",
+      "key": "macro.profit.month_yoy",
       "sec": "MACRO.PROFIT",
       "name": "规上工业利润当月同比",
       "unit": "%",
       "dec": 1
     },
     {
-      "key": "macro_weekly.key_numbers.new_order",
+      "key": "macro.pmi.new_order",
       "sec": "MACRO.PROFIT",
       "name": "制造业新订单",
       "unit": "",

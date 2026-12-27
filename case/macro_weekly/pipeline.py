@@ -36,6 +36,10 @@ _KEY_NUMBERS = [
     ("inv_yoy", "macro.inv.yoy"), ("real_inv", "macro.inv.real"), ("ppi", "macro.ppi"),
     ("rev_yoy", "macro.rev.yoy"), ("inv_days", "macro.inv.days"), ("ar_days", "macro.ar.days"),
     ("opm", "macro.opm"), ("pmi", "macro.pmi"), ("m1", "macro.m1"),
+    # 2026-12-27：利润三项原先只声明在 task.json（macro_weekly.key_numbers.*）、从不
+    # emit，面板三格长期为空；这里补齐，让 task.json 声明的 12 个指标都有落库序列。
+    ("cum_yoy", "macro.profit.cum_yoy"), ("month_yoy", "macro.profit.month_yoy"),
+    ("new_order", "macro.pmi.new_order"),
 ]
 
 
