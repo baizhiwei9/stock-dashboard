@@ -16,9 +16,30 @@ import sys
 import pandas as pd
 import requests
 
-WS = (WS + "/ses_gffe5e6ceeb364ffeNZ3DY2SCHDLO20")
-FEISHU_CFG = (WS + "/skills/user/momentum-risk-control/feishu_config.py")
-PUSH_MOD = (WS + "/ses_gffe5f28eb4508ffeXvGpuDQNknTjQn/tech_consensus_daily")
+def _resolve_paths(_env):
+    """解析 workspace 根（ROOT）与周度数据目录（WS）。
+
+    DUMATE_WORKSPACE 可能是 workspace 根，也可能是某个会话目录；旧写法直接拼
+    ses_* 路径，变量指向会话目录时路径全部不存在。这里按候选逐级回溯，
+    首选「周度数据目录真实存在」的候选（保证 WS 可用），其次用依赖/字体锚点定位 ROOT。
+    """
+    from pathlib import Path
+    _data = "ses_gffe5e6ceeb364ffeNZ3DY2SCHDLO20"
+    _cands = [Path(_env)] if _env else []
+    _p = Path(__file__).resolve()
+    _cands += list(_p.parents)
+    for _r in _cands:
+        if (_r / _data).is_dir():
+            return str(_r.resolve()), str((_r / _data).resolve())
+    for _r in _cands:
+        if (_r / "ses_gffe5e9bb55354ffe9Rg1AoYf1k3lwu").is_dir() or (_r / ".fonts").is_dir():
+            return str(_r.resolve()), str((_r / _data).resolve())
+    _base = Path(_env) if _env else _p.parents[5]
+    return str(_base), str(_base / _data)
+
+ROOT, WS = _resolve_paths(WS)
+FEISHU_CFG = (ROOT + "/skills/user/momentum-risk-control/feishu_config.py")
+PUSH_MOD = (ROOT + "/ses_gffe5f28eb4508ffeXvGpuDQNknTjQn/tech_consensus_daily")
 OUT = WS + "/weekly_out"
 MENTION = "小宇头"
 DISCLAIMER = "本内容由人工智能基于公开信息及相关数据生成，仅供研究与交流，不构成任何投资建议。市场有风险，投资需谨慎。"

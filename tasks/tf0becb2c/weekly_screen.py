@@ -29,15 +29,36 @@ import sys
 import numpy as np
 import pandas as pd
 
-WS = (WS + "/ses_gffe5e6ceeb364ffeNZ3DY2SCHDLO20")
-TS_DIR = (WS + "/ses_gffe5e9bb55354ffe9Rg1AoYf1k3lwu")
-PY_DEPS = (WS + "/ses_gffe5ea8aaca93ffeHyamlhKpZfCuW2/py_deps")
-CHAN_SKILL = (WS + "/skills/user/chan-fenxing-ban")
-IFIND_CLI = (WS + "/plugins/official/financial-investment-plugin/skills/commons/ifind-data-service/finance_api.py")
+def _resolve_paths(_env):
+    """解析 workspace 根（ROOT）与周度数据目录（WS）。
+
+    DUMATE_WORKSPACE 可能是 workspace 根，也可能是某个会话目录；旧写法直接拼
+    ses_* 路径，变量指向会话目录时路径全部不存在。这里按候选逐级回溯，
+    首选「周度数据目录真实存在」的候选（保证 WS 可用），其次用依赖/字体锚点定位 ROOT。
+    """
+    from pathlib import Path
+    _data = "ses_gffe5e6ceeb364ffeNZ3DY2SCHDLO20"
+    _cands = [Path(_env)] if _env else []
+    _p = Path(__file__).resolve()
+    _cands += list(_p.parents)
+    for _r in _cands:
+        if (_r / _data).is_dir():
+            return str(_r.resolve()), str((_r / _data).resolve())
+    for _r in _cands:
+        if (_r / "ses_gffe5e9bb55354ffe9Rg1AoYf1k3lwu").is_dir() or (_r / ".fonts").is_dir():
+            return str(_r.resolve()), str((_r / _data).resolve())
+    _base = Path(_env) if _env else _p.parents[5]
+    return str(_base), str(_base / _data)
+
+ROOT, WS = _resolve_paths(WS)
+TS_DIR = (ROOT + "/ses_gffe5e9bb55354ffe9Rg1AoYf1k3lwu")
+PY_DEPS = (ROOT + "/ses_gffe5ea8aaca93ffeHyamlhKpZfCuW2/py_deps")
+CHAN_SKILL = (ROOT + "/skills/user/chan-fenxing-ban")
+IFIND_CLI = (ROOT + "/plugins/official/financial-investment-plugin/skills/commons/ifind-data-service/finance_api.py")
 PANEL = WS + "/panel"
 OHLC = WS + "/panel_ohlc"
 OUT = WS + "/weekly_out"
-FONT = (WS + "/.fonts/NotoSansSC-Regular.ttf")
+FONT = (ROOT + "/.fonts/NotoSansSC-Regular.ttf")
 
 BROAD_EXACT = {"同花顺漂亮100", "同花顺中特估100", "证金持股", "高股息精选", "央企国企改革", "中字头股票", "乡村振兴"}
 BROAD_PAT = re.compile(r"融资融券|沪股通|深股通|国企改革|专精特新|中特估|漂亮100|高股息|中字头")
