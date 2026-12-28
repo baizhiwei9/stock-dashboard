@@ -33,6 +33,7 @@ import time
 import re
 import random
 import json
+import io
 import argparse
 from datetime import datetime, timedelta
 from typing import Optional, Dict, List, Tuple
@@ -104,18 +105,99 @@ except Exception as _e:
     dh = None
     logger.error(f"[DataHub] 导入失败，将回退直连: {_e}")
 
+# ==================== ak_data / EDB 取数桥接 ====================
+# 【2026-12-28 修复】2026-12-10/11 宏观/利率/债券采集器已从公开 data_hub 门面迁出
+# （见 data_hub/tests/test_pr7_review.py），dh.get_money_supply 等 9 个函数不再导出，
+# 统一改走私有 ak_data.api.macro（同源实现）与 EDB（ak_data.edb.api）。
+def _akdata_setup(_f=__file__):
+    _base = os.path.dirname(os.path.abspath(_f))
+    # 1) 复用 case/_lib 或 _lib 下的 akdata_root 辅助模块
+    _d = _base
+    for _ in range(8):
+        for _c in (os.path.join(_d, "_lib"), os.path.join(_d, "case", "_lib")):
+            if os.path.isfile(os.path.join(_c, "akdata_root.py")):
+                if _c not in sys.path:
+                    sys.path.insert(0, _c)
+                from akdata_root import ensure_edb_on_path
+                ensure_edb_on_path(_f)
+                return True
+        _p = os.path.dirname(_d)
+        if _p == _d:
+            break
+        _d = _p
+    # 2) 无辅助模块的副本（如 precious-task strategy/ 下）按 env/兄弟目录兜底寻根
+    cands = []
+    for _env in ("AK_DATA_ROOT", "AKDATA_ROOT", "AK_DATA_DIR", "EDB_REPO", "DATA_HUB_PATH"):
+        if os.environ.get(_env):
+            cands.append(os.environ[_env])
+    _d = _base
+    for _ in range(8):
+        for _rel in ("ak-data", "ak-data-master", ".repos/ak-data", ".repos/ak-data-master",
+                     "../ak-data", "../ak-data-master", "../.repos/ak-data", "../.repos/ak-data-master"):
+            cands.append(os.path.normpath(os.path.join(_d, _rel)))
+        _p = os.path.dirname(_d)
+        if _p == _d:
+            break
+        _d = _p
+    _hub = os.environ.get("DATAHUB_ROOT") or ""
+    if _hub:
+        _par = os.path.dirname(os.path.abspath(_hub))
+        for _rel in ("ak-data", "ak-data-master", ".repos/ak-data", ".repos/ak-data-master"):
+            cands.append(os.path.normpath(os.path.join(_par, _rel)))
+    for _cand in cands:
+        if _cand and os.path.isdir(os.path.join(_cand, "ak_data")):
+            if _cand not in sys.path:
+                sys.path.insert(0, _cand)
+            return True
+    return False
+
+
+ak_macro = None
+edb = None
+try:
+    _akdata_setup()
+    from ak_data.api import macro as ak_macro
+    from ak_data.edb import api as edb
+    logger.info("[ak_data] 已接入 macro/EDB")
+except Exception as _e:
+    logger.warning(f"[ak_data] 导入失败: {_e}")
+
+
+def _macro_call(name, *args, **kwargs):
+    """优先 data_hub 门面；门面未导出时回退 ak_data.api.macro 同名函数"""
+    if dh is not None and hasattr(dh, name):
+        return getattr(dh, name)(*args, **kwargs)
+    if ak_macro is not None and hasattr(ak_macro, name):
+        return getattr(ak_macro, name)(*args, **kwargs)
+    raise RuntimeError(f"data_hub 与 ak_data 均无接口: {name}")
+
+
+def _edb_series(series_id, start='2000-01-01'):
+    """读取 EDB 序列，返回 DataFrame[date(YYYY-MM-01), value] 升序"""
+    if edb is None:
+        raise RuntimeError("EDB 未接入")
+    s = edb.get_series(series_id, start=start)
+    if s is None or len(s) == 0:
+        return pd.DataFrame()
+    df = s.rename('value').reset_index()
+    if 'date' not in df.columns:
+        df.columns = ['date', 'value']
+    df['date'] = pd.to_datetime(df['date']).dt.strftime('%Y-%m-01')
+    df['value'] = pd.to_numeric(df['value'], errors='coerce')
+    return df[['date', 'value']].dropna(subset=['value']).sort_values('date').reset_index(drop=True)
+
 # 指标配置
 INDICATOR_CONFIG = {
     # 信贷周期指标
-    'C001': {'name': '社融滚动12月增量同比(旧口径)', 'source': 'akshare', 'func': 'get_social_financing_yoy',
+    'C001': {'name': '社融滚动12月增量同比(旧口径)', 'source': 'edb', 'func': 'get_social_financing_yoy',
              '替代说明': '实为12个月滚动增量合计的同比，非存量同比，波动-10%~+16%噪音大，已降级为辅助' },
     'C002': {'name': 'M2同比', 'source': 'akshare', 'func': 'get_m2_yoy'},
     'C003': {'name': '人民币贷款余额同比', 'source': 'akshare', 'func': 'get_loan_balance_yoy'},
     'C004': {'name': '企业中长期贷款增量', 'source': 'crawler_pbc', 'func': 'get_corp_mid_long_loan', '说明': '月度新增规模(亿元)'},
     'C005': {'name': '居民部门贷款增量', 'source': 'crawler_pbc', 'func': 'get_household_loan', '说明': '月度新增规模(亿元)'},
-    'C006': {'name': '政府债券融资同比', 'source': 'akshare', 'func': 'get_gov_bond_yoy'},
-    'C007': {'name': 'DR007月度均值', 'source': 'akshare', 'func': 'get_dr007_avg', '替代说明': '使用SHIBOR 1W替代'},
-    'C008': {'name': '贷款加权平均利率', 'source': 'akshare', 'func': 'get_lending_rate', '替代说明': '使用LPR 1Y替代'},
+    'C006': {'name': '政府债券融资同比', 'source': 'crawler_pbc', 'func': 'get_gov_bond_yoy'},
+    'C007': {'name': 'DR007月度均值', 'source': 'edb', 'func': 'get_dr007_avg', '说明': 'EDB LIQ.CN.DR007 日频→月均'},
+    'C008': {'name': '贷款加权平均利率', 'source': 'edb', 'func': 'get_lending_rate', '替代说明': '使用LPR 1Y替代'},
     
     # 库存周期指标
     'I001': {'name': '工业企业产成品存货同比(旧·PPI占位)', 'source': '替代指标',
@@ -124,16 +206,16 @@ INDICATOR_CONFIG = {
     'I003': {'name': '工业企业利润总额同比', 'source': 'crawler_nbs', 'func': 'get_industrial_profit'},
     'I004': {'name': 'PPI同比', 'source': 'akshare', 'func': 'get_ppi_yoy'},
     'I005': {'name': 'PPIRM同比', 'source': 'akshare', 'func': 'get_ppirm_yoy', '替代说明': '使用企业商品价格指数替代'},
-    'I006': {'name': '制造业PMI新订单指数', 'source': 'crawler_nbs', 'func': 'get_pmi_new_order'},
-    'I007': {'name': '制造业PMI产成品库存指数', 'source': 'crawler_nbs', 'func': 'get_pmi_finished_inventory'},
-    'I008': {'name': '工业增加值同比', 'source': 'akshare', 'func': 'get_industrial_production_yoy'},
+    'I006': {'name': '制造业PMI新订单指数', 'source': 'edb', 'func': 'get_pmi_new_order'},
+    'I007': {'name': '制造业PMI产成品库存指数', 'source': 'edb', 'func': 'get_pmi_finished_inventory'},
+    'I008': {'name': '工业增加值同比', 'source': 'crawler_nbs', 'func': 'get_industrial_production_yoy'},
     'I009': {'name': '产成品存货同比', 'source': 'crawler_nbs', 'func': 'get_inventory_yoy', '说明': '统计局规模以上工业企业产成品存货同比'},
     'I010': {'name': '营业收入同比', 'source': 'crawler_nbs', 'func': 'get_revenue_yoy', '说明': '统计局规模以上工业企业营业收入同比'},
     
     # 交叉验证指标
     'V001': {'name': '贷款余额同比-M2剪刀差', 'source': 'calculated', 'formula': 'C003-C002'},
     'V002': {'name': 'PMI新订单-产成品库存差', 'source': 'calculated', 'formula': 'I006-I007'},
-    'V003': {'name': '出口同比', 'source': 'akshare', 'func': 'get_export_yoy'},
+    'V003': {'name': '出口同比', 'source': 'edb', 'func': 'get_export_yoy'},
 }
 
 
@@ -265,7 +347,7 @@ def get_m2_data() -> pd.DataFrame:
     """获取M2同比数据"""
     logger.info("获取M2同比数据...")
     try:
-        df = dh.get_money_supply()
+        df = _macro_call('get_money_supply')
         df['date'] = df['月份'].apply(parse_chinese_date)
         df = df[['date', '货币和准货币(M2)-同比增长']].copy()
         df.columns = ['date', 'value']
@@ -278,10 +360,24 @@ def get_m2_data() -> pd.DataFrame:
 
 
 def get_social_financing_data() -> pd.DataFrame:
-    """获取社会融资数据并计算同比"""
+    """获取社会融资规模增量并计算滚动12月同比（EDB CN.TSF.INC 主源）"""
     logger.info("获取社会融资数据...")
     try:
-        df = dh.get_social_financing()
+        df = _edb_series('CN.TSF.INC', start='2015-01-01')
+        if df.empty:
+            raise RuntimeError("EDB CN.TSF.INC 为空")
+        df = df.sort_values('date').reset_index(drop=True)
+        df['rolling_12m'] = df['value'].rolling(window=12, min_periods=12).sum()
+        df['value_yoy'] = df['rolling_12m'] / df['rolling_12m'].shift(12) - 1
+        df['value_yoy'] = df['value_yoy'] * 100
+        df_result = df[['date', 'value_yoy']].copy()
+        df_result.columns = ['date', 'value']
+        df_result = df_result.dropna(subset=['date', 'value'])
+        return df_result.reset_index(drop=True)
+    except Exception as e:
+        logger.warning(f"EDB 社融获取失败，回退旧接口: {e}")
+    try:
+        df = _macro_call('get_social_financing')
         df['date'] = df['月份'].apply(parse_chinese_date)
         df['value'] = pd.to_numeric(df['社会融资规模增量'], errors='coerce')
         df = df.sort_values('date').reset_index(drop=True)
@@ -301,10 +397,10 @@ def get_loan_balance_data() -> pd.DataFrame:
     """获取人民币贷款余额同比"""
     logger.info("获取人民币贷款数据...")
     try:
-        df = dh.get_rmb_loan()
+        df = _macro_call('get_rmb_loan')
         df['date'] = df['月份'].apply(parse_chinese_date)
         # 用"累计人民币贷款-同比"作为贷款余额同比（而非"新增人民币贷款-同比"）
-        df['value'] = pd.to_numeric(df['累计人民币贷款-同比'].str.replace('%', ''), errors='coerce')
+        df['value'] = pd.to_numeric(df['累计人民币贷款-同比'].astype(str).str.replace('%', ''), errors='coerce')
         df = df[['date', 'value']].copy()
         df = df.dropna(subset=['date', 'value'])
         return df
@@ -313,48 +409,148 @@ def get_loan_balance_data() -> pd.DataFrame:
         return pd.DataFrame()
 
 
+def _pbc_bs_get(url):
+    r = requests.get(url, timeout=30, verify=False, headers={'User-Agent': 'Mozilla/5.0'})
+    r.raise_for_status()
+    return BeautifulSoup(r.content, 'html.parser')
+
+
+def _fetch_pbc_tsf_increment_table(years=(2024, 2025, 2026)) -> pd.DataFrame:
+    """爬取央行「社会融资规模增量统计表」xlsx，返回 [date, inc, gov_bond]（逐月）"""
+    idx_url = 'https://www.pbc.gov.cn/diaochatongjisi/116219/116319/index.html'
+    idx_soup = _pbc_bs_get(idx_url)
+    year_pages = {}
+    for a in idx_soup.find_all('a', href=True):
+        m = re.search(r'(\d{4})年统计数据', a.get_text(strip=True))
+        if m and int(m.group(1)) in years:
+            h = a['href']
+            year_pages[int(m.group(1))] = h if h.startswith('http') else 'https://www.pbc.gov.cn' + h
+    frames = []
+    for y in years:
+        yp = year_pages.get(y)
+        if not yp:
+            continue
+        try:
+            ysoup = _pbc_bs_get(yp)
+            tsf_page = None
+            for a in ysoup.find_all('a', href=True):
+                if '社会融资规模' in a.get_text(strip=True):
+                    h = a['href']
+                    tsf_page = h if h.startswith('http') else 'https://www.pbc.gov.cn' + h
+                    break
+            if not tsf_page:
+                continue
+            tsoup = _pbc_bs_get(tsf_page)
+            xlsx_url = None
+            for a in tsoup.find_all('a', href=True):
+                if not a['href'].lower().endswith('.xlsx'):
+                    continue
+                tr = a.find_parent('tr')
+                ctx = tr.get_text(' ', strip=True) if tr else a.get_text(' ', strip=True)
+                if '增量统计表' in ctx:
+                    h = a['href']
+                    xlsx_url = h if h.startswith('http') else 'https://www.pbc.gov.cn' + h
+                    break
+            if not xlsx_url:
+                continue
+            r = requests.get(xlsx_url, timeout=60, verify=False, headers={'User-Agent': 'Mozilla/5.0'})
+            r.raise_for_status()
+            df = pd.read_excel(io.BytesIO(r.content), header=None)
+            header_row = -1
+            for i in range(min(len(df), 20)):
+                if str(df.iat[i, 0]).replace('\xa0', '').strip() == '月份':
+                    header_row = i
+                    break
+            if header_row < 0:
+                continue
+            col_inc = col_gov = -1
+            for c in range(df.shape[1]):
+                name = str(df.iat[header_row, c]).replace('\xa0', '').strip()
+                if name == '社会融资规模增量':
+                    col_inc = c
+                elif name == '政府债券':
+                    col_gov = c
+            if col_inc < 0 or col_gov < 0:
+                continue
+            rows = []
+            cursor = None
+            for i in range(header_row + 1, len(df)):
+                cell = df.iat[i, 0]
+                if cell is None or (isinstance(cell, float) and pd.isna(cell)):
+                    continue
+                if isinstance(cell, (int, float)) and not pd.isna(cell):
+                    txt = f"{cell:.2f}"
+                else:
+                    txt = str(cell).strip()
+                m = re.match(r'^(\d{4})\.(\d{1,2})$', txt)
+                if not m:
+                    continue
+                if cursor is None:
+                    cursor = (int(m.group(1)), int(m.group(2)))
+                elif cursor[1] == 12:
+                    cursor = (cursor[0] + 1, 1)
+                else:
+                    cursor = (cursor[0], cursor[1] + 1)
+                inc = pd.to_numeric(df.iat[i, col_inc], errors='coerce')
+                gov = pd.to_numeric(df.iat[i, col_gov], errors='coerce')
+                if pd.isna(inc) and pd.isna(gov):
+                    continue
+                rows.append({'date': f'{cursor[0]:04d}-{cursor[1]:02d}-01',
+                             'inc': inc, 'gov_bond': gov})
+            if rows:
+                frames.append(pd.DataFrame(rows))
+                logger.info(f"  PBC 社融增量表 {y}: 解析 {len(rows)} 行")
+        except Exception as e:
+            logger.warning(f"PBC 社融增量表 {y} 解析失败: {e}")
+    if not frames:
+        return pd.DataFrame()
+    out = (pd.concat(frames, ignore_index=True)
+           .drop_duplicates('date', keep='last')
+           .sort_values('date').reset_index(drop=True))
+    return out
+
+
 def get_gov_bond_data() -> pd.DataFrame:
-    """
-    获取政府债券融资同比
-    社融增量表没有直接的政府债券列，使用东方财富社融数据中的各分项计算
-    政府债券 = 社融总量 - 人民币贷款 - 外币贷款 - 委托贷款 - 信托贷款 - 未贴现票据 - 企业债券 - 股票融资
-    """
+    """获取政府债券融资滚动12月增量同比（主源：央行社融增量统计表 xlsx 的「政府债券」列）"""
     logger.info("获取政府债券融资数据...")
     try:
-        # 获取社融各分项数据
-        df = dh.get_social_financing()
+        wide = _fetch_pbc_tsf_increment_table(years=(2024, 2025, 2026))
+        if not wide.empty:
+            df = wide[['date', 'gov_bond']].copy()
+            df['value'] = pd.to_numeric(df['gov_bond'], errors='coerce')
+            df = df.dropna(subset=['value']).sort_values('date').reset_index(drop=True)
+            df['rolling_12m'] = df['value'].rolling(window=12, min_periods=12).sum()
+            df['value_yoy'] = df['rolling_12m'] / df['rolling_12m'].shift(12) - 1
+            df['value_yoy'] = df['value_yoy'] * 100
+            out = df[['date', 'value_yoy']].dropna(subset=['value_yoy']).copy()
+            out.columns = ['date', 'value']
+            if not out.empty:
+                return out.reset_index(drop=True)
+    except Exception as e:
+        logger.warning(f"PBC 社融增量表获取失败，回退旧 proxy: {e}")
+
+    # 回退：旧 proxy（社融总量 - 各分项）来源仅到 2026-04
+    try:
+        df = _macro_call('get_social_financing')
         df['date'] = df['月份'].apply(parse_chinese_date)
-        
-        # 转换为数值
         for col in df.columns:
             if col not in ['月份', 'date']:
                 df[col] = pd.to_numeric(df[col], errors='coerce')
-        
-        # 按日期排序
         df = df.sort_values('date').reset_index(drop=True)
-        
-        # 计算非政府债券分项总和（社融中实际没有政府债券，需要估算）
-        # 用社融总量减去已知分项，剩余部分可近似为政府债券
         cols_to_subtract = [
-            '其中-人民币贷款', '其中-外币贷款（折人民币）', '其中-委托贷款', 
-            '其中-信托贷款', '其中-未贴现银行承兑汇票', 
-            '其中-企业债券融资', '其中-非金融企业境内股票融资'
+            '其中-人民币贷款', '其中-外币贷款（折人民币）', '其中-委托贷款',
+            '其中-信托贷款', '其中-未贴现银行承兑汇票',
+            '其中-企业债券融资', '其中-企业债券', '其中-非金融企业境内股票融资'
         ]
-        
-        # 计算剩余项（近似为政府债券+其他）
         available_cols = [c for c in cols_to_subtract if c in df.columns]
         df['other_items_sum'] = df[available_cols].sum(axis=1)
         df['gov_bond_proxy'] = df['社会融资规模增量'] - df['other_items_sum']
-        
-        # 计算12个月滚动累计
         df['rolling_12m'] = df['gov_bond_proxy'].rolling(window=12, min_periods=12).sum()
         df['value_yoy'] = df['rolling_12m'] / df['rolling_12m'].shift(12) - 1
         df['value_yoy'] = df['value_yoy'] * 100
-        
         df_result = df[['date', 'value_yoy']].copy()
         df_result.columns = ['date', 'value']
         df_result = df_result.dropna(subset=['date', 'value'])
-        
         return df_result
     except Exception as e:
         logger.error(f"获取政府债券数据失败: {e}")
@@ -362,10 +558,18 @@ def get_gov_bond_data() -> pd.DataFrame:
 
 
 def get_dr007_data() -> pd.DataFrame:
-    """获取DR007月度均值（用SHIBOR 1W近似）"""
-    logger.info("获取DR007数据(使用SHIBOR 1W)...")
+    """获取DR007月度均值（主源：EDB LIQ.CN.DR007 日频→月均；回退 SHIBOR 1W）"""
+    logger.info("获取DR007数据(EDB LIQ.CN.DR007)...")
     try:
-        df = dh.get_shibor_all()
+        raw = _edb_series('LIQ.CN.DR007', start='2015-01-01')
+        if raw.empty:
+            raise RuntimeError("EDB LIQ.CN.DR007 为空")
+        monthly = raw.groupby('date')['value'].mean().reset_index()
+        return monthly
+    except Exception as e:
+        logger.warning(f"EDB DR007 获取失败，回退 SHIBOR 1W: {e}")
+    try:
+        df = _macro_call('get_shibor_all')
         df['date'] = pd.to_datetime(df['日期']).dt.strftime('%Y-%m-01')
         monthly = df.groupby('date')['1W-定价'].mean().reset_index()
         monthly.columns = ['date', 'value']
@@ -376,10 +580,17 @@ def get_dr007_data() -> pd.DataFrame:
 
 
 def get_lending_rate_data() -> pd.DataFrame:
-    """获取贷款加权平均利率（用LPR替代）"""
+    """获取贷款加权平均利率（用LPR 1Y替代，主源 EDB LIQ.CN.LPR.1Y 月均）"""
     logger.info("获取贷款利率数据(使用LPR)...")
     try:
-        df = dh.get_lpr_history()
+        raw = _edb_series('LIQ.CN.LPR.1Y', start='2015-01-01')
+        if not raw.empty:
+            monthly = raw.groupby('date')['value'].mean().reset_index()
+            return monthly
+    except Exception as e:
+        logger.warning(f"EDB LPR 获取失败，回退旧接口: {e}")
+    try:
+        df = _macro_call('get_lpr_history')
         df['date'] = pd.to_datetime(df['TRADE_DATE']).dt.strftime('%Y-%m-01')
         monthly = df.groupby('date')['LPR1Y'].mean().reset_index()
         monthly.columns = ['date', 'value']
@@ -393,7 +604,7 @@ def get_ppi_data() -> pd.DataFrame:
     """获取PPI同比数据"""
     logger.info("获取PPI数据...")
     try:
-        df = dh.get_ppi()
+        df = _macro_call('get_ppi')
         df['date'] = df['月份'].apply(parse_chinese_date)
         df['value'] = pd.to_numeric(df['当月同比增长'], errors='coerce')
         df = df[['date', 'value']].copy()
@@ -408,7 +619,7 @@ def get_ppirm_data() -> pd.DataFrame:
     """获取PPIRM同比数据（用企业商品交易价格指数替代）"""
     logger.info("获取PPIRM数据(使用企业商品交易价格指数)...")
     try:
-        df = dh.get_qyspjg()
+        df = _macro_call('get_qyspjg')
         df['date'] = df['月份'].apply(parse_chinese_date)
         df['value'] = pd.to_numeric(df['总指数-同比增长'], errors='coerce')
         df = df[['date', 'value']].copy()
@@ -419,11 +630,80 @@ def get_ppirm_data() -> pd.DataFrame:
         return pd.DataFrame()
 
 
+def _crawl_industrial_value_added() -> pd.DataFrame:
+    """爬取统计局「规模以上工业增加值」月度报告（zxfb 列表翻页）"""
+    logger.info("爬取统计局规模以上工业增加值报告...")
+    base_url = 'https://www.stats.gov.cn/sj/zxfb/'
+    found = []
+    seen = set()
+    for page in range(1, 13):
+        page_url = base_url if page == 1 else f'{base_url}index_{page}.html'
+        soup = safe_request(page_url)
+        if not soup:
+            break
+        for link in soup.find_all('a', href=True):
+            text = link.get_text(strip=True)
+            if '工业增加值' not in text:
+                continue
+            if not any(k in text for k in ('规模以上', '增长', '下降')):
+                continue
+            href = link.get('href', '')
+            if href.startswith('/'):
+                full_url = 'https://www.stats.gov.cn' + href
+            elif href.startswith('http'):
+                full_url = href
+            elif href.startswith('./'):
+                full_url = base_url + href[2:]
+            else:
+                full_url = base_url + href
+            if full_url in seen:
+                continue
+            m = re.search(r'(\d{4})年(?:1[—\-–])?(\d{1,2})月份', text)
+            if not m:
+                continue
+            date_str = f"{m.group(1)}-{int(m.group(2)):02d}-01"
+            seen.add(full_url)
+            found.append((date_str, full_url))
+        random_delay(0.5, 1.0)
+    logger.info(f"找到 {len(found)} 个规模以上工业增加值报告")
+    all_data = []
+    for date_str, url in found[:24]:
+        random_delay(1, 2)
+        soup = safe_request(url)
+        if not soup:
+            continue
+        page_text = soup.get_text(' ', strip=True)
+        m = re.search(r'规模以上工业增加值同比(?:实际)?\s*(增长|下降)\s*([\d.]+)\s*%', page_text)
+        if not m:
+            continue
+        val = float(m.group(2))
+        if m.group(1) == '下降':
+            val = -val
+        all_data.append({'date': date_str, 'value': val})
+        logger.info(f"  {date_str}: 规模以上工业增加值同比 {val:.1f}%")
+    if not all_data:
+        return pd.DataFrame()
+    df = pd.DataFrame(all_data).drop_duplicates('date', keep='last').sort_values('date').reset_index(drop=True)
+    return df
+
+
 def get_industrial_production_data() -> pd.DataFrame:
-    """获取工业增加值同比"""
+    """获取工业增加值同比（主源：统计局报告爬虫；回退 EDB/旧接口）"""
     logger.info("获取工业增加值数据...")
     try:
-        df = dh.get_industrial_production_yoy()
+        df = _crawl_industrial_value_added()
+        if not df.empty:
+            return df
+    except Exception as e:
+        logger.warning(f"统计局工业增加值爬虫失败，回退 EDB: {e}")
+    try:
+        df = _edb_series('CN.IP.YOY', start='2015-01-01')
+        if not df.empty:
+            return df
+    except Exception as e:
+        logger.warning(f"EDB 工业增加值获取失败，回退旧接口: {e}")
+    try:
+        df = _macro_call('get_industrial_production_yoy')
         df['date'] = pd.to_datetime(df['日期']).dt.strftime('%Y-%m-01')
         df['value'] = pd.to_numeric(df['今值'], errors='coerce')
         df = df[['date', 'value']].copy()
@@ -435,10 +715,16 @@ def get_industrial_production_data() -> pd.DataFrame:
 
 
 def get_export_data() -> pd.DataFrame:
-    """获取出口同比"""
+    """获取出口同比（主源：EDB CN.EXP.YOY；回退旧接口）"""
     logger.info("获取出口数据...")
     try:
-        df = dh.get_exports_yoy()
+        df = _edb_series('CN.EXP.YOY', start='2015-01-01')
+        if not df.empty:
+            return df
+    except Exception as e:
+        logger.warning(f"EDB 出口获取失败，回退旧接口: {e}")
+    try:
+        df = _macro_call('get_exports_yoy')
         df['date'] = pd.to_datetime(df['日期']).dt.strftime('%Y-%m-01')
         df['value'] = pd.to_numeric(df['今值'], errors='coerce')
         df = df[['date', 'value']].copy()
@@ -507,41 +793,39 @@ def parse_pbc_report(url: str) -> Dict[str, Dict]:
     
     loan_text = loan_line_match.group(1)
     
-    # 提取住户贷款（住户贷款减少xxxx亿元 或 住户贷款增加xxxx亿元）
-    household_pattern = r'住户贷款[增加减损]+[\d\.]+[万亿亿元]+'
+    # 提取住户贷款（住户贷款减少/增加X万亿元，减少取负）
+    household_pattern = r'住户贷款(增加|减少)\s*([\d.]+)\s*(万亿|亿)元'
     household_match = re.search(household_pattern, loan_text)
     if household_match:
-        household_text = household_match.group(0)
-        # 提取数字
-        num_match = re.search(r'([+-]?\d+\.?\d*)', household_text.replace('万亿', '0000').replace('亿元', ''))
-        if num_match:
-            val = float(num_match.group(1))
-            # 如果是万亿单位，转换为亿
-            if '万亿' in household_text:
-                val = val * 10000
-            result['household'] = val
-    
-    # 更精确地匹配企（事）业单位中长期贷款（在中长期贷款增加X万亿中）
-    # 格式："企（事）业单位贷款增加X，其中...中长期贷款增加Y"
-    corp_pattern = r'企[\(（]事[\)）]业单位贷款[^\n]*?中长期贷款[^\d]*([+-]?\d+\.?\d*)\s*([万亿亿万]+)'
+        val = float(household_match.group(2))
+        if household_match.group(3) == '万亿':
+            val = val * 10000
+        if household_match.group(1) == '减少':
+            val = -val
+        result['household'] = val
+
+    # 提取企（事）业单位中长期贷款（识别增加/减少，减少取负）
+    corp_pattern = r'企[\(（]事[\)）]业单位贷款.*?中长期贷款(增加|减少)?\s*([+-]?\d+\.?\d*)\s*(万亿|亿)元'
     corp_match = re.search(corp_pattern, loan_text)
     if corp_match:
-        val = float(corp_match.group(1))
-        unit = corp_match.group(2)
-        if '万' in unit:
+        val = float(corp_match.group(2))
+        if corp_match.group(3) == '万亿':
             val = val * 10000
+        if corp_match.group(1) == '减少':
+            val = -val
         result['corp_mid_long'] = val
-    
+
     # 提取住户中长期贷款
-    household_mid_pattern = r'住户贷款[^\n]*?中长期贷款[^\d]*([+-]?\d+\.?\d*)\s*([万亿亿万]+)'
+    household_mid_pattern = r'住户贷款.*?中长期贷款(增加|减少)?\s*([+-]?\d+\.?\d*)\s*(万亿|亿)元'
     household_mid_match = re.search(household_mid_pattern, loan_text)
     if household_mid_match:
-        val = float(household_mid_match.group(1))
-        unit = household_mid_match.group(2)
-        if '万' in unit:
+        val = float(household_mid_match.group(2))
+        if household_mid_match.group(3) == '万亿':
             val = val * 10000
+        if household_mid_match.group(1) == '减少':
+            val = -val
         result['household_mid_long'] = val
-    
+
     return result
 
 
@@ -741,48 +1025,50 @@ def parse_pmi_report(url: str) -> Dict[str, float]:
 
 
 def get_pmi_new_order() -> pd.DataFrame:
-    """获取PMI新订单指数"""
+    """获取PMI新订单指数（主源 EDB CN.PMI.NEW.ORDER；回退统计局爬虫）"""
     logger.info("获取PMI新订单数据...")
+    try:
+        df = _edb_series('CN.PMI.NEW.ORDER', start='2015-01-01')
+        if not df.empty:
+            logger.info(f"  EDB PMI新订单 最新: {df.iloc[-1]['date']} = {df.iloc[-1]['value']}")
+            return df
+    except Exception as e:
+        logger.warning(f"EDB PMI新订单获取失败，回退爬虫: {e}")
     urls = get_pmi_report_urls()
-    
     all_data = []
-    for date_str, url in urls[:13]:  # 最近12-13个月
+    for date_str, url in urls[:13]:
         random_delay(1, 2)
         data = parse_pmi_report(url)
         if 'new_order' in data:
-            all_data.append({
-                'date': date_str,
-                'value': data['new_order']
-            })
+            all_data.append({'date': date_str, 'value': data['new_order']})
             logger.info(f"  {date_str}: PMI新订单 {data['new_order']:.1f}")
-    
     if not all_data:
         return pd.DataFrame()
-    
     df = pd.DataFrame(all_data)
     df = df.sort_values('date').reset_index(drop=True)
     return df
 
 
 def get_pmi_finished_inventory() -> pd.DataFrame:
-    """获取PMI产成品库存指数"""
+    """获取PMI产成品库存指数（主源 EDB CN.PMI.FIN.INV；回退统计局爬虫）"""
     logger.info("获取PMI产成品库存数据...")
+    try:
+        df = _edb_series('CN.PMI.FIN.INV', start='2015-01-01')
+        if not df.empty:
+            logger.info(f"  EDB PMI产成品库存 最新: {df.iloc[-1]['date']} = {df.iloc[-1]['value']}")
+            return df
+    except Exception as e:
+        logger.warning(f"EDB PMI产成品库存获取失败，回退爬虫: {e}")
     urls = get_pmi_report_urls()
-    
     all_data = []
-    for date_str, url in urls[:13]:  # 最近12-13个月
+    for date_str, url in urls[:13]:
         random_delay(1, 2)
         data = parse_pmi_report(url)
         if 'finished_inventory' in data:
-            all_data.append({
-                'date': date_str,
-                'value': data['finished_inventory']
-            })
+            all_data.append({'date': date_str, 'value': data['finished_inventory']})
             logger.info(f"  {date_str}: PMI产成品库存 {data['finished_inventory']:.1f}")
-    
     if not all_data:
         return pd.DataFrame()
-    
     df = pd.DataFrame(all_data)
     df = df.sort_values('date').reset_index(drop=True)
     return df
@@ -1482,6 +1768,8 @@ def get_data_status(indicator_id: str) -> str:
         return "✅统计局爬虫"
     elif config.get('source') == 'akshare':
         return "✅原始数据"
+    elif config.get('source') == 'edb':
+        return "✅EDB"
     else:
         return "⚠️不可得"
 
@@ -1965,16 +2253,16 @@ def generate_report(data_dict: Dict[str, pd.DataFrame]) -> str:
 
 ### 数据来源
 - **M2/货币供应**: 中国人民银行 via akshare
-- **社会融资**: 中国人民银行 via akshare
+- **社会融资**: 中国人民银行（社融增量）via EDB CN.TSF.INC
 - **PPI/PPIRM**: 国家统计局 via akshare
-- **PMI**: 国家统计局官方发布页面爬取
-- **工业增加值**: 国家统计局 via akshare
-- **出口数据**: 海关总署 via akshare
+- **PMI**: 国家统计局 via EDB CN.PMI.NEW.ORDER / CN.PMI.FIN.INV（回退统计局页面爬取）
+- **工业增加值**: 国家统计局规模以上工业增加值月度报告页面爬取
+- **出口数据**: 海关总署 via EDB CN.EXP.YOY
 - **企业中长期贷款/居民贷款**: 中国人民银行金融统计数据报告页面爬取
 - **工业企业利润**: 国家统计局工业企业经济效益报告页面爬取
 
 ### 替代指标说明
-- **DR007**: 使用SHIBOR 1W替代（银行间质押式回购利率的代理指标）
+- **DR007**: EDB LIQ.CN.DR007 日频→月均（不再用SHIBOR 1W替代）
 - **贷款利率**: 使用LPR 1Y替代（贷款市场报价利率）
 - **PPIRM**: 使用企业商品交易价格指数替代
 - **产成品存货(I001)**: 旧占位指标，数值为 PPI 同比副本（非真实存货），已从指标表剔除，不参与周期判定

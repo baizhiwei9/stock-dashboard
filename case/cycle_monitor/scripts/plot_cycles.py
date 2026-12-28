@@ -74,6 +74,7 @@ def load(indicator_id, limit=None):
 
 
 def add_months(dt, n):
+    n = int(round(n))
     y, m = dt.year, dt.month + n
     while m > 12:
         m -= 12
