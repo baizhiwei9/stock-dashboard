@@ -179,8 +179,8 @@
     },
     {
       "key": "task_tags_notify",
-      "title": "任务标签告警兜底",
-      "desc": "只保留 alert 级邮件兜底：先查 notify_log，只有「库里还有没发过 email 的 alert 行」时才补发一封汇总，避免逐任务发送器缺席时静默丢邮件。原先 22:35 的飞书群汇总（7 天窗口、几十条纯文本）已于 2026-12-04 停发 —— 它和各域总结日报重复，严重项各任务跑完已当场发自己的预警邮件；库里 risk_level 标签照常由 task_tags 转录，网页/日报直接读库。",
+      "title": "任务标签汇总（邮件兜底+飞书卡片）",
+      "desc": "邮件兜底 + 飞书卡片报告（2026-12-28 起恢复飞书群）：先查 notify_log，近 N 天 alert 级记录里还有没发过 email 的行才补发汇总邮件（逐任务邮件覆盖时不重复发）；同一批 alert 结论另按「风险速览红绿分位表 + 逐条人话解读」渲染成飞书交互卡片，发到 tags 群（群 id 由 case/_lib/notify_init.py chat tags 从统一凭据 feishu.chats.tags 解析，本文件不写 chat_id），notify_log 按 channel=feishu 幂等，只补新行。原先 2026-12-04 停发的是旧版纯文本飞书汇总；库里的 risk_level 标签照常由 task_tags 转录。",
       "domains": [
         "risk",
         "option",
@@ -202,7 +202,7 @@
         ]
       },
       "cwd": "{{DATAHUB_ROOT}}",
-      "cmd": "PYTHONPATH={{DATAHUB_ROOT}} python3 -m data_hub.tech.health_run --name \"任务标签告警兜底\" --timeout 300 -- python3 {{REPO_ROOT}}/scripts/task_tags_alert_fallback.py --days 7",
+      "cmd": "PYTHONPATH={{DATAHUB_ROOT}} python3 -m data_hub.tech.health_run --name \"任务标签汇总\" --timeout 300 -- python3 {{REPO_ROOT}}/scripts/task_tags_alert_fallback.py --days 7",
       "timeout": 300,
       "enabled": true,
       "depends": [

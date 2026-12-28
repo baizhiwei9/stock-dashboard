@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""任务标签 alert 级邮件兜底通道。
+"""任务标签 alert 级汇总：邮件兜底 + 飞书卡片报告。
+
+2026-12-28 起恢复 22:35 的飞书群报告，格式与邮件一致：开头是红/绿分位
+风险速览表，后面是逐条人话解读；目标群走 ``notify_init.resolve_chat("tags")``
+（不写死 chat_id），发送走 ``data_hub.tech.notify --channel feishu`` 的
+交互式卡片 + ``notify_log`` feishu 幂等。邮件仍保留原先的「只补未发 email
+行」兜底语义。等价于飞书侧旧 CLI 的 ``--channel feishu --level alert``。
 
 背景（2026-11-27，#149 之后）
 ──────────────────────────
@@ -77,19 +83,27 @@ def pending_alert_rows(days: int):
     return len(rows), len(miss)
 
 
-def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="alert 级结论邮件兜底发送")
-    ap.add_argument("--to", default="", help="收件人（逗号分隔）；缺省读 MAIL_DEFAULT_TO")
-    ap.add_argument("--days", type=int, default=7, help="回看天数，默认 7")
-    ap.add_argument("--title", default="任务结论标签汇总")
-    ap.add_argument("--subject-prefix", default="【任务标签·严重】")
-    ap.add_argument("--dry-run", action="store_true", help="只打印判定，不发送")
-    a = ap.parse_args(argv)
-    to = (a.to or "").strip() or default_to()
-    if not to:
-        print("[alert-email] 未配置收件人（MAIL_DEFAULT_TO），无法兜底", flush=True)
-        return 1
+def _case_lib_dir() -> str:
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "case", "_lib")
 
+
+def resolve_tags_chat():
+    """返回 ``(chat_id, source)``；统一由 case/_lib/notify_init 解析 tags 群。"""
+    try:
+        lib = _case_lib_dir()
+        if lib not in sys.path:
+            sys.path.insert(0, lib)
+        import notify_init
+        return notify_init.resolve_chat("tags")
+    except Exception as e:                                    # noqa: BLE001
+        print("[alert-feishu] 解析 tags 群失败：%s: %s"
+              % (type(e).__name__, e), flush=True)
+        return "", ""
+
+
+def run_email_fallback(a, to: str) -> int:
+    """邮件兜底：只有库里还有未发 email 的 alert 行时才补发汇总。"""
     try:
         n_rows, n_miss = pending_alert_rows(a.days)
     except Exception as e:                                    # noqa: BLE001
@@ -111,6 +125,68 @@ def main(argv=None) -> int:
         print("[alert-email] dry-run，未真发", flush=True)
         return 0
     return subprocess.call(cmd)
+
+
+def send_feishu_report(days: int, title: str, subject_prefix: str) -> int:
+    """把近 days 天 alert 结论按同款风险速览+逐条解读卡片发到 tags 群。"""
+    chat_id, source = resolve_tags_chat()
+    if not chat_id:
+        print("[alert-feishu] 未配置任务标签飞书群（tags），无法发送报告", flush=True)
+        return 1
+    print("[alert-feishu] 飞书报告目标群 tags（来源 %s），近 %d 天 alert 行"
+          % (source or "未知", days), flush=True)
+    try:
+        n = _notify_mod()
+        # 与旧飞书汇总等价的 level=alert；卡片渲染/幂等都由 data_hub.tech.notify 负责
+        res = n.notify(channel="feishu", days=days, level="alert",
+                       latest_only=True, title=title,
+                       subject_prefix=subject_prefix, chat_id=chat_id)
+    except Exception as e:                                    # noqa: BLE001
+        print("[alert-feishu] 飞书报告发送异常：%s: %s"
+              % (type(e).__name__, e), flush=True)
+        return 1
+    if not res.get("ok"):
+        print("[alert-feishu] 飞书报告未发出：%s"
+              % (res.get("reason") or res), flush=True)
+        return 1
+    print("[alert-feishu] 飞书报告已发：%s（%s）"
+          % (res.get("subject") or "", res.get("reason") or ""), flush=True)
+    return 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="alert 级结论汇总：邮件兜底 + 飞书卡片报告")
+    ap.add_argument("--to", default="", help="收件人（逗号分隔）；缺省读 MAIL_DEFAULT_TO")
+    ap.add_argument("--days", type=int, default=7, help="回看天数，默认 7")
+    ap.add_argument("--title", default="任务结论标签汇总")
+    ap.add_argument("--subject-prefix", default="【任务标签·严重】")
+    ap.add_argument("--feishu-subject-prefix", default="【任务标签】")
+    ap.add_argument("--no-feishu", action="store_true",
+                    help="只跑邮件兜底，不发飞书群报告")
+    ap.add_argument("--dry-run", action="store_true", help="只打印判定，不发送")
+    a = ap.parse_args(argv)
+
+    to = (a.to or "").strip() or default_to()
+    if to:
+        rc_email = run_email_fallback(a, to)
+    else:
+        print("[alert-email] 未配置收件人（MAIL_DEFAULT_TO），无法兜底", flush=True)
+        rc_email = 1
+
+    rc_feishu = 0
+    if not a.no_feishu:
+        if a.dry_run:
+            chat_id, source = resolve_tags_chat()
+            if chat_id:
+                print("[alert-feishu] 飞书报告目标群 tags（来源 %s），dry-run，未真发"
+                      % (source or "未知"), flush=True)
+            else:
+                print("[alert-feishu] 未配置任务标签飞书群（tags），dry-run，未真发",
+                      flush=True)
+        else:
+            rc_feishu = send_feishu_report(a.days, a.title,
+                                           a.feishu_subject_prefix)
+    return 1 if (rc_email or rc_feishu) else 0
 
 
 if __name__ == "__main__":
