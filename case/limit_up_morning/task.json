@@ -19,7 +19,7 @@
   "cmd": "bash run.sh",
   "cwd": ".",
   "timeout": 3900,
-  "enabled": true,
+  "enabled": false,
   "deliver": {
     "report": true,
     "email": false
