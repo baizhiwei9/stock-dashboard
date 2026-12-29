@@ -498,7 +498,11 @@ def as_modules(base: Optional[str] = None) -> List[Dict]:
         if pipe:
             cmd = "%s %s --task %s" % (_q(sys.executable), _q(RUNNER), _q(t["key"]))
         else:
-            cmd = t["cmd"]
+            # 缺 cmd 的空壳任务不能在这里抛 KeyError：validate_task 已把它记进
+            # _errors（调度层据此置 enabled=False 并标配置错误），可 as_modules
+            # 先于那一步崩掉的话，整批 case 任务会一起装载失败（2026-12-29 实测：
+            # 一个缺 cmd 的私有 task.json 让 load 直接返回空清单）。
+            cmd = str(t.get("cmd") or "")
         mods.append({
             "key": t["key"],
             "title": t.get("title") or t["key"],
