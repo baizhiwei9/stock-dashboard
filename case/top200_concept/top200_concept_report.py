@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-TOP200近2周概念汇总报告生成脚本
+TOP20近2周热门概念汇总报告生成脚本
 每周二、四早上10点执行
 数据源：tushare
-优化版：先获取涨幅排名，取TOP200后再获取日线数据
+优化版：先获取涨幅排名，取前200只股票作为样本后再获取日线数据，归类展示综合评分前20的热门概念
 """
 # ── 去云盘化：/Coze/Drive、/opt/coze/.fuse_drive、/app/data 三个旧根可重定向 ──
 # 换机器时设 CASE_DRIVE_ROOT / CASE_FUSE_ROOT / CASE_APP_DATA，未设则原样返回。
@@ -31,7 +31,7 @@ import time
 import os
 from datetime import datetime, timedelta
 from collections import defaultdict, Counter
-import sys as _sys
+import sys
 import tushare as ts
 # DataHub 根（唯一口径见 case/_lib/hub_root.py，与 datahub_path.py 一致）
 def _hub_root_path(_f=__file__):
@@ -53,10 +53,22 @@ _HUB_ROOT = _hub_root_path()
 # OUTPUT_DIR 使用绝对路径（基于脚本所在目录），确保从任何工作目录运行都一致
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 OUTPUT_DIR = SCRIPT_DIR  # 输出目录 = 脚本所在目录
-REPORT_PREFIX = 'TOP200概念汇总'
+REPORT_PREFIX = 'TOP20概念汇总'
+HOT_CONCEPT_LIMIT = 20
+INVALID_CATEGORIES = {'', '待分类', '未分类', '未知', '未知分类', '其他', '其它', '暂无'}
+
+
+def is_valid_category(cat):
+    """是否为有明确定义、可用于展示的概念标签"""
+    if cat is None:
+        return False
+    if isinstance(cat, float) and cat != cat:  # NaN
+        return False
+    c = str(cat).strip()
+    return bool(c) and c.lower() not in ('nan', 'none') and c not in INVALID_CATEGORIES
 
 # 使用 data_hub 统一的 Tushare 配置（代理优先，自动降级）
-_sys.path.insert(0, _HUB_ROOT)
+sys.path.insert(0, _HUB_ROOT)
 from data_hub.tushare_config import get_tushare_pro, is_tushare_dead
 pro = get_tushare_pro()
 
@@ -1758,15 +1770,18 @@ CATEGORY_MAP = {
 }
 
 
-def classify_stock(code6, name):
-    """根据代码6位和名称分类股票"""
+def classify_stock(code6, name, industry=''):
+    """根据代码6位和名称分类股票；未命中映射时回退到 tushare 行业细分类"""
     # ST统一归类
     if 'ST' in name or '*ST' in name:
         return "ST类"
     # 先查映射表
     if code6 in CATEGORY_MAP:
         return CATEGORY_MAP[code6]
-    return "待分类"
+    # 映射表未覆盖的股票，用 stock_basic 的行业标签往下细拆；仍无定义则留空并在报告/卡片中跳过
+    if isinstance(industry, str) and is_valid_category(industry):
+        return industry.strip()
+    return ""
 
 
 def get_trade_dates():
@@ -1850,8 +1865,9 @@ def calc_top200(stock_list, start_date, end_date):
     # 计算涨幅
     merged['chg'] = ((merged['end_price'] - merged['start_price']) / merged['start_price'] * 100).round(2)
     
-    # 合并股票名称
+    # 合并股票名称与行业
     stock_names = stock_list.set_index('ts_code')['name'].to_dict()
+    stock_industries = stock_list.set_index('ts_code')['industry'].to_dict() if 'industry' in stock_list.columns else {}
     merged['name'] = merged['ts_code'].map(stock_names)
     
     # 排序取TOP200
@@ -1864,7 +1880,7 @@ def calc_top200(stock_list, start_date, end_date):
     for _, row in merged.iterrows():
         code6 = row['ts_code'].split('.')[0]
         name = row['name'] if pd.notna(row['name']) else code6
-        category = classify_stock(code6, name)
+        category = classify_stock(code6, name, stock_industries.get(row['ts_code'], ''))
         results.append({
             'code': code6,
             'name': name,
@@ -1888,10 +1904,11 @@ def generate_report(data):
     start_date_display = f"{data[0]['start_date'][:4]}-{data[0]['start_date'][4:6]}-{data[0]['start_date'][6:]}"
     end_date_display = f"{data[0]['end_date'][:4]}-{data[0]['end_date'][4:6]}-{data[0]['end_date'][6:]}"
     
-    # 按类别汇总
+    # 按类别汇总（跳过未分类/无定义标签，避免无意义类别排在前面）
     cat_data = defaultdict(list)
     for d in data:
-        cat_data[d['category']].append(d)
+        if is_valid_category(d.get('category')):
+            cat_data[d['category']].append(d)
     
     # 计算评分（涨幅之和）
     cat_scores = {}
@@ -1910,17 +1927,18 @@ def generate_report(data):
     
     # 构建报告
     lines = []
-    lines.append("# TOP200近2周概念汇总\n")
+    lines.append("# TOP20近2周热门概念汇总\n")
     lines.append(f"**数据区间**：{start_date_display} ~ {end_date_display}")
     lines.append(f"**数据来源**：tushare（真实收盘价计算）")
+    lines.append(f"**样本范围**：近2周涨幅前200只股票；展示综合评分前{HOT_CONCEPT_LIMIT}的热门概念")
     lines.append(f"**评分公式**：综合评分 = 该类别所有股票涨幅之和（%）\n")
     
-    # 产品类别评分排名
-    lines.append("## 产品类别评分排名\n")
-    lines.append("| 排名 | 产品类别 | 综合评分(%) | 同类数量 | 平均涨幅(%) | 涨幅前5股票 | 其他股票 |")
+    # 热门概念评分排名
+    lines.append(f"## 热门概念Top{HOT_CONCEPT_LIMIT}评分排名\n")
+    lines.append("| 排名 | 概念类别 | 综合评分(%) | 同类数量 | 平均涨幅(%) | 涨幅前5股票 | 其他股票 |")
     lines.append("|:---:|:---|---:|:---:|:---:|:---|:---|")
     
-    for rank, (cat, info) in enumerate(sorted_cats, 1):
+    for rank, (cat, info) in enumerate(sorted_cats[:HOT_CONCEPT_LIMIT], 1):
         stocks = info['stocks']
         top5 = stocks[:5]
         others = stocks[5:]
@@ -1938,7 +1956,8 @@ def generate_report(data):
     all_sorted = sorted(data, key=lambda x: x['chg'], reverse=True)
     for rank, s in enumerate(all_sorted[:20], 1):
         chg_str = f"+{s['chg']}" if s['chg'] > 0 else f"{s['chg']}"
-        lines.append(f"| {rank} | {s['code']} | {s['name']} | {chg_str}% | {s['category']} |")
+        cat_display = s['category'] if is_valid_category(s.get('category')) else '-'
+        lines.append(f"| {rank} | {s['code']} | {s['name']} | {chg_str}% | {cat_display} |")
     
     lines.append("\n---")
     lines.append("*数据分析学习材料，不构成投资建议*")
@@ -1952,7 +1971,7 @@ def main():
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     
     print("=" * 70)
-    print("TOP200近2周概念汇总报告")
+    print("TOP20近2周热门概念汇总报告")
     print("=" * 70)
     print(f"运行时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     
@@ -1967,10 +1986,10 @@ def main():
     stock_list = get_stock_list()
     time.sleep(0.15)
     
-    # Step 3: 计算TOP200
+    # Step 3: 计算近2周涨幅前200样本，归类后展示Top20热门概念
     data = calc_top200(stock_list, start_date, end_date)
     if not data:
-        print("计算TOP200失败，退出")
+        print("计算涨幅样本失败，退出")
         return
     
     # Step 4: 保存JSON数据
@@ -1980,9 +1999,9 @@ def main():
         json.dump(data, f, ensure_ascii=False, indent=2)
     print(f"✓ 数据已保存: {json_path}")
     
-    # Step 5: 检查待分类
-    uncategorized = [d for d in data if d['category'] == '待分类']
-    print(f"\n待分类股票: {len(uncategorized)}")
+    # Step 5: 检查仍未识别分类的股票
+    uncategorized = [d for d in data if not is_valid_category(d.get('category'))]
+    print(f"\n未识别分类股票: {len(uncategorized)}")
     if uncategorized:
         for u in uncategorized:
             print(f"  {u['code']} {u['name']} 涨幅:{u['chg']}%")
@@ -2018,15 +2037,15 @@ def main():
     
     if not already_pushed:
         try:
-            import sys as _sys
-            _sys.path.insert(0, _cp('/Coze/Drive/蓁宝/所有对话/主对话'))
+            sys.path.insert(0, _cp('/Coze/Drive/蓁宝/所有对话/主对话'))
             from feishu_card_utils import build_top200_concept_card
             from feishu_push import push_card_to_feishu
             
-            # 构建概念板块数据
+            # 构建概念板块数据（跳过未分类/无定义标签）
             cat_data = defaultdict(list)
             for d in data:
-                cat_data[d['category']].append(d)
+                if is_valid_category(d.get('category')):
+                    cat_data[d['category']].append(d)
             
             concepts_data = []
             for cat, stocks in cat_data.items():

@@ -1998,20 +1998,25 @@ def build_market_monitor_card(date_str, liquidity_score, risk_score, concentrati
     return wrap_card(header, elements)
 
 
-# ---------- 12. TOP200概念汇总 ----------
+# ---------- 12. TOP20热门概念汇总 ----------
 def build_top200_concept_card(date_str, concepts, total_concepts=0, summary_stats=None, omo_data=None):
-    """TOP200概念汇总卡片
+    """TOP20热门概念汇总卡片
     
     concepts: list of dict with name, avg_change, score, stock_count, leader_stock
     total_concepts: total concepts count
     summary_stats: optional summary statistics
     """
+    invalid_names = {'', '待分类', '未分类', '未知', '未知分类', '其他', '其它', '暂无'}
+    concepts = [
+        c for c in (concepts or [])
+        if str(c.get('name') or '').strip() not in invalid_names
+    ]
     if not concepts:
         template = 'grey'
     else:
         template = 'blue'
     
-    header = build_card_header(f"🔥 TOP200热点概念汇总 | {date_str}", template=template)
+    header = build_card_header(f"🔥 TOP20热点概念汇总 | {date_str}", template=template)
     
     elements = []
     
@@ -2086,7 +2091,7 @@ def build_top200_concept_card(date_str, concepts, total_concepts=0, summary_stat
         "**综合评分**：综合考虑涨幅、成交量、资金流入、涨停股数、持续性等多维度的热度评分",
         "**成分股数**：概念板块包含的股票数量，成分股适中的概念（10-30只）弹性通常更好",
         "**龙头股**：该概念板块内近2周涨幅最高的股票，具有风向标意义",
-        "**筛选范围**：基于全市场涨幅前200的股票进行概念聚类，找出强势股集中的热点方向",
+        "**筛选范围**：基于全市场涨幅前200的股票进行概念聚类，展示综合评分前20的热点概念",
         "**使用建议**：优先关注综合评分高、成分股适中、持续多天上榜的概念；首天爆发的新概念需警惕一日游；可结合板块筛选交叉验证热点方向",
     ]))
     
