@@ -95,7 +95,10 @@ import json
 import requests
 import os
 import re
-from pytdx.hq import TdxHq_API
+try:  # pytdx 只是 DataHub 拿不到指数分钟线时的兜底通道，缺库不能把整张日报挡在 import
+    from pytdx.hq import TdxHq_API
+except Exception:  # noqa: BLE001
+    TdxHq_API = None
 warnings.filterwarnings('ignore')
 
 import torch
@@ -1287,6 +1290,9 @@ def get_index_minute(symbol, scale=15, datalen=1023):
             print(f"    指数分钟(DataHub)失败 {ts_code} scale={scale}: {e}，回退 pytdx")
 
     # 2) pytdx 兜底（保留原实现）
+    if TdxHq_API is None:
+        print(f"    获取指数分钟数据失败 {symbol} scale={scale}: pytdx 未安装，兜底通道不可用")
+        return None
     try:
         market = 1 if prefix == 'sh' else 0
         category = 1 if scale == 15 else 3
