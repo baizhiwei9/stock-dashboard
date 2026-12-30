@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 try:
-    from tasks._shared.csv_cache import read_csv_cached
+    from tasks._shared.csv_cache import read_csv_cached, invalidate
 except ImportError:
     import sys as _sys, pathlib as _pl
     _sys.path.insert(0, str(_pl.Path(__file__).resolve().parents[2]))
-    from tasks._shared.csv_cache import read_csv_cached
+    from tasks._shared.csv_cache import read_csv_cached, invalidate
 """近一年基础序列维护（两融汇总 / 两市成交额 / 全A流通市值）
 
 用途：为「融资比值分位监控」提供覆盖近一年（≥242 个交易日）的三条基础序列，支持每日增量维护、
@@ -217,6 +217,7 @@ def circ_series(days):
         if cache:
             pd.DataFrame([{"trade_date": k, "n_sh": v[0], "n_sz": v[1], "circ_mv_wan": v[2], "src": v[3]}
                           for k, v in sorted(cache.items())]).to_csv(cache_p, index=False)
+            invalidate(cache_p)   # CSV 已重写：删掉旧缓存副本，否则 24h TTL 内仍读旧帧
             log(f"聚合缓存落盘：{cache_p}（{len(cache)} 天）")
     return out
 
@@ -269,6 +270,7 @@ def main():
     new["trade_date"] = new.trade_date.astype(int)
     new = new[COLS]
     new.to_csv(SERIES, index=False)
+    invalidate(SERIES)   # 每天重写：不清缓存则 ratio_alert 会在 24h TTL 内读到昨日的旧帧（2026-12-30 实测 as_of 停在 12-24）
 
     # ---------------- 校验：窗口、连续性、半量日 ----------------
     comp = new[new.complete == True]            # noqa: E712
