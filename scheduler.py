@@ -76,7 +76,23 @@ if CASE_LIB not in sys.path:
 import app_secrets  # noqa: E402  （敏感配置统一入口，见 config/README.md）
 
 
-def child_env() -> dict:
+def is_own_module(module) -> bool:
+    """模块是不是 stock-dashboard 自家的（cwd 落在仓库目录内）。
+
+    私有仓（precious-task 的 case/* 任务、datahub 的 producer 等）的 cwd 在仓库外，
+    它们有自己的 case/_shared、case/_lib，由各自的 env.sh / runner.py 注入；
+    这里不能替它们决定 Python 路径（见 child_env 的 2026-12-30 说明）。
+    """
+    cwd = str((module or {}).get("cwd") or HERE)
+    try:
+        cwd = os.path.abspath(cwd)
+    except (TypeError, ValueError):
+        return False
+    root = os.path.abspath(HERE)
+    return cwd == root or cwd.startswith(root + os.sep)
+
+
+def child_env(module=None) -> dict:
     """任务/服务子进程环境：跟 case/_lib/runner.py 同口径，把
     case/_shared 与 case/_lib 前置进 PYTHONPATH。
 
@@ -88,8 +104,17 @@ def child_env() -> dict:
 
     CASE_SHARED_DIR 与 runner.py 保持同一口径：显式配置优先，未配置才落回
     仓库内 case/_shared。
+
+    只给自家模块注入（module=None 时按自家处理，兼容老调用）：2026-12-30 10:35
+    cron_yangkangping_flow 报 ``No module named 'alert.trigger'; 'alert' is not a
+    package`` —— 那个任务跑在 precious-task（cwd 在仓库外），要的是
+    options_utility 的 ``alert`` 包，前置进来的 case/_lib/alert.py 是个单文件
+    模块，把包遮住了。私有仓任务一律不动 PYTHONPATH，也不写 CASE_SHARED_DIR
+    （免得把私有仓 runner 的 _shared 指到 SD 这边）。
     """
     e = os.environ.copy()
+    if not is_own_module(module):
+        return e
     shared = e.get("CASE_SHARED_DIR") or CASE_SHARED
     pp = [p for p in (shared, CASE_LIB) if p]
     old = e.get("PYTHONPATH") or ""
@@ -1238,7 +1263,7 @@ def _svc_start(key, spec, st):
         f.flush()
         try:
             p = subprocess.Popen(spec["cmd"], shell=True, executable="/bin/bash",
-                                 cwd=spec["cwd"], env=child_env(), stdout=f,
+                                 cwd=spec["cwd"], env=child_env(spec), stdout=f,
                                  stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                  start_new_session=True)
         except OSError as e:
@@ -1410,7 +1435,7 @@ def spawn(key, m, slot, st, pulled=False):
         try:
             p = subprocess.Popen(
                 m["cmd"], shell=True, executable="/bin/bash",
-                cwd=m.get("cwd") or HERE, env=child_env(),
+                cwd=m.get("cwd") or HERE, env=child_env(m),
                 stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                 start_new_session=True)
         except OSError as e:

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import types
 from datetime import datetime
@@ -76,7 +77,8 @@ def test_spawn_passes_child_env(monkeypatch, tmp_path):
     st = {"modules": {}}
     key = "t_child_env_spawn"
     try:
-        assert S.spawn(key, {"cmd": "true", "cwd": str(tmp_path)},
+        # cwd 用仓库内的目录：只有自家任务才注入 case/_lib（见 child_env 说明）
+        assert S.spawn(key, {"cmd": "true", "cwd": S.CASE_DIR},
                        datetime.now(), st) is True
         assert captured["env"]["PYTHONPATH"].split(os.pathsep)[:2] == [
             S.CASE_SHARED, S.CASE_LIB]
@@ -93,10 +95,70 @@ def test_svc_start_passes_child_env(monkeypatch, tmp_path):
     key = "t_child_env_svc"
     try:
         assert S._svc_start(
-            key, {"cmd": "true", "cwd": str(tmp_path), "port": 0}, st) is True
+            key, {"cmd": "true", "cwd": S.CASE_DIR, "port": 0}, st) is True
         assert captured["env"]["PYTHONPATH"].split(os.pathsep)[:2] == [
             S.CASE_SHARED, S.CASE_LIB]
     finally:
         rec = S.SERVICES.pop(key, None)
         if rec:
             rec["logf"].close()
+
+
+# --------------------------------------------------------------------------
+# 2026-12-30：私有仓任务不该被注入 case/_shared + case/_lib
+#   cron_yangkangping_flow（cwd=/root/work/precious-task）报
+#   `No module named 'alert.trigger'; 'alert' is not a package`
+#   —— 它要的是 options_utility 的 alert 包，被 case/_lib/alert.py 单文件模块遮住。
+# --------------------------------------------------------------------------
+
+def test_is_own_module_only_for_repo_cwd():
+    assert S.is_own_module({"cwd": S.CASE_DIR}) is True
+    assert S.is_own_module({"cwd": S.HERE}) is True
+    assert S.is_own_module({}) is True                 # 缺 cwd → 当自家
+    assert S.is_own_module(None) is True               # 老调用无参 → 当自家
+    assert S.is_own_module({"cwd": "/tmp/precious-task"}) is False
+    assert S.is_own_module({"cwd": os.path.join(S.HERE, "..", "precious-task")}) is False
+
+
+def test_child_env_skips_foreign_module(monkeypatch, tmp_path):
+    """私有仓任务：PYTHONPATH 原样，不写 CASE_SHARED_DIR。"""
+    monkeypatch.setenv("PYTHONPATH", "/old/a:/old/b")
+    monkeypatch.delenv("CASE_SHARED_DIR", raising=False)
+    env = S.child_env({"cwd": str(tmp_path)})
+    assert env["PYTHONPATH"] == "/old/a:/old/b"
+    assert "CASE_SHARED_DIR" not in env
+    assert S.CASE_LIB not in env["PYTHONPATH"].split(os.pathsep)
+
+
+def test_child_env_keeps_foreign_alert_package(monkeypatch, tmp_path):
+    """端到端：私有仓任务里的 `from alert.trigger import trigger` 必须还能过。
+
+    造一个假 options_utility（alert 是包），PYTHONPATH 里已有它；如果 child_env
+    还把 case/_lib 前置进来，子进程会先撞上 case/_lib/alert.py 并报
+    "'alert' is not a package" —— 正是 yangkangping/flow 的失败形态。
+    """
+    opt = tmp_path / "options_utility"
+    (opt / "alert").mkdir(parents=True)
+    (opt / "alert" / "__init__.py").write_text("", encoding="utf-8")
+    (opt / "alert" / "trigger.py").write_text(
+        "def trigger(*a, **k):\n    return 'ok'\n", encoding="utf-8")
+    work = tmp_path / "precious-task"
+    work.mkdir()
+    monkeypatch.setenv("PYTHONPATH", str(opt))
+    monkeypatch.delenv("CASE_SHARED_DIR", raising=False)
+
+    code = "from alert.trigger import trigger; print(trigger())"
+    env = S.child_env({"cwd": str(work)})
+    ok = subprocess.run([sys.executable, "-c", code], cwd=str(work), env=env,
+                        capture_output=True, text=True)
+    assert ok.returncode == 0, ok.stderr
+    assert ok.stdout.strip() == "ok"
+
+    # 反过来确认这个用例真的能复现：把 case/_lib 前置就会炸
+    bad = dict(env)
+    bad["PYTHONPATH"] = os.pathsep.join([S.CASE_SHARED, S.CASE_LIB, str(opt)])
+    if os.path.isfile(os.path.join(S.CASE_LIB, "alert.py")):
+        boom = subprocess.run([sys.executable, "-c", code], cwd=str(work), env=bad,
+                              capture_output=True, text=True)
+        assert boom.returncode != 0
+        assert "is not a package" in boom.stderr
