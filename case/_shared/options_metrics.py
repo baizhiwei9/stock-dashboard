@@ -277,9 +277,11 @@ _STORE_MAP = {
                        ("option.iv_skew", "opt.mid.ivskew.%s")),
 }
 _MISSING_HINT = {
+    "options_basis_daily": "basis_daily 汇总（options_utility calc/basis_daily.py 落 {date}_basis_daily.json）",
     "options_oi_daily": "oi_basis 汇总（alert/reports/oi_daily.py 现算基差后 write_summary）",
     "options_close_monitor": "close_option（alert/reports/close.py 落 {date}_close_option.json）",
     "options_midday": "midday_option（alert/reports/midday.py 落 {date}_midday_option.json）",
+    "options_pcr_close": "oi_pcr 汇总（alert/tasks/oi_pcr.py write_summary 落 {date}_oi_pcr.json）",
     "options_pcr_macd": "pcr_macd 汇总（alert/tasks/pcr_macd_task.py write_summary）",
     "options_skew10": "skew10 汇总（alert/tasks/skew10.py write_summary，items 为空）",
 }
