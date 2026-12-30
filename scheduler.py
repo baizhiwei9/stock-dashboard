@@ -69,6 +69,7 @@ SELF_LOG = os.path.join(LOG_DIR, "scheduler.log")
 INDEX_PATH = os.path.join(HERE, "index.html")
 CASE_DIR = os.path.join(HERE, "case")
 CASE_LIB = os.path.join(CASE_DIR, "_lib")
+CASE_SHARED = os.path.join(CASE_DIR, "_shared")
 if CASE_LIB not in sys.path:
     sys.path.insert(0, CASE_LIB)
 
@@ -1351,6 +1352,26 @@ def _tick_services(mods, st):
         _svc_start(key, spec, st)
 
 
+def child_env() -> dict:
+    """任务子进程环境：跟 case/_lib/runner.py 同口径，把 case/_shared 与
+    case/_lib 前置进 PYTHONPATH。
+
+    scheduler 自己 sys.path 里有 case/_lib（顶层就 insert 了），但子进程不继承
+    sys.path；cmd 里自己拼的 PYTHONPATH 只有 "."/PYLIBS_DIR。于是任务里一句
+    `from trading_day_check import check_trading_day` 在 runner 路径下能过、
+    在 scheduler 直投（five_strategy / limit_up 这类无 pipeline 的 cmd）就
+    ModuleNotFoundError —— 2026-12-28 起 five_strategy 连败即此因。
+    """
+    e = os.environ.copy()
+    pp = [p for p in (CASE_SHARED, CASE_LIB) if p]
+    old = e.get("PYTHONPATH") or ""
+    if old:
+        pp.append(old)
+    e["PYTHONPATH"] = os.pathsep.join(pp)
+    e.setdefault("CASE_SHARED_DIR", CASE_SHARED)
+    return e
+
+
 def spawn(key, m, slot, st, pulled=False):
     """起一个模块子进程。已在跑就返回 False（防 tick 与 HTTP 线程双起）。
 
@@ -1384,7 +1405,7 @@ def spawn(key, m, slot, st, pulled=False):
         try:
             p = subprocess.Popen(
                 m["cmd"], shell=True, executable="/bin/bash",
-                cwd=m.get("cwd") or HERE,
+                cwd=m.get("cwd") or HERE, env=child_env(),
                 stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                 start_new_session=True)
         except OSError as e:
