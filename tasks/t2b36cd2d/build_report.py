@@ -306,6 +306,13 @@ width_div = "宽度背离" in B["divergence"]
 # 栏目三标记：宽度等级按等级着色；背离检测「底背离」＝机会（绿月）、「宽度背离」＝风险（红星）
 B_MARK = MK_RISK if B["level"].startswith("🔴") else (MK_OPP if B["level"].startswith("🟢") else MK_NEU)
 DIV_MARK = MK_RISK if width_div else (MK_OPP if "底背离" in B["divergence"] else MK_NEU)
+# 背离结论短语：一律随 B["divergence"] 取值联动，避免与栏目三「背离检测」自相矛盾
+_bot_div = "底背离" in B["divergence"]
+DIV_CONC_TAIL = ("虽出现底背离（宽度未同步恶化）但反转尚未确认。" if _bot_div else
+                 ("指数与宽度出现宽度背离（指数假强势），反转尚未确认。" if width_div else
+                  "且尚未出现底背离（宽度未拒绝恶化），反转尚未确认。"))
+DIV_CONC_SHORT = ("宽度已现底背离" if _bot_div else
+                  ("指数与宽度已现宽度背离" if width_div else "宽度尚未现底背离"))
 table5 = [
     ("宽度恶化（涨跌比<0.5连续）", "杠杆率>3%", "最危险：高杠杆+宽度崩溃", "大幅减仓"),
     ("宽度恶化（站上20MA<30%连续 / 新低扩散）", "杠杆出清中（余额回落）", "阵痛期，去杠杆未完", "观望"),
@@ -728,7 +735,7 @@ mdB.append(f"### 四、背离检测\n- **{B['divergence']}** {DIV_MARK}（指数
 mdB.append(f"### 五、联合信号（宽度 × 杠杆）\n- 交叉判定：**{cross_verdict}** → 操作：**{cross_action}** {act_mark(cross_action)}")
 mdB.append("### 六、操作建议\n"
            f"- {MK_RISK} 减仓至防御、右侧确认前保持观望：宽度极端收缩且指数与融资余额同时创区间新低，"
-           "虽出现底背离（宽度未同步恶化）但反转尚未确认。")
+           f"{DIV_CONC_TAIL}")
 
 mdB.append("## 栏目四 · ETF存量资金MACD突破监控")
 if not MACD:
@@ -789,7 +796,7 @@ mdB.append(table(["宽度状态", "杠杆状态", "综合判定", "操作建议"
                     t[3] + (f" {act_mark(t[3])}" if i == match else "")]
                    for i, t in enumerate(table5)]))
 mdB.append(f"**综合操作建议：{cross_action} {act_mark(cross_action)}。** 当前市场处于“宽度极端收缩 + 两融持续出清 + 资金向宽基集中、行业遭赎回”的组合："
-           f"杠杆去化尚未完成（净偿还未连续收窄、余额仍创新低），但宽度已现底背离、宽基 ETF 获大额逆势申购"
+           f"杠杆去化尚未完成（净偿还未连续收窄、余额仍创新低），但{DIV_CONC_SHORT}、宽基 ETF 获大额逆势申购"
            + (f"、{_nb} 个宽基存量资金现 {MK_OPP} {n_res}/{_nb} 大额申购共振（栏目四）" if MACD else "") +
            f"，属左侧观察区间而非右侧买点。防御为主，等待“净偿还连续 3 日收窄 + 站上20MA比例回升至 30% 以上”的确认信号。")
 
@@ -939,7 +946,7 @@ cards_other = [
     (macd_card[0], macd_card[1], C_MACD),
     (f"{NAME_OTHER} · 四栏目联动综合结论 | " + DSHOW + " | 来自 DoMate",
      "```\n" + cross_code + "\n```\n\n"
-     f"**建议：{cross_action} {act_mark(cross_action)}**。去杠杆未完成、宽度极端收缩但现底背离、宽基 ETF 逆势获申购；"
+     f"**建议：{cross_action} {act_mark(cross_action)}**。去杠杆未完成、宽度极端收缩、{DIV_CONC_SHORT}、宽基 ETF 逆势获申购；"
      f"防御为主，待“净偿还连续 3 日收窄 + 站上20MA比例回升至 30% 以上”确认。", C_LINK),
 ]
 
