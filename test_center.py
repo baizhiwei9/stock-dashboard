@@ -16,6 +16,7 @@
 """
 import base64
 import json
+import os
 import sqlite3
 
 import pytest
@@ -478,3 +479,26 @@ def test_default_spec_falls_back_without_ak_dbman(tmp_path, monkeypatch):
     dash = build_center(home=str(tmp_path / "home"), ingest_token="t",
                         admin_token="a", machine="test", start_mirror=False)
     assert isinstance(dash.storage, MirrorSqliteBackend)
+
+
+def test_single_db_center_works_without_require_dual_env(tmp_path, monkeypatch):
+    """未配置 dual: 时 stock-center 默认适配单库，且构造后不污染进程环境。"""
+    monkeypatch.setattr(bucket, "configured", lambda: False)
+    monkeypatch.delenv("ASYNC_DASHBOARD_REQUIRE_DUAL", raising=False)
+    dash = build_center(home=str(tmp_path / "home"), state_db=str(tmp_path / "state.db"),
+                        ingest_token="t", admin_token="a", machine="test",
+                        start_mirror=False)
+    assert not getattr(dash.storage, "supports_dual", False)
+    assert "ASYNC_DASHBOARD_REQUIRE_DUAL" not in os.environ
+
+
+def test_explicit_require_dual_still_rejects_single_db_center(tmp_path, monkeypatch):
+    """显式设 ASYNC_DASHBOARD_REQUIRE_DUAL=1 时仍遵守 #102 的双库硬要求。"""
+    from async_dashboard import DualBackendError
+
+    monkeypatch.setattr(bucket, "configured", lambda: False)
+    monkeypatch.setenv("ASYNC_DASHBOARD_REQUIRE_DUAL", "1")
+    with pytest.raises(DualBackendError):
+        build_center(home=str(tmp_path / "home"), state_db=str(tmp_path / "state.db"),
+                     ingest_token="t", admin_token="a", machine="test",
+                     start_mirror=False)
