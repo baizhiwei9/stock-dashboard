@@ -2,8 +2,8 @@
 fastapi>=0.110
 uvicorn>=0.27
 
-# 可选：AK-DBman（center 默认 dbman:sqlite 使用；未装时回退本地 SQLite）
-# pip install 'ak-dbman @ git+https://github.com/baizhiwei9/AK-DBman.git@main'
+# 必装：AK-DBman（所有 SQLite/MySQL 连接统一经它管理）
+ak-dbman @ git+https://github.com/baizhiwei9/AK-DBman.git@main
 
 # async-dashboard 不在 PyPI：用仓库同级的 ../async-dashboard，或设
 # ASYNC_DASHBOARD_DIR=/path/to/async-dashboard；详见 center/README.md。
