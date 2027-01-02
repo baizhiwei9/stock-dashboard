@@ -51,6 +51,14 @@ import os
 import sqlite3
 import sys
 from datetime import datetime, time as dtime
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(HERE, "data")
@@ -338,7 +346,7 @@ def sync_flow_daily(con, force: bool = False) -> dict:
 
 
 def save(rows: list[dict], j: dict, progress: float, ts: str, source: str) -> None:
-    con = sqlite3.connect(DB_PATH)
+    con = akdb.connect(DB_PATH)
     try:
         _ensure_schema(con)
         con.executemany(
@@ -486,7 +494,7 @@ def run(probe: bool = False, email_on: bool = False, publish_on: bool = False) -
 
     # 日度趋势表：失败不影响本轮快照（趋势是附加信息，主判定照常）
     try:
-        _con = sqlite3.connect(DB_PATH)
+        _con = akdb.connect(DB_PATH)
         try:
             _ensure_schema(_con)
             sync_flow_daily(_con)

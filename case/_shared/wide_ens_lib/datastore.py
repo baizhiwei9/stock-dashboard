@@ -28,6 +28,14 @@ import os
 import sqlite3
 
 import pandas as pd
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 try:
     from wsenv import WS, raw_dir
@@ -79,7 +87,7 @@ def db_path() -> str:
 
 
 def connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path())
+    conn = akdb.connect(db_path())
     conn.executescript(_SCHEMA)
     return conn
 

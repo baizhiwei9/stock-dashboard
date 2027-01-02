@@ -101,6 +101,14 @@ _HUB_LIB_DIR = _hub_lib_dir()
 if _HUB_LIB_DIR and _HUB_LIB_DIR not in sys.path:
     sys.path.insert(0, _HUB_LIB_DIR)
 from hub_root import tushare_token as _tushare_token, smtp_password as _smtp_password  # noqa: E402
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 MAIL_PASSWORD = _smtp_password()
 MAIL_RECEIVER = _dh_secret('MAIL_DEFAULT_TO')
@@ -123,7 +131,7 @@ def load_swap(db_path: Optional[str] = None) -> pd.DataFrame:
     if not os.path.exists(path):
         return empty
     try:
-        conn = sqlite3.connect(path)
+        conn = akdb.connect(path)
         raw = pd.read_sql_query(
             'SELECT date, annualized_pct, pips, spot FROM swap_1y_history ORDER BY date',
             conn)
@@ -352,7 +360,7 @@ def run_check(send: bool = True, force: bool = False) -> Dict[str, Any]:
                      for k, v in sig.items()}
 
     path = _db_path()
-    conn = sqlite3.connect(path)
+    conn = akdb.connect(path)
     try:
         _ensure_log(conn)
         cross_date = sig['date'].strftime('%Y-%m-%d')

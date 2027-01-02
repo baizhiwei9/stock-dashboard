@@ -19,6 +19,14 @@ import os
 import sqlite3
 
 import casedb   # case/_lib 已在 sys.path
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 # 看板代号 → 指标键（代号与 scripts/generate_dashboard.py 的 INDICATOR_NAMES 一一对应）
 #   (指标键, 小数位)  —— 名称在 task.json 的 metrics 里声明，避免两处不一致
@@ -73,7 +81,7 @@ def _ingest(ctx, conn) -> int:
         return 0
 
     rows = []
-    quota = sqlite3.connect("file:%s?mode=ro" % src, uri=True)
+    quota = akdb.connect(src, read_only=True)
     try:
         # ① 19 个指标：各自最新一个观测日
         for code, (key, _dec) in IND.items():

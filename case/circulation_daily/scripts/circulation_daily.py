@@ -395,6 +395,14 @@ _HUB_LIB_DIR = _hub_lib_dir()
 if _HUB_LIB_DIR and _HUB_LIB_DIR not in sys.path:
     sys.path.insert(0, _HUB_LIB_DIR)
 from hub_root import tushare_token as _tushare_token, smtp_password as _smtp_password  # noqa: E402
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 TUSHARE_TOKEN = _tushare_token()
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -4759,7 +4767,7 @@ def generate_report():
         # 同时写入SQLite（项目共享目录）
         try:
             _db_path = _cp('/Coze/Drive/蓁宝/所有对话/主对话/环流日报/data/market.db')
-            _conn = sqlite3.connect(_db_path)
+            _conn = akdb.connect(_db_path)
             _conn.execute("PRAGMA journal_mode=WAL")
             _conn.execute(
                 'INSERT OR REPLACE INTO swap_1y_history (date, annualized_pct, pips, spot, source) VALUES (?, ?, ?, ?, ?)',

@@ -62,6 +62,14 @@ CHAT_ID = _chat_id("stocks")  # AI股票消息群
 sys.path.insert(0, str(BASE_DIR))
 from feishu_card_utils import build_card_header, build_hr, build_note, build_markdown, wrap_card
 from feishu_push import push_card_to_feishu
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 
 def _resolve_trade_date(trade_date: Optional[str] = None) -> str:
@@ -82,7 +90,7 @@ def _has_cached_data(db_path: Path, table_name: str, trade_date: str) -> bool:
     try:
         if not db_path.exists():
             return False
-        conn = sqlite3.connect(str(db_path))
+        conn = akdb.connect(str(db_path))
         row = conn.execute(
             f"SELECT 1 FROM {table_name} WHERE trade_date=?", (trade_date,)
         ).fetchone()
@@ -97,7 +105,7 @@ def _read_card_json(db_path: Path, table_name: str, trade_date: str) -> Optional
     try:
         if not db_path.exists():
             return None
-        conn = sqlite3.connect(str(db_path))
+        conn = akdb.connect(str(db_path))
         row = conn.execute(
             f"SELECT card_json FROM {table_name} WHERE trade_date=?", (trade_date,)
         ).fetchone()
@@ -149,7 +157,7 @@ def _run_script(script_path: Path, trade_date: str, force: bool = False) -> bool
 def _mark_pushed(db_path: Path, table_name: str, trade_date: str):
     """标记已推送"""
     try:
-        conn = sqlite3.connect(str(db_path))
+        conn = akdb.connect(str(db_path))
         conn.execute(
             f"UPDATE {table_name} SET pushed=1, updated_at=? WHERE trade_date=?",
             (datetime.now().isoformat(), trade_date)

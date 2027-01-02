@@ -20,6 +20,14 @@ import json
 import os
 import sys
 from typing import Dict, List, Optional
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -295,11 +303,10 @@ def _store_points(task_key: str) -> List[Dict]:
     db = os.path.expanduser("~/.local/share/datahub/datahub.db")
     if not os.path.isfile(db):
         return []
-    import sqlite3                                        # noqa: PLC0415
     sec = _SEC_BY_TASK.get(task_key) or ""
     out: List[Dict] = []
     try:
-        con = sqlite3.connect("file:%s?mode=ro" % db, uri=True)
+        con = akdb.connect(db, read_only=True)
         try:
             for mk, tpl in pairs:
                 for nm, sid in _STORE_IDS.items():

@@ -60,6 +60,14 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 # ─── 路径配置 ───
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -118,7 +126,7 @@ def cache_get_history(series_id: str) -> List[Tuple[str, float]]:
 # ============================================================
 
 def init_db():
-    conn = sqlite3.connect(str(DB_PATH), timeout=30)
+    conn = akdb.connect(str(DB_PATH), timeout=30)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
     c = conn.cursor()
@@ -162,7 +170,7 @@ def save_indicator(conn, indicator_id: str, date: str, value: float, source: str
         print(f"[WARN] DB写入失败({indicator_id}/{date}): {e}", file=sys.stderr)
         # 重试一次
         try:
-            conn2 = sqlite3.connect(str(DB_PATH), timeout=10)
+            conn2 = akdb.connect(str(DB_PATH), timeout=10)
             conn2.execute("PRAGMA journal_mode=WAL")
             c2 = conn2.cursor()
             c2.execute("""INSERT OR REPLACE INTO indicator_history

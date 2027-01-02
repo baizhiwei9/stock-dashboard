@@ -48,6 +48,14 @@ _cp = _cloud_translate()
 
 
 from typing import Any, Dict, List, Optional, Tuple
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 try:
     from . import edb_helper as E
@@ -122,9 +130,8 @@ def _e_series(limit: int = 300) -> List[Dict[str, Any]]:
     # ---- 2) market.db 的 swap_1y_history ----
     try:
         import os
-        import sqlite3
         if os.path.exists(DB_PATH):
-            conn = sqlite3.connect('file:%s?mode=ro' % DB_PATH, uri=True)
+            conn = akdb.connect(DB_PATH, read_only=True)
             try:
                 rows = list(conn.execute(
                     "SELECT date, annualized_pct, pips, spot FROM swap_1y_history "

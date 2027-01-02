@@ -94,6 +94,15 @@ from hub_root import (  # noqa: E402
     smtp_password as _smtp_password,
     tushare_token as _tushare_token,
 )
+
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 # DataHub 根（唯一口径见 case/_lib/hub_root.py，与 datahub_path.py 一致）
 def _hub_root_path(_f=__file__):
     _d = os.path.dirname(os.path.abspath(_f))
@@ -1559,8 +1568,7 @@ def _iv_db_connect():
     这一步在 FUSE 上会失败并抛 `disk I/O error`，事务卡住还会留下热日志把库锁死。
     统一用 MEMORY journal 规避：日志在内存，不落文件；库有备份、可按日重建。
     """
-    import sqlite3
-    conn = sqlite3.connect(str(IV_HISTORY_DB), timeout=20)
+    conn = akdb.connect(str(IV_HISTORY_DB), timeout=20)
     try:
         conn.execute("PRAGMA journal_mode=MEMORY")
     except Exception as e:  # noqa: BLE001

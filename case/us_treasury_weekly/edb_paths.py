@@ -34,6 +34,14 @@ import os
 import sqlite3
 import sys
 from typing import List, Optional
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 __all__ = [
     "ENV_KEYS",
@@ -104,7 +112,7 @@ def edb_points_state(path: str) -> str:
     if not os.path.exists(path):
         return "missing"
     try:
-        conn = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=10)
+        conn = akdb.connect(path, read_only=True, timeout=10)
         try:
             row = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='edb_points'"

@@ -52,6 +52,14 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 from edb_paths import edb_db_path as _resolve_edb_db  # noqa: E402
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 
 # ---------------- 配置 ----------------
@@ -445,7 +453,7 @@ def _edb_latest(series_id, db=None):
     if not db:
         return None
     try:
-        con = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=10)
+        con = akdb.connect(db, read_only=True, timeout=10)
         try:
             row = con.execute(
                 "SELECT date, value FROM edb_points WHERE series_id=? "
@@ -470,7 +478,7 @@ def _edb_last_change(series_id, db=None):
     if not db:
         return None
     try:
-        con = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=10)
+        con = akdb.connect(db, read_only=True, timeout=10)
         try:
             rows = con.execute(
                 "SELECT date, value FROM edb_points WHERE series_id=? "

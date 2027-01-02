@@ -38,6 +38,14 @@ for _p in (HERE, LIB):
         sys.path.insert(0, _p)
 
 import casedb                                                 # noqa: E402
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 KEY = "option_feat_daily"
 
@@ -57,7 +65,7 @@ def _read_metric_points():
     p = _hub_path()
     if not os.path.isfile(p):
         raise RuntimeError("DataHub 指标库不存在：%s" % p)
-    conn = sqlite3.connect("file:%s?mode=ro" % p, uri=True)
+    conn = akdb.connect(p, read_only=True)
     try:
         cols = [d[1] for d in conn.execute("PRAGMA table_info(metric_points)")]
         if not cols:

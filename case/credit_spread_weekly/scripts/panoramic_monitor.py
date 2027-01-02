@@ -79,6 +79,15 @@ from hub_root import (  # noqa: E402
     tushare_token as _tushare_token,
 )
 
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
+
 # ========= 路径配置 =========
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
@@ -475,7 +484,7 @@ def fetch_china_rates() -> dict:
 
 # ========= 数据库（幂等告警） =========
 def db_init():
-    conn = sqlite3.connect(str(DB_PATH))
+    conn = akdb.connect(str(DB_PATH))
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("""
     CREATE TABLE IF NOT EXISTS alerts (

@@ -83,6 +83,14 @@ sys.path.insert(0, str(SCRIPT_DIR))
 # ===== 常量 =====
 # 飞书目标群走统一配置（DataHub 通知模块 app profile → 本应用 secrets），不在仓库写死
 from notify_init import chat_id as _chat_id  # noqa: E402
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 CHAT_ID = _chat_id("stocks")  # AI股票消息群
 STATE_DB = SCRIPT_DIR / "hurst_state.db"
 
@@ -1048,7 +1056,7 @@ def _write_db(trade_date: str, hurst_results) -> None:
 
 def _init_state_db():
     STATE_DB.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(STATE_DB))
+    conn = akdb.connect(str(STATE_DB))
     conn.execute("""
         CREATE TABLE IF NOT EXISTS hurst_daily_cache (
             trade_date TEXT PRIMARY KEY,
@@ -1065,7 +1073,7 @@ def _init_state_db():
 def _is_cached(trade_date: str) -> bool:
     if not STATE_DB.exists():
         return False
-    conn = sqlite3.connect(str(STATE_DB))
+    conn = akdb.connect(str(STATE_DB))
     row = conn.execute(
         "SELECT 1 FROM hurst_daily_cache WHERE trade_date=? AND pushed=1",
         (trade_date,)
@@ -1076,7 +1084,7 @@ def _is_cached(trade_date: str) -> bool:
 
 def _save_cache(trade_date: str, card_json: str):
     STATE_DB.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(STATE_DB))
+    conn = akdb.connect(str(STATE_DB))
     now = datetime.now().isoformat()
     conn.execute("""
         INSERT OR REPLACE INTO hurst_daily_cache (trade_date, card_json, pushed, created_at, updated_at)
@@ -1210,7 +1218,7 @@ def main():
 
     # 强制模式：删除缓存
     if args.force and STATE_DB.exists():
-        conn = sqlite3.connect(str(STATE_DB))
+        conn = akdb.connect(str(STATE_DB))
         conn.execute("DELETE FROM hurst_daily_cache WHERE trade_date=?", (trade_date,))
         conn.commit()
         conn.close()

@@ -8,6 +8,14 @@ import sqlite3
 import pandas as pd
 import numpy as np
 import os
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 def get_db_path():
     script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -111,7 +119,7 @@ def analyze_cycles(db_path=None):
     if db_path is None:
         db_path = get_db_path()
     
-    conn = sqlite3.connect(db_path)
+    conn = akdb.connect(db_path)
     
     # === 信贷周期 ===
     # 口径说明（2026-11-05修正）：
