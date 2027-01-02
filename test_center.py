@@ -42,6 +42,14 @@ from async_dashboard import create_app  # noqa: E402
 from center import bucket  # noqa: E402
 from center.migrate import migrate  # noqa: E402
 from center.server import build_center  # noqa: E402
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 INGEST = {"X-Ingest-Token": "ing-tok"}
 ADMIN = {"X-Dashboard-Token": "admin-tok"}
@@ -382,7 +390,7 @@ def test_drain_returns_entries_when_write_still_fails(center, monkeypatch):
 # ── 6. 迁移 ──────────────────────────────────────────────────────────
 def test_migrate_legacy_db_and_pages(tmp_path):
     src = tmp_path / "facts.db"
-    con = sqlite3.connect(src)
+    con = akdb.connect(src)
     con.executescript("""
         CREATE TABLE facts(date,domain,entity,metric,value_num,value_text,
                            source,ingested_at);
@@ -421,7 +429,7 @@ def test_migrate_legacy_db_and_pages(tmp_path):
     assert report["clients_in_db"] == 1
     assert report["pages_in_db"] == 3
 
-    con = sqlite3.connect(target)
+    con = akdb.connect(target)
     con.row_factory = sqlite3.Row
     got = {r["metric"]: r for r in con.execute(
         "SELECT date,entity,metric,value_num,value_text,machine"
@@ -445,7 +453,7 @@ def test_migrate_legacy_db_and_pages(tmp_path):
 
 def test_migrate_detects_new_client_table(tmp_path):
     src = tmp_path / "facts.db"
-    con = sqlite3.connect(src)
+    con = akdb.connect(src)
     con.executescript("""
         CREATE TABLE facts(date,domain,entity,metric,value_num,value_text,
                            source,ingested_at);

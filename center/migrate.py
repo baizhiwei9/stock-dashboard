@@ -32,6 +32,14 @@ load_framework()
 from async_dashboard.backends.sqlite import SqliteBackend  # noqa: E402
 
 from .stock_center import SCHEMA_SQL, page_keep  # noqa: E402
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 DEFAULT_SOURCE = os.environ.get("STOCK_FACTS_DB") or "/root/work/dashboard/facts.db"
 DEFAULT_TARGET = (os.environ.get("STOCK_CENTER_STATE_DB")
@@ -46,7 +54,7 @@ def _now() -> str:
 def _read_source(path: str):
     if not os.path.isfile(path):
         raise SystemExit("源库不存在：%s" % path)
-    con = sqlite3.connect(path, timeout=10)
+    con = akdb.connect(path, timeout=10)
     con.row_factory = sqlite3.Row
     try:
         tables = {r[0] for r in con.execute(

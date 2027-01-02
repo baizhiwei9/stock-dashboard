@@ -27,6 +27,14 @@ sys.path.insert(0, ROOT)
 
 from data_hub.tech import start_run, finish_run, write_points            # noqa: E402
 from data_hub.tech.store import db_path                                  # noqa: E402
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 PRODUCER = "case/dashboard_db_bridge"
 
@@ -214,7 +222,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
-    conn = sqlite3.connect(db_path())
+    conn = akdb.connect(db_path())
     try:
         rows = (option_points(conn) + liquidity_points(conn) + margin_points(conn)
                 + vol_points())

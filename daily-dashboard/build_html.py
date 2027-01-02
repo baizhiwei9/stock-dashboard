@@ -7,6 +7,14 @@ build_html.py — 从统一事实库 facts.db 生成单文件看板 index.html
 不重新采集行情、不做插值补值。
 """
 import os, re, json, sqlite3, html, datetime
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DB = os.path.join(HERE, "facts.db")
@@ -14,7 +22,7 @@ OUT = os.path.join(HERE, "index.html")
 CSS = open(os.path.join(HERE, "tmpl_css.txt"), encoding="utf-8").read()
 JSCORE = open(os.path.join(HERE, "tmpl_js_core.txt"), encoding="utf-8").read()
 
-CONN = sqlite3.connect("file:%s?mode=ro" % DB, uri=True)
+CONN = akdb.connect(DB, read_only=True)
 C = CONN.cursor()
 
 IDX_ORDER = ["沪深300", "中证500", "中证1000", "创业板指", "科创50", "万得全A"]
@@ -1083,7 +1091,7 @@ def build_etf_fund():
         return "", "", block(title, '<p class="note">未找到 etf_fund_watch.db —— '
                                     'standalone/etf_fund_watch/run.sh 还没落过库。</p>')
     try:
-        con = sqlite3.connect(db)
+        con = akdb.connect(db)
         con.row_factory = sqlite3.Row
         j = con.execute("SELECT * FROM judge ORDER BY ts DESC LIMIT 1").fetchone()
         if j is None:
