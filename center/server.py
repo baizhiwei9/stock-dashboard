@@ -21,6 +21,10 @@
     STOCK_INGEST_DAILY_LIMIT  日更 client 每天成功次数上限，默认 2
     STOCK_PAGE_KEEP           日期快照保留份数，默认 60
 
+    stock_* 项目表仍按 SQLite 方言实现；未配置 ``dual:`` 规格时，构造 StockCenter
+    会临时放开 AsyncDashboard 的主站双库硬检查（用户显式设
+    ``ASYNC_DASHBOARD_REQUIRE_DUAL=1`` 时仍严格失败）。
+
 对象存储走 ``center/bucket.py``：没配 ``COZE_*`` 三项时自动降级成「纯本地」，
 状态库不镜像、图片只落盘，服务仍能跑（容器重建会丢，本地开发和测试足够）。
 """
@@ -111,10 +115,28 @@ def build_center(*, home: str = "", state_db: str = "",
             restore_state_db(file_path, bucket_get, state_key=state_key)
 
     backend = _backend_for(state_spec)
-    dash = StockCenter(
-        backend, role="main", server_id=server_id, machine=machine,
-        token=admin_token, title=title, ingest_token=ingest_token, home=home,
-        bundle_root=os.path.join(home, "bundles"), files_roots=[home])
+    # #102 把 role=main 的默认策略收紧为 SQLite+MySQL 双库；stock-center 的
+    # stock_* 项目表仍是 SQLite 方言、DualBackend 也没有 execute/query 协议，
+    # 因此只有显式配置 dual: 规格时才走双库校验。单库规格在没有显式设置
+    # ASYNC_DASHBOARD_REQUIRE_DUAL 时临时放开构造期检查，构造完即恢复，避免
+    # 影响同进程其他 AsyncDashboard 实例；显式设 1 仍按框架策略拒绝启动。
+    previous_require = os.environ.get("ASYNC_DASHBOARD_REQUIRE_DUAL")
+    is_dual = str(state_spec or "").strip().lower().startswith("dual:")
+    override_require = (not is_dual
+                        and not str(previous_require or "").strip())
+    if override_require:
+        os.environ["ASYNC_DASHBOARD_REQUIRE_DUAL"] = "0"
+    try:
+        dash = StockCenter(
+            backend, role="main", server_id=server_id, machine=machine,
+            token=admin_token, title=title, ingest_token=ingest_token, home=home,
+            bundle_root=os.path.join(home, "bundles"), files_roots=[home])
+    finally:
+        if override_require:
+            if previous_require is None:
+                os.environ.pop("ASYNC_DASHBOARD_REQUIRE_DUAL", None)
+            else:
+                os.environ["ASYNC_DASHBOARD_REQUIRE_DUAL"] = previous_require
     dash.bucket_get = bucket_get
     dash.bucket_put = bucket_put
     dash.bootstrap()

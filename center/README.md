@@ -94,8 +94,10 @@ X-Dashboard-Server: nas        // 可选，机器名只用于管理
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `STOCK_CENTER_HOME` | `/tmp/stock-center` | 状态库、队列、网页包目录 |
-| `STOCK_CENTER_STATE_DB` | `<HOME>/state.db` | SQLite 路径 |
+| `STOCK_CENTER_STATE` | `dbman:sqlite://<HOME>/state.db` | 存储规格；支持 `sqlite:` / `pkl:` / `dbman:`（`dual:` 需项目表双库适配） |
+| `STOCK_CENTER_STATE_DB` | `<HOME>/state.db` | SQLite 路径（显式兼容旧配置） |
 | `STOCK_CENTER_STATE_KEY` | `stock-dashboard/state.db` | 对象存储中的库 key |
+| `ASYNC_DASHBOARD_REQUIRE_DUAL` | 未设置 | 单库默认适配 stock-center 的 SQLite 项目表；显式设 `1` 仍强制双库 |
 | `STOCK_CENTER_QUEUE` | `<HOME>/queue.jsonl` | 兜底队列路径 |
 | `STOCK_CENTER_PUBLIC_URL` | `https://stock-dashboard.coze.site` | 帮助页展示地址 |
 | `DASHBOARD_TOKEN` / `INGEST_TOKEN` | 空 | 管理 / 入库 token |
