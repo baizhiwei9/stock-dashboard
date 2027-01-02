@@ -38,6 +38,7 @@ SECTIONS = ("stock", "watch", "pick", "futures", "realestate", "macro",
 UNSORTED = "unsorted"
 KEY_RE = re.compile(r"^[a-z0-9_]{2,40}$")
 AT_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+SCHED_MODES = ("daily", "weekly", "monthly", "idle")
 # 框架生命周期：有 pipeline 的任务由 case/_lib/runner.py 按这几个阶段驱动
 # push 是可选的独立推送阶段（如先落库再发飞书），排在 dispatch 收尾之前。
 PIPELINE_STAGES = ("fetch", "check", "render", "emit", "push", "dispatch")
@@ -327,30 +328,44 @@ def validate_task(t: Dict, dir_key: Optional[str] = None,
     if not isinstance(s, dict):
         errs.append("sched 必须是对象")
     else:
-        if s.get("mode") not in ("daily", "weekly", "monthly"):
-            errs.append("sched.mode 非法：%r" % s.get("mode"))
-        at = s.get("at")
-        if isinstance(at, list):
-            if not at:
-                errs.append('sched.at 数组不能为空：要么写 "07:50"，要么写 ["07:50","19:55"]')
-            elif len(at) > 6:
-                errs.append("sched.at 数组最多 6 个时间点（实际 %d 个）" % len(at))
-            else:
-                for i, x in enumerate(at):
-                    if not isinstance(x, str) or not AT_RE.match(x):
-                        errs.append('sched.at[%d] 必须是 HH:MM（如 "07:50"），实际 %r' % (i, x))
-        elif not AT_RE.match(str(at or "")):
-            errs.append('sched.at 必须是 HH:MM（如 "19:55"），'
-                        '或一天多个时间点的数组（如 ["07:50","19:55"]）')
-        if s.get("mode") == "monthly":
-            ds = s.get("days")
-            if not (isinstance(ds, list) and ds and all(isinstance(x, int) and 1 <= x <= 31 for x in ds)):
-                errs.append("monthly 需要 sched.days（1-31 整数数组）")
+        mode = s.get("mode")
+        if mode not in SCHED_MODES:
+            errs.append("sched.mode 非法：%r" % mode)
+        if mode == "idle":
+            # idle 不按固定时刻排点，由调度器在队列空闲时触发。
+            ev = s.get("every")
+            if ev is not None and (
+                    isinstance(ev, bool) or not isinstance(ev, (int, float))
+                    or ev < 60):
+                errs.append("idle 的 sched.every 必须是 >=60 的秒数（实际 %r）" % (ev,))
+            qt = s.get("quiet")
+            if qt is not None and (
+                    isinstance(qt, bool) or not isinstance(qt, (int, float))
+                    or qt < 0):
+                errs.append("idle 的 sched.quiet 必须是 >=0 的秒数（实际 %r）" % (qt,))
         else:
-            wds = s.get("weekdays")
-            if wds is not None and not (isinstance(wds, list) and wds
-                                        and all(isinstance(x, int) and 1 <= x <= 7 for x in wds)):
-                errs.append("weekdays 必须是 1-7 整数数组")
+            at = s.get("at")
+            if isinstance(at, list):
+                if not at:
+                    errs.append('sched.at 数组不能为空：要么写 "07:50"，要么写 ["07:50","19:55"]')
+                elif len(at) > 6:
+                    errs.append("sched.at 数组最多 6 个时间点（实际 %d 个）" % len(at))
+                else:
+                    for i, x in enumerate(at):
+                        if not isinstance(x, str) or not AT_RE.match(x):
+                            errs.append('sched.at[%d] 必须是 HH:MM（如 "07:50"），实际 %r' % (i, x))
+            elif not AT_RE.match(str(at or "")):
+                errs.append('sched.at 必须是 HH:MM（如 "19:55"），'
+                            '或一天多个时间点的数组（如 ["07:50","19:55"]）')
+            if mode == "monthly":
+                ds = s.get("days")
+                if not (isinstance(ds, list) and ds and all(isinstance(x, int) and 1 <= x <= 31 for x in ds)):
+                    errs.append("monthly 需要 sched.days（1-31 整数数组）")
+            else:
+                wds = s.get("weekdays")
+                if wds is not None and not (isinstance(wds, list) and wds
+                                            and all(isinstance(x, int) and 1 <= x <= 7 for x in wds)):
+                    errs.append("weekdays 必须是 1-7 整数数组")
     metrics = t.get("metrics", [])
     if not isinstance(metrics, list):
         errs.append("metrics 必须是数组")

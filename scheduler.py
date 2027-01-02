@@ -997,6 +997,69 @@ def _span(sched, back=False):
     return 9 if back else 10
 
 
+def _is_idle_sched(sched):
+    """sched.mode=idle：不按固定时刻排点，只在队列空闲时触发。"""
+    return str((sched or {}).get("mode") or "").strip().lower() == "idle"
+
+
+def _idle_seconds(sched, name, default, minimum):
+    raw = (sched or {}).get(name)
+    if raw is None or raw == "":
+        return float(default)
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return float(default)
+    return max(float(minimum), val)
+
+
+def _idle_interval(sched):
+    return _idle_seconds(sched, "every", 6 * 3600, 60)
+
+
+def _idle_quiet(sched):
+    return _idle_seconds(sched, "quiet", 300, 0)
+
+
+def _next_normal_slot(mods, now):
+    """下一个普通计划点（不含 idle 任务），用于空闲任务避开即将占用的时段。"""
+    best = None
+    for m in (mods or {}).values():
+        if not m.get("enabled", True):
+            continue
+        sched = m.get("sched") or {}
+        if _is_idle_sched(sched):
+            continue
+        nx = compute_next(sched, now)
+        if nx is not None and (best is None or nx < best):
+            best = nx
+    return best
+
+
+def _idle_ready(m, ms, now, next_normal):
+    """空闲任务是否可起：距上次启动满 every，且未来 quiet 秒无普通计划点。"""
+    sched = m.get("sched") or {}
+    if not _is_idle_sched(sched):
+        return False
+    last = None
+    for raw, fmt in ((ms.get("last_run"), "%Y-%m-%d %H:%M:%S"),
+                     (ms.get("last_slot"), "%Y-%m-%d %H:%M")):
+        if not raw:
+            continue
+        try:
+            last = datetime.strptime(str(raw), fmt)
+            break
+        except (TypeError, ValueError):
+            continue
+    if last is not None and (now - last).total_seconds() < _idle_interval(sched):
+        return False
+    if next_normal is not None:
+        gap = (next_normal - now).total_seconds()
+        if 0 < gap <= _idle_quiet(sched):
+            return False
+    return True
+
+
 def compute_slot(sched, now):
     """now 之前（含）最近一个应跑时间点；没有就 None。
 
@@ -1004,6 +1067,8 @@ def compute_slot(sched, now):
     「≤ now 的最后一个」，那天的都过了才继续往前一天找。
     字符串 at 的返回结果与改造前逐毫秒一致。
     """
+    if _is_idle_sched(sched):
+        return None
     times = _at_times(sched)
     if not times:
         return None
@@ -1024,6 +1089,8 @@ def compute_next(sched, now):
     一天可能有多个时间点：同一天内取「> now 的第一个」，那天的都过了才继续往后一天找。
     字符串 at 的返回结果与改造前逐毫秒一致。
     """
+    if _is_idle_sched(sched):
+        return None
     times = _at_times(sched)
     if not times:
         return None
@@ -1511,10 +1578,14 @@ def tick():
     conf = _queue_conf()
     pull_on = conf["pull_forward"] and now.time() >= conf["pull_from"]
     cands = []
+    idle_mods = []
     for idx, (key, m) in enumerate(mods.items()):
         if not m.get("enabled", True) or key in PROCS:
             continue
         sched = m.get("sched") or {}
+        if _is_idle_sched(sched):
+            idle_mods.append((idx, key, m))
+            continue
         slot, pulled = compute_slot(sched, now), False
         ms = st["modules"].setdefault(key, {})
         # compute_slot 会回看若干天：今天的点还没到时会返回「昨天」那个点。
@@ -1559,6 +1630,17 @@ def tick():
             ms["note"] = "等依赖 %s 跑完" % "/".join(waiting)
             continue
         cands.append({"slot": slot, "idx": idx, "key": key, "mod": m, "pulled": pulled})
+
+    # 普通任务全部空档且没有任何子进程在跑时，才考虑空闲任务；一次只起一个。
+    if not cands and _queue_used(mods)[0] == 0:
+        next_normal = _next_normal_slot(mods, now)
+        for idx, key, m in idle_mods:
+            if not _idle_ready(m, st["modules"].get(key) or {}, now, next_normal):
+                continue
+            cands.append({"slot": now.replace(second=0, microsecond=0),
+                          "idx": idx, "key": key, "mod": m, "pulled": False,
+                          "idle": True})
+            break
 
     # 先到先跑：按计划点，再按配置顺序；名额未满才起，其余标排队等下一个 tick 接着试
     cands.sort(key=lambda c: (c["slot"], c["idx"]))
