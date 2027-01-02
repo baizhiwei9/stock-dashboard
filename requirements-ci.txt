@@ -12,3 +12,6 @@ pytest
 pandas
 akshare
 requests
+
+# 统一取连接层：case/_lib/akdb.py 顶层 import ak_dbman，测试 collect 时就会用到
+ak-dbman @ git+https://github.com/baizhiwei9/AK-DBman.git@main

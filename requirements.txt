@@ -112,3 +112,8 @@ torch
 mplfinance
 seaborn
 catboost
+
+# —— 2027-01-03 补：统一数据库层 ——
+# 生产代码的 SQLite 连接一律由 AK-DBman（import 名 ak_dbman）给出，见 case/_lib/akdb.py；
+# 本仓不 vendor 它的源码，装依赖即可（默认引擎就是 SQLite，换 MySQL 加 [mysql] 额外依赖）。
+ak-dbman @ git+https://github.com/baizhiwei9/AK-DBman.git@main

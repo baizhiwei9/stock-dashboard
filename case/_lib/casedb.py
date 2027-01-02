@@ -38,6 +38,14 @@ import os
 import sqlite3
 import sys
 from datetime import datetime, timezone
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 DATE_COL = "obs_date"
 
@@ -71,19 +79,10 @@ def db_path(task_dir: str, key: str) -> str:
 
 
 def connect(task_dir: str, key: str, path: str = "") -> sqlite3.Connection:
-    """打开任务库；连接由 AK-DBman 的 SqliteEngine 创建（未装时回退 sqlite3）。"""
+    """打开任务库；连接由 AK-DBman 给出（见 case/_lib/akdb.py，本仓不再写 sqlite3.connect）。"""
     p = path or db_path(task_dir, key)
     os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
-    conn = None
-    try:
-        from ak_dbman.dsn import parse_dsn
-        from ak_dbman.engine import SqliteEngine
-        conn = SqliteEngine(parse_dsn("sqlite:///" + os.path.abspath(p))).connect(
-            autocommit=True)
-    except Exception:                       # noqa: BLE001 - ak_dbman 缺失：回退
-        conn = None
-    if conn is None:
-        conn = sqlite3.connect(p)
+    conn = akdb.connect(p, autocommit=True)
     conn.executescript(_SCHEMA)
     conn.commit()
     return conn
@@ -177,7 +176,7 @@ def _cli(argv):
     if "--list" in argv:
         for db in sorted(glob.glob(os.path.join(root, "*", "data", "*.db"))):
             try:
-                c = sqlite3.connect(db)
+                c = akdb.connect(db)
                 p = c.execute("SELECT COUNT(*), MAX(obs_date) FROM points").fetchone()
                 s = c.execute("SELECT COUNT(*), MAX(obs_date) FROM series").fetchone()
                 c.close()
@@ -188,7 +187,7 @@ def _cli(argv):
         return 0
     if "--db" in argv:
         db = argv[argv.index("--db") + 1]
-        c = sqlite3.connect(db)
+        c = akdb.connect(db)
         if "--latest" in argv:
             for row in read_latest(c):
                 print(row)
