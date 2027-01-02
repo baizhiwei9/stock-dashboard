@@ -456,3 +456,25 @@ def test_migrate_detects_new_client_table(tmp_path):
     con.close()
     report = migrate(str(src), str(tmp_path / "state.db"))
     assert report["clients"] == 1 and report["clients_in_db"] == 1
+
+
+def test_default_spec_falls_back_without_ak_dbman(tmp_path, monkeypatch):
+    """默认 dbman:sqlite 在没装 ak_dbman 的机器上也要能起：回退本地 SQLite。"""
+    import builtins
+
+    from async_dashboard import MirrorSqliteBackend
+
+    monkeypatch.setattr(bucket, "configured", lambda: False)
+    monkeypatch.delenv("STOCK_CENTER_STATE", raising=False)
+    monkeypatch.delenv("STOCK_CENTER_STATE_DB", raising=False)
+    real_import = builtins.__import__
+
+    def no_dbman(name, *args, **kwargs):
+        if name.startswith("ak_dbman"):
+            raise ImportError("simulated missing ak_dbman")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", no_dbman)
+    dash = build_center(home=str(tmp_path / "home"), ingest_token="t",
+                        admin_token="a", machine="test", start_mirror=False)
+    assert isinstance(dash.storage, MirrorSqliteBackend)

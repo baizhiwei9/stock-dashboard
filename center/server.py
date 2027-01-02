@@ -9,8 +9,10 @@
     STOCK_CENTER_HOME         状态库/网页包根目录，默认 /tmp/stock-center
     STOCK_CENTER_STATE_DB     SQLite 路径（显式给定时向后兼容，仍用 SQLite）
     STOCK_CENTER_STATE        存储规格，优先于 STATE_DB：
-                              pkl:<path>（默认，只存状态、不落库）|
-                              sqlite:<path> | dbman:mysql://user:pw@host/db
+                              dbman:sqlite://<HOME>/state.db（默认，AK-DBman 管库）|
+                              sqlite:<path> | pkl:<path> |
+                              dbman:mysql://user:pw@host/db
+                              未装 ak_dbman 时 dbman:sqlite 自动回退本地 SQLite
     STOCK_CENTER_STATE_KEY    对象存储里的快照 key，默认 stock-dashboard/state.db
     DASHBOARD_TOKEN           管理 token（入库也接受它）；不设则管理接口 503
     INGEST_TOKEN              只入库的 token；不设则复用 DASHBOARD_TOKEN
@@ -23,6 +25,7 @@
 状态库不镜像、图片只落盘，服务仍能跑（容器重建会丢，本地开发和测试足够）。
 """
 import os
+import sys
 
 from . import bucket  # noqa: E402
 from ._fw import load_framework  # noqa: E402
@@ -58,11 +61,20 @@ def _spec_file_path(spec: str) -> str:
 
 
 def _backend_for(spec: str):
-    """选后端：dbman 走 AK-DBman；显式 sqlite 保持原 MirrorSqliteBackend。"""
+    """选后端：dbman 走 AK-DBman（缺库时 sqlite 规格回退本地库）；
+    显式 sqlite 保持原 MirrorSqliteBackend。"""
     from async_dashboard.storage import backend_from_spec
     low = str(spec or "").strip().lower()
     if low.startswith("dbman:"):
-        return backend_from_spec(spec)
+        try:
+            return backend_from_spec(spec)
+        except (RuntimeError, ImportError):
+            path = _spec_file_path(spec)
+            if not path:                   # dbman:mysql 等远端规格无法本地回退
+                raise
+            sys.stderr.write(
+                "[center] 未安装 ak_dbman，%s 回退本地 SQLite：%s\n" % (spec, path))
+            return MirrorSqliteBackend(path)
     if low.startswith("sqlite:") or low.endswith((".db", ".sqlite", ".sqlite3")):
         return MirrorSqliteBackend(_spec_file_path(spec))
     return backend_from_spec(spec)
