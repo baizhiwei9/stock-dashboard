@@ -30,8 +30,9 @@
 配置（环境变量，均有默认值）
 ────────────────────────────
     ASYNC_DASHBOARD_DIR      框架仓库目录（默认找同级 ../async-dashboard）
-    ASYNC_DASHBOARD_STATE    存储规格：pkl:<path> | file:<path> | sqlite:<path> | memory
-                             （默认 pkl:<root>/dashboard/state.pkl，只存状态、不落库）
+    ASYNC_DASHBOARD_STATE    存储规格：memory（默认，显示数据不在本地留副本）|
+                             pkl:<dir>（只存持久状态，一表一文件、30 天过期）|
+                             sqlite:<path> | dbman:sqlite://<path>
     ASYNC_DASHBOARD_URL      主 Server 写接口（设置后优先走网络）
     ASYNC_DASHBOARD_TOKEN    写接口 token（也可写本地 config 的 dashboard_token）
     ASYNC_DASHBOARD_CONF     本地配置 JSON 路径（默认读 config/async_dashboard.local.json、config/ingest.json）
@@ -168,11 +169,11 @@ def _default_db_path() -> str:
 
 
 def _state_spec() -> str:
-    """存储规格：显式配置优先；默认 pkl 状态文件（不碰数据库）。"""
+    """存储规格：显式配置优先；默认 memory——显示数据从接口/产出读，本地不落副本。"""
     spec = (_cfg("ASYNC_DASHBOARD_STATE") or "").strip()
     if spec:
         return spec
-    return "pkl:%s" % _default_db_path()
+    return "memory"
 
 
 def _spec_db_path(spec: str) -> str:

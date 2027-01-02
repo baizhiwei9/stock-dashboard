@@ -40,13 +40,16 @@ def _env(name: str, default: str = "") -> str:
 
 
 def _spec_file_path(spec: str) -> str:
-    """从存储规格取出本地文件路径（pkl / sqlite / 裸 .db）；server 库返回空串。"""
+    """从存储规格取出本地文件/目录路径（pkl / sqlite / 裸 .db）；server 库返回空串。"""
     s = str(spec or "").strip()
     low = s.lower()
+    if low.startswith("dbman:"):
+        s = s.split(":", 1)[1].strip()
+        low = s.lower()
     for pre in ("pkl:", "sqlite:"):
         if low.startswith(pre):
             rest = s.split(":", 1)[1].strip()
-            if rest.startswith("//"):          # pkl:///abs/x → /abs/x
+            if rest.startswith("//"):          # sqlite:///abs/x → /abs/x
                 rest = "/" + rest.lstrip("/")
             return os.path.abspath(os.path.expanduser(rest))
     if low.endswith((".db", ".sqlite", ".sqlite3", ".pkl", ".pickle")):
@@ -55,9 +58,11 @@ def _spec_file_path(spec: str) -> str:
 
 
 def _backend_for(spec: str):
-    """选后端：pkl 走 PklBackend；显式 sqlite 保持原 MirrorSqliteBackend。"""
+    """选后端：dbman 走 AK-DBman；显式 sqlite 保持原 MirrorSqliteBackend。"""
     from async_dashboard.storage import backend_from_spec
     low = str(spec or "").strip().lower()
+    if low.startswith("dbman:"):
+        return backend_from_spec(spec)
     if low.startswith("sqlite:") or low.endswith((".db", ".sqlite", ".sqlite3")):
         return MirrorSqliteBackend(_spec_file_path(spec))
     return backend_from_spec(spec)
@@ -72,11 +77,11 @@ def build_center(*, home: str = "", state_db: str = "",
     """装好一个可服务的 StockCenter：恢复整库 → 建实例 → 拉图 → 起镜像。"""
     home = os.path.abspath(home or _env("STOCK_CENTER_HOME", "/tmp/stock-center"))
     os.makedirs(home, exist_ok=True)
-    # 默认只存一份 pkl 状态；显式给了 STATE_DB / STATE=sqlite: 才走 SQLite（向后兼容）。
+    # 主力数据落库、由 AK-DBman 管；只有显式 STATE=pkl: 才退回文件状态。
     state_db = state_db or _env("STOCK_CENTER_STATE_DB", "")
     state_spec = _env("STOCK_CENTER_STATE", "") or (
         ("sqlite:" + os.path.abspath(state_db)) if state_db
-        else ("pkl:" + os.path.join(home, "state.pkl")))
+        else ("dbman:sqlite://" + os.path.join(home, "state.db")))
     admin_token = admin_token or _env("DASHBOARD_TOKEN")
     ingest_token = ingest_token or _env("INGEST_TOKEN")
     machine = machine or _env("ASYNC_DASHBOARD_MACHINE", server_id)

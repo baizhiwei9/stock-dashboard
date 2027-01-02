@@ -346,12 +346,10 @@ def test_center_stats_prefers_machines_then_stats(monkeypatch):
     assert calls[1].endswith("/v1/stats")
 
 
-# ── 存储：默认只落 pkl 状态文件，不建库 ──
-def test_state_spec_defaults_to_pkl(monkeypatch):
+# ── 存储：默认 memory（显示数据不落副本），pkl 只作可选状态 ──
+def test_state_spec_defaults_to_memory(monkeypatch):
     monkeypatch.delenv("ASYNC_DASHBOARD_STATE", raising=False)
-    spec = A._state_spec()
-    assert spec.startswith("pkl:")
-    assert spec.endswith(os.path.join("dashboard", "state.pkl"))
+    assert A._state_spec() == "memory"
 
 
 def test_state_spec_env_wins(monkeypatch):
