@@ -120,7 +120,10 @@ def test_task_images_go_into_bundle(tmp_path, monkeypatch):
     (task / "task.json").write_text(json.dumps({
         "key": "zz_img_demo", "title": "图片冒烟", "section": "stock"}),
         encoding="utf-8")
-    (task / "out" / "chart_20261203.png").write_bytes(PNG)
+    from datetime import datetime
+    today = datetime.now().strftime("%Y-%m-%d")
+    day = today.replace("-", "")
+    (task / "out" / ("chart_%s.png" % day)).write_bytes(PNG)
     monkeypatch.setenv("CASE_EXTRA_DIRS", str(extra))
     monkeypatch.delenv("ASYNC_DASHBOARD_URL", raising=False)
     monkeypatch.setattr(A, "center_stats", lambda *a, **k: (None, "offline"))
@@ -131,15 +134,15 @@ def test_task_images_go_into_bundle(tmp_path, monkeypatch):
     docs = [x for x in d.bundles.images("sec_stock")
             if str(x.get("name") or "").startswith("zz_img_demo/")]
     # 图按日期目录存：同名的日更图第二天不会覆盖昨天那张（用户要求存一个月）。
-    assert docs and docs[0]["name"] == "zz_img_demo/20261203/chart_20261203.png"
+    assert docs and docs[0]["name"] == "zz_img_demo/%s/chart_%s.png" % (day, day)
     assert docs[0]["server_id"] == "nas"
     panels = [p for p in d.storage.list(d.NS_PANEL)
               if p.get("kind") == "image"
-              and p.get("id") == "zz_img_demo__img1__20261203"]
+              and p.get("id") == "zz_img_demo__img1__%s" % day]
     assert panels and panels[0]["source"] == \
-        "/files/bundles/sec_stock/zz_img_demo/20261203/chart_20261203.png"
+        "/files/bundles/sec_stock/zz_img_demo/%s/chart_%s.png" % (day, day)
     assert panels[0]["meta"].get("pushed") is True
-    assert panels[0]["meta"].get("date") == "2026-12-03"
+    assert panels[0]["meta"].get("date") == today
 
 
 def test_collect_is_single_flight():
