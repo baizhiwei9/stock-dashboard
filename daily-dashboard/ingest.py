@@ -13,6 +13,14 @@ ingest.py — 把「AI股票群」全部历史报告 + 期权库，统一落进�
     python3 ingest.py --rebuild  # 清库重建
 """
 import os, re, sys, glob, sqlite3, datetime
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 # 数据源根目录（各任务产出的 md/报告都在这下面）。
 # 解析顺序：① DASH_BASE 环境变量（换机显式指定）→ ② 旧布局云盘路径
@@ -722,7 +730,7 @@ def ingest_options(conn, F):
     """期权库 daily_metrics -> facts"""
     if not os.path.exists(OPT_DB):
         return 0
-    src = sqlite3.connect("file:%s?mode=ro" % OPT_DB, uri=True)
+    src = akdb.connect(OPT_DB, read_only=True)
     try:
         cols = [c[1] for c in src.execute("PRAGMA table_info(daily_metrics)")]
     except Exception:
@@ -833,7 +841,7 @@ def ingest_from_tech_db(conn, F, since=None):
     n = 0
     for db in dbs:
         try:
-            src = sqlite3.connect("file:%s?mode=ro" % db, uri=True)
+            src = akdb.connect(db, read_only=True)
             try:
                 rows = list(src.execute(sql, args))
             finally:
@@ -877,7 +885,7 @@ def ingest_cycle_db(conn, F):
         print("  [cycle_db] %s 不存在，跳过（回落 md）" % CYCLE_DB)
         return 0
     try:
-        src = sqlite3.connect("file:%s?mode=ro" % CYCLE_DB, uri=True)
+        src = akdb.connect(CYCLE_DB, read_only=True)
         try:
             have = {r[1] for r in src.execute("PRAGMA table_info(cycle_judgments)")}
             extra = ("credit_round_start", "inventory_round_start",
@@ -986,7 +994,7 @@ def main():
             p = DB + suf
             if os.path.exists(p):
                 os.remove(p)
-    conn = sqlite3.connect(DB)
+    conn = akdb.connect(DB)
     c = conn.cursor()
     c.executescript("""
     PRAGMA journal_mode=WAL;

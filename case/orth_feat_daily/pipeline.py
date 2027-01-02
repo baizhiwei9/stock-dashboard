@@ -41,6 +41,14 @@ for _p in (HERE, LIB):
         sys.path.insert(0, _p)
 
 import casedb                                                 # noqa: E402
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 KEY = "orth_feat_daily"
 KEYS = ("orth.breadth", "orth.dispersion", "orth.rotation", "orth.shibor_3m")
@@ -170,7 +178,7 @@ def fetch(ctx):
     # SHIBOR 3M（EDB）
     shib = []
     try:
-        conn = sqlite3.connect("file:%s?mode=ro" % _hub_db(), uri=True)
+        conn = akdb.connect(_hub_db(), read_only=True)
         shib = conn.execute(
             "SELECT date, value FROM edb_points WHERE series_id='LIQ.CN.SHIBOR.3M' "
             "AND value IS NOT NULL ORDER BY date").fetchall()

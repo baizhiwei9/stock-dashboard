@@ -41,6 +41,14 @@ import pandas as pd
 DATAHUB = _cp("/Coze/Drive/蓁宝/所有对话/主对话/codeact/scripts")
 sys.path.insert(0, DATAHUB)
 from data_hub.collectors.option_metrics_history import get_option_metrics_history  # noqa:E402
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 DB = _cp("/Coze/Drive/蓁宝/所有对话/主对话/市场情绪监控/data/options_cache/style_drift.db")
 CSV = "/tmp/rfdtest/opt_rebuild_unified.csv"
@@ -103,7 +111,7 @@ def load():
     print(f"待灌 {len(df)} 行，标的分布：")
     print(df.groupby("underlying").agg(n=("trade_date", "size"),
                                        s=("trade_date", "min"), e=("trade_date", "max")))
-    conn = sqlite3.connect(DB)
+    conn = akdb.connect(DB)
     sql = """INSERT OR REPLACE INTO daily_metrics
         (trade_date,underlying,spot_price,atm_iv,put_25d_iv,call_25d_iv,
          iv_skew,cboe_skew,vol_pcr,oi_pcr,amt_pcr)

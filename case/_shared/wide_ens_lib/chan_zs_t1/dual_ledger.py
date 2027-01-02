@@ -38,6 +38,14 @@ import sqlite3
 import argparse
 import datetime
 import warnings
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 warnings.filterwarnings('ignore')
 
@@ -100,8 +108,7 @@ CREATE INDEX IF NOT EXISTS ix_dl2_code ON dual_ledger(code);
 # ---------------- 基础 ----------------
 def conn():
     os.makedirs(OUT, exist_ok=True)
-    c = sqlite3.connect(DB)
-    c.row_factory = sqlite3.Row
+    c = akdb.connect(DB, rows=True)
     return c
 
 

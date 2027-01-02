@@ -51,6 +51,14 @@ def _ensure_datahub() -> None:
 
 _ensure_datahub()
 from ak_data.edb import api  # noqa: E402
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 #: 归档保留期（自然日）。用户口径：最少 60 天、最多一年，最终定为一年 = 365 天。
 RETENTION_DAYS = 365
@@ -111,7 +119,7 @@ def conn(rebuild=False):
     os.makedirs(ARCH, exist_ok=True)
     if rebuild and os.path.exists(DB):
         os.remove(DB)
-    c = sqlite3.connect(DB, timeout=30)
+    c = akdb.connect(DB, timeout=30)
     c.executescript(DDL)
     return c
 

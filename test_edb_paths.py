@@ -29,6 +29,14 @@ if CASE not in sys.path:
     sys.path.insert(0, CASE)
 
 import edb_paths  # noqa: E402
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 
 def _make_db(path: str, *, edb_points: bool = True) -> str:
@@ -36,7 +44,7 @@ def _make_db(path: str, *, edb_points: bool = True) -> str:
     parent = os.path.dirname(path)
     if parent:
         os.makedirs(parent, exist_ok=True)
-    conn = sqlite3.connect(path)
+    conn = akdb.connect(path)
     try:
         if edb_points:
             conn.execute(
@@ -144,7 +152,7 @@ def test_no_db_anywhere_returns_none(tmp_path, monkeypatch, clean_env):
 def test_unified_empty_edb_points_falls_back(tmp_path, monkeypatch, clean_env, caplog):
     """表在但 0 行 = 不可用：回退旧库，且同一条告警每进程只打一次。"""
     unified = _make_db(str(tmp_path / "main.db"), edb_points=False)
-    conn = sqlite3.connect(unified)
+    conn = akdb.connect(unified)
     conn.execute("CREATE TABLE edb_points(series_id TEXT, date TEXT, value REAL)")
     conn.commit()
     conn.close()

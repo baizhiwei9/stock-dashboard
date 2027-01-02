@@ -7,11 +7,19 @@
 
 import sqlite3
 from datetime import datetime
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 DB_PATH = "/root/.coze/agents/7691719640636244234/workspace/mpa-database/mpa_coefficients.db"
 
 def init_database():
-    conn = sqlite3.connect(DB_PATH)
+    conn = akdb.connect(DB_PATH)
     cursor = conn.cursor()
     
     # ===== 层2：地方系数表 =====

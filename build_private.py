@@ -49,6 +49,14 @@ if HERE not in sys.path:
 
 import build as B                                            # noqa: E402  复用 CSS / 卡片渲染 / 取数
 import feishu_card_dom as FCD                                # noqa: E402  飞书卡片 → DOM
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 # 各算法选股结果的统一契约（case/_shared/pick_pool.py）
 _SHARED = os.path.join(HERE, "case", "_shared")
@@ -1612,9 +1620,7 @@ def _tb_load() -> List[Dict]:
     # 1) 任务库 topbottom_daily（统一库优先，旧库只补统一库没有的历史日）
     for _db in _tb_db_candidates():
         try:
-            import sqlite3
-            con = sqlite3.connect("file:%s?mode=ro" % _db, uri=True, timeout=5)
-            con.row_factory = sqlite3.Row
+            con = akdb.connect(_db, read_only=True, timeout=5, rows=True)
             for r in con.execute(
                     "SELECT trade_date,bottom_score,top_score,redline_triggered,"
                     "redline_available,top_triggered,top_total,payload "

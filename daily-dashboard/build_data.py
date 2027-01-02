@@ -12,6 +12,14 @@ from datetime import datetime
 
 # 数据源根目录（各任务产出的 md/报告都在这下面）。可用 DASH_BASE 覆盖，便于换机部署。
 import os
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 BASE = os.environ.get("DASH_BASE", "/Coze/Drive/蓁宝/所有对话/主对话")
 RISK_DIR = os.path.join(BASE, "市场情绪监控/outputs")
 MACRO_DIR = os.path.join(BASE, "环流日报/outputs")
@@ -220,7 +228,7 @@ OPT_NAMES = {"510300": "沪深300ETF", "510500": "中证500ETF", "159915": "创�
 
 
 def parse_option_db():
-    c = sqlite3.connect("file:%s?mode=ro" % OPT_DB, uri=True)
+    c = akdb.connect(OPT_DB, read_only=True)
     rows = c.execute(
         "select trade_date,underlying,spot_price,atm_iv,iv_skew,cboe_skew,vol_pcr,oi_pcr,vix "
         "from daily_metrics order by trade_date"

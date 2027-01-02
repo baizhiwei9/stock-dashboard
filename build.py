@@ -40,6 +40,15 @@ from data_hub.tech import (                                   # noqa: E402
     INDEX_ORDER, SECURITIES, pair_of, read_latest, read_series, security_name, stats,
 )
 
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # 每栏要展示的指标分组
@@ -2095,14 +2104,12 @@ def render_etf_fund_card():
     口径：主动净买入 = (外盘−内盘)/(外盘+内盘)×成交额，属二级市场逐笔方向推算；
           份额为交易所 T+1 官方披露；核心池为主力宽基 ETF 人工配置，非官方持仓名单。
     """
-    import sqlite3
     db = os.path.join(HERE, "case", "etf_fund_watch", "data", "etf_fund_watch.db")
     json_path = os.path.join(HERE, "etf_fund_watch.json")
     if not os.path.exists(db):
         return ""
     try:
-        con = sqlite3.connect(db)
-        con.row_factory = sqlite3.Row
+        con = akdb.connect(db, rows=True)
         j = con.execute("SELECT * FROM judge ORDER BY ts DESC LIMIT 1").fetchone()
         if j is None:
             con.close()

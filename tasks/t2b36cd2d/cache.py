@@ -34,6 +34,14 @@ import sqlite3
 from typing import Any, Dict, Iterable, Optional, Sequence
 
 import pandas as pd
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 D = os.path.join(HERE, "data")
@@ -53,7 +61,7 @@ CREATE TABLE IF NOT EXISTS meta (mkey TEXT PRIMARY KEY, mval TEXT NOT NULL);
 
 def _conn() -> sqlite3.Connection:
     os.makedirs(D, exist_ok=True)
-    c = sqlite3.connect(DB, timeout=60)
+    c = akdb.connect(DB, timeout=60)
     c.execute("PRAGMA journal_mode=WAL")
     c.execute("PRAGMA synchronous=NORMAL")
     c.executescript(_DDL)

@@ -14,6 +14,14 @@ import os, sys, json, itertools, warnings
 warnings.filterwarnings('ignore')
 import numpy as np, pandas as pd
 from scipy.stats import binomtest
+# ── 库连接统一入口：case/_lib/akdb.py（内部走 AK-DBman，业务代码不再写 sqlite3.connect）──
+import os as _akdb_os, sys as _akdb_sys
+_akdb_root = _akdb_os.path.dirname(_akdb_os.path.abspath(__file__))
+while (_akdb_root != _akdb_os.path.dirname(_akdb_root)
+       and not _akdb_os.path.isfile(_akdb_os.path.join(_akdb_root, "case", "_lib", "akdb.py"))):
+    _akdb_root = _akdb_os.path.dirname(_akdb_root)
+_akdb_sys.path.insert(0, _akdb_os.path.join(_akdb_root, "case", "_lib"))
+import akdb                                                       # noqa: E402
 
 try:
     from wsenv import WS                     # case/_shared/wide_ens_lib/wsenv.py
@@ -55,8 +63,7 @@ def _load_metrics(prefix):
     if not os.path.exists(p):
         return None
     try:
-        import sqlite3
-        conn=sqlite3.connect('file:%s?mode=ro'%p, uri=True)
+        conn=akdb.connect(p, read_only=True)
         rows=conn.execute(
             "SELECT metric_key, security_id, obs_date, value_num FROM metric_points "
             "WHERE metric_key LIKE ? AND value_num IS NOT NULL ORDER BY obs_date",
