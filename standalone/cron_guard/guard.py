@@ -105,9 +105,13 @@ JOBS = [
     # ---- 债券 / 流动性（这次的重点）----
     # 2026-12-07 对齐 crontab：只有 08:30（CN，liq-credit-weekly-cn.sh）和 11:00（US，-us.sh），
     # 从来没有 08:00 这一班（旧文案记错了）。两份写同一日志，靠 11:00 那次兜底。
-    dict(name='流动性·信用风险周报', log='/root/ghwork/stock-dashboard/logs/liq_credit_weekly.log',
+    # ⚠️ 2027-01-02：wrapper 自己 `cd workspace && ... >> .cache/liq_credit_weekly.log`，
+    #    不再写 stock-dashboard/logs/ 那份旧日志（文件从来不存在 → 看门狗判定「从未跑过」）。
+    #    且 12-20 crontab 注释「交给 TaskManager」后 case 里没建 task.json → 12-21 起真没跑，
+    #    已补 case/liq_credit_weekly_{cn,us}（precious-task）。
+    dict(name='流动性·信用风险周报', log='.cache/liq_credit_weekly.log',
          sched='周日 08:30(CN)/11:00(US)', max_age_h=200, slots=[('sun', '11:00')], tol_h=3,
-         note='⚠️ 08:30 落在周日 04:00–09:00 停摆窗口内，靠 11:00 那次兵底'),
+         note='⚠️ 08:30 落在周日 04:00–09:00 停摆窗口内，靠 11:00 那次兜底'),
     dict(name='中美信用压力周报', log='.cache/credit_monitor_cron.log',
          sched='周日 10:00', max_age_h=200, slots=[('sun', '10:00')],
          note='检查 bin/credit_monitor.py 与 market.db 取数'),
@@ -193,8 +197,11 @@ JOBS = [
          note='曾连挂两天 ImportError 没人知道；现由 job_health 连续失败报警'),
 
     # ---- 周频 ----
-    dict(name='CFTC 持仓周报', log='/root/ghwork/stock-dashboard/logs/cftc_cot_weekly.log',
-         sched='周六 09:00', max_age_h=220, note=''),
+    # ⚠️ 2027-01-02：同上，wrapper 日志在 workspace .cache/cftc_cot_weekly.log；
+    #    旧路径 stock-dashboard/logs/cftc_cot_weekly.log 从来不存在。补 slots 才能按「周六 09:00」卡点。
+    dict(name='CFTC 持仓周报', log='.cache/cftc_cot_weekly.log',
+         sched='周六 09:00', max_age_h=220, slots=[('sat', '09:00')], tol_h=2,
+         note='日志走 workspace .cache（wrapper 重定向）；已补 case/cftc_cot_weekly（precious-task）'),
 
     # ---- 自身 ----
     dict(name='本看门狗', log='.cache/cron_guard_heartbeat.txt',
