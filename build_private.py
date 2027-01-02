@@ -1620,8 +1620,7 @@ def _tb_load() -> List[Dict]:
     # 1) 任务库 topbottom_daily（统一库优先，旧库只补统一库没有的历史日）
     for _db in _tb_db_candidates():
         try:
-            con = akdb.connect(_db, read_only=True, timeout=5)
-            con.row_factory = sqlite3.Row
+            con = akdb.connect(_db, read_only=True, timeout=5, rows=True)
             for r in con.execute(
                     "SELECT trade_date,bottom_score,top_score,redline_triggered,"
                     "redline_available,top_triggered,top_total,payload "

@@ -2109,8 +2109,7 @@ def render_etf_fund_card():
     if not os.path.exists(db):
         return ""
     try:
-        con = akdb.connect(db)
-        con.row_factory = sqlite3.Row
+        con = akdb.connect(db, rows=True)
         j = con.execute("SELECT * FROM judge ORDER BY ts DESC LIMIT 1").fetchone()
         if j is None:
             con.close()
