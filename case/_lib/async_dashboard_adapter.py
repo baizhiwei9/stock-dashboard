@@ -30,8 +30,9 @@
 配置（环境变量，均有默认值）
 ────────────────────────────
     ASYNC_DASHBOARD_DIR      框架仓库目录（默认找同级 ../async-dashboard）
-    ASYNC_DASHBOARD_STATE    存储规格：file:<path> | sqlite:<path> | memory
-                             （默认 sqlite:<root>/dashboard/state.db）
+    ASYNC_DASHBOARD_STATE    存储规格：dbman:sqlite://<path> | sqlite:<path> | file:<path> | memory
+                             （默认 dbman:sqlite://<root>/dashboard/state.db，由 AK-DBman 管库；
+                              老环境仍可用 sqlite:<path> 或 file:<path>）
     ASYNC_DASHBOARD_URL      主 Server 写接口（设置后优先走网络）
     ASYNC_DASHBOARD_TOKEN    写接口 token（也可写本地 config 的 dashboard_token）
     ASYNC_DASHBOARD_CONF     本地配置 JSON 路径（默认读 config/async_dashboard.local.json、config/ingest.json）
@@ -170,19 +171,27 @@ def _default_db_path() -> str:
 
 
 def _state_spec() -> str:
-    """存储规格：显式配置优先；默认 sqlite 库。"""
+    """存储规格：显式配置优先；默认 dbman 管同一份 state.db。"""
     spec = (_cfg("ASYNC_DASHBOARD_STATE") or "").strip()
     if spec:
         return spec
-    return "sqlite:%s" % _default_db_path()
+    return "dbman:sqlite://%s" % _default_db_path()
 
 
 def _spec_db_path(spec: str) -> str:
     """从规格里取出 sqlite 库路径；不是 sqlite 规格就返回空串。"""
     s = str(spec or "").strip()
     low = s.lower()
+    if low.startswith("dbman:"):
+        s = s.split(":", 1)[1].strip()
+        low = s.lower()
+        if not low.startswith("sqlite:"):
+            return ""
     if low.startswith("sqlite:"):
-        return os.path.expanduser(s.split(":", 1)[1].strip())
+        rest = s.split(":", 1)[1].strip()
+        if rest.startswith("//"):     # sqlite:///abs/x.db → /abs/x.db
+            rest = "/" + rest.lstrip("/")
+        return os.path.expanduser(rest)
     if low.endswith(".db") or low.endswith(".sqlite") or low.endswith(".sqlite3"):
         return os.path.expanduser(s)
     return ""

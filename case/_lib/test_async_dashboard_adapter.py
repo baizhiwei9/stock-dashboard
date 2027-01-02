@@ -346,11 +346,11 @@ def test_center_stats_prefers_machines_then_stats(monkeypatch):
     assert calls[1].endswith("/v1/stats")
 
 
-# ── 存储：默认落 SQLite，不再用 JSON 快照 ──
-def test_state_spec_defaults_to_sqlite(monkeypatch):
+# ── 存储：默认落 SQLite 库（由 AK-DBman 管），不再用 JSON 快照 ──
+def test_state_spec_defaults_to_dbman(monkeypatch):
     monkeypatch.delenv("ASYNC_DASHBOARD_STATE", raising=False)
     spec = A._state_spec()
-    assert spec.startswith("sqlite:")
+    assert spec.startswith("dbman:sqlite://")
     assert spec.endswith(os.path.join("dashboard", "state.db"))
 
 
@@ -363,6 +363,8 @@ def test_state_spec_env_wins(monkeypatch):
 
 def test_spec_db_path():
     assert A._spec_db_path("sqlite:/tmp/a.db") == "/tmp/a.db"
+    assert A._spec_db_path("dbman:sqlite:///tmp/d.db") == "/tmp/d.db"
+    assert A._spec_db_path("dbman:mysql://u:p@h:3306/dash") == ""
     assert A._spec_db_path("/tmp/b.db") == "/tmp/b.db"
     assert A._spec_db_path("memory") == ""
     assert A._spec_db_path("file:/tmp/c.json") == ""

@@ -8,6 +8,9 @@
 
     STOCK_CENTER_HOME         状态库/网页包根目录，默认 /tmp/stock-center
     STOCK_CENTER_STATE_DB     SQLite 路径，默认 <HOME>/state.db
+    STOCK_CENTER_STATE        存储规格，优先于 STATE_DB：
+                              dbman:sqlite://<path>（默认，由 AK-DBman 管库）|
+                              sqlite:<path> | dbman:mysql://user:pw@host/db
     STOCK_CENTER_STATE_KEY    对象存储里的库 key，默认 stock-dashboard/state.db
     DASHBOARD_TOKEN           管理 token（入库也接受它）；不设则管理接口 503
     INGEST_TOKEN              只入库的 token；不设则复用 DASHBOARD_TOKEN
@@ -36,6 +39,36 @@ def _env(name: str, default: str = "") -> str:
     return (os.environ.get(name) or "").strip() or default
 
 
+def _spec_sqlite_path(spec: str) -> str:
+    """从存储规格取出 SQLite 文件路径（dbman: / sqlite: / 裸 .db）；非 sqlite 返回空串。"""
+    s = str(spec or "").strip()
+    low = s.lower()
+    if low.startswith("dbman:"):
+        s = s.split(":", 1)[1].strip()
+        low = s.lower()
+        if not low.startswith("sqlite:"):
+            return ""
+    if low.startswith("sqlite:"):
+        rest = s.split(":", 1)[1].strip()
+        if rest.startswith("//"):          # sqlite:///abs/x.db → /abs/x.db
+            rest = "/" + rest.lstrip("/")
+        return os.path.abspath(os.path.expanduser(rest))
+    if low.endswith((".db", ".sqlite", ".sqlite3")):
+        return os.path.abspath(os.path.expanduser(s))
+    return ""
+
+
+def _backend_for(state_spec: str, sqlite_path: str):
+    """选后端：dbman 走 AK-DBman；显式 sqlite 保持原 MirrorSqliteBackend。"""
+    if str(state_spec or "").strip().lower().startswith("dbman:"):
+        from async_dashboard.storage import backend_from_spec
+        return backend_from_spec(state_spec)
+    if sqlite_path:
+        return MirrorSqliteBackend(sqlite_path)
+    from async_dashboard.storage import backend_from_spec
+    return backend_from_spec(state_spec)
+
+
 def build_center(*, home: str = "", state_db: str = "",
                  ingest_token: str = "", admin_token: str = "",
                  title: str = "stock-dashboard · 统一中心",
@@ -57,10 +90,15 @@ def build_center(*, home: str = "", state_db: str = "",
         bucket_put = lambda key, data, ctype: bucket.put(key, data, ctype)  # noqa: E731
 
     state_key = _env("STOCK_CENTER_STATE_KEY", "stock-dashboard/state.db")
-    if bucket_get is not None:
-        restore_state_db(state_db, bucket_get, state_key=state_key)
+    # 默认由 AK-DBman 管同一份 state.db；显式 sqlite:<path> / dbman:mysql:// 都认。
+    state_spec = _env("STOCK_CENTER_STATE", "") or ("dbman:sqlite://" + state_db)
+    sqlite_path = _spec_sqlite_path(state_spec)
+    if sqlite_path:
+        os.makedirs(os.path.dirname(sqlite_path) or ".", exist_ok=True)
+        if bucket_get is not None:
+            restore_state_db(sqlite_path, bucket_get, state_key=state_key)
 
-    backend = MirrorSqliteBackend(state_db)
+    backend = _backend_for(state_spec, sqlite_path)
     dash = StockCenter(
         backend, role="main", server_id=server_id, machine=machine,
         token=admin_token, title=title, ingest_token=ingest_token, home=home,
@@ -69,11 +107,14 @@ def build_center(*, home: str = "", state_db: str = "",
     dash.bucket_put = bucket_put
     dash.bootstrap()
 
-    mirror = StateMirror(backend, state_db, bucket_put, state_key=state_key)
-    if bucket_put is not None:
-        mirror.flush(force=True)
-    if start_mirror:
-        mirror.start()
+    # 只有 sqlite 文件库能做「本地快照推桶」；MySQL 交给 ak_dbman backup 的运维窗口。
+    mirror = None
+    if sqlite_path:
+        mirror = StateMirror(backend, sqlite_path, bucket_put, state_key=state_key)
+        if bucket_put is not None:
+            mirror.flush(force=True)
+        if start_mirror:
+            mirror.start()
     dash.state_mirror = mirror
     dash.start_image_restore()
     return dash
