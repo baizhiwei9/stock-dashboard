@@ -7,8 +7,11 @@
 环境变量（都可缺省，缺省时按注释里的默认值走）：
 
     STOCK_CENTER_HOME         状态库/网页包根目录，默认 /tmp/stock-center
-    STOCK_CENTER_STATE_DB     SQLite 路径，默认 <HOME>/state.db
-    STOCK_CENTER_STATE_KEY    对象存储里的库 key，默认 stock-dashboard/state.db
+    STOCK_CENTER_STATE_DB     SQLite 路径（显式给定时向后兼容，仍用 SQLite）
+    STOCK_CENTER_STATE        存储规格，优先于 STATE_DB：
+                              pkl:<path>（默认，只存状态、不落库）|
+                              sqlite:<path> | dbman:mysql://user:pw@host/db
+    STOCK_CENTER_STATE_KEY    对象存储里的快照 key，默认 stock-dashboard/state.db
     DASHBOARD_TOKEN           管理 token（入库也接受它）；不设则管理接口 503
     INGEST_TOKEN              只入库的 token；不设则复用 DASHBOARD_TOKEN
     ASYNC_DASHBOARD_MACHINE   机器名，默认取 server_id
@@ -36,6 +39,30 @@ def _env(name: str, default: str = "") -> str:
     return (os.environ.get(name) or "").strip() or default
 
 
+def _spec_file_path(spec: str) -> str:
+    """从存储规格取出本地文件路径（pkl / sqlite / 裸 .db）；server 库返回空串。"""
+    s = str(spec or "").strip()
+    low = s.lower()
+    for pre in ("pkl:", "sqlite:"):
+        if low.startswith(pre):
+            rest = s.split(":", 1)[1].strip()
+            if rest.startswith("//"):          # pkl:///abs/x → /abs/x
+                rest = "/" + rest.lstrip("/")
+            return os.path.abspath(os.path.expanduser(rest))
+    if low.endswith((".db", ".sqlite", ".sqlite3", ".pkl", ".pickle")):
+        return os.path.abspath(os.path.expanduser(s))
+    return ""
+
+
+def _backend_for(spec: str):
+    """选后端：pkl 走 PklBackend；显式 sqlite 保持原 MirrorSqliteBackend。"""
+    from async_dashboard.storage import backend_from_spec
+    low = str(spec or "").strip().lower()
+    if low.startswith("sqlite:") or low.endswith((".db", ".sqlite", ".sqlite3")):
+        return MirrorSqliteBackend(_spec_file_path(spec))
+    return backend_from_spec(spec)
+
+
 def build_center(*, home: str = "", state_db: str = "",
                  ingest_token: str = "", admin_token: str = "",
                  title: str = "stock-dashboard · 统一中心",
@@ -45,8 +72,11 @@ def build_center(*, home: str = "", state_db: str = "",
     """装好一个可服务的 StockCenter：恢复整库 → 建实例 → 拉图 → 起镜像。"""
     home = os.path.abspath(home or _env("STOCK_CENTER_HOME", "/tmp/stock-center"))
     os.makedirs(home, exist_ok=True)
-    state_db = os.path.abspath(state_db or _env(
-        "STOCK_CENTER_STATE_DB", os.path.join(home, "state.db")))
+    # 默认只存一份 pkl 状态；显式给了 STATE_DB / STATE=sqlite: 才走 SQLite（向后兼容）。
+    state_db = state_db or _env("STOCK_CENTER_STATE_DB", "")
+    state_spec = _env("STOCK_CENTER_STATE", "") or (
+        ("sqlite:" + os.path.abspath(state_db)) if state_db
+        else ("pkl:" + os.path.join(home, "state.pkl")))
     admin_token = admin_token or _env("DASHBOARD_TOKEN")
     ingest_token = ingest_token or _env("INGEST_TOKEN")
     machine = machine or _env("ASYNC_DASHBOARD_MACHINE", server_id)
@@ -57,10 +87,13 @@ def build_center(*, home: str = "", state_db: str = "",
         bucket_put = lambda key, data, ctype: bucket.put(key, data, ctype)  # noqa: E731
 
     state_key = _env("STOCK_CENTER_STATE_KEY", "stock-dashboard/state.db")
-    if bucket_get is not None:
-        restore_state_db(state_db, bucket_get, state_key=state_key)
+    file_path = _spec_file_path(state_spec)
+    if file_path:
+        os.makedirs(os.path.dirname(file_path) or ".", exist_ok=True)
+        if bucket_get is not None:
+            restore_state_db(file_path, bucket_get, state_key=state_key)
 
-    backend = MirrorSqliteBackend(state_db)
+    backend = _backend_for(state_spec)
     dash = StockCenter(
         backend, role="main", server_id=server_id, machine=machine,
         token=admin_token, title=title, ingest_token=ingest_token, home=home,
@@ -69,11 +102,13 @@ def build_center(*, home: str = "", state_db: str = "",
     dash.bucket_put = bucket_put
     dash.bootstrap()
 
-    mirror = StateMirror(backend, state_db, bucket_put, state_key=state_key)
-    if bucket_put is not None:
-        mirror.flush(force=True)
-    if start_mirror:
-        mirror.start()
+    mirror = None
+    if file_path:
+        mirror = StateMirror(backend, file_path, bucket_put, state_key=state_key)
+        if bucket_put is not None:
+            mirror.flush(force=True)
+        if start_mirror:
+            mirror.start()
     dash.state_mirror = mirror
     dash.start_image_restore()
     return dash
