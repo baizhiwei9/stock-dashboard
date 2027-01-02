@@ -502,3 +502,16 @@ def test_explicit_require_dual_still_rejects_single_db_center(tmp_path, monkeypa
         build_center(home=str(tmp_path / "home"), state_db=str(tmp_path / "state.db"),
                      ingest_token="t", admin_token="a", machine="test",
                      start_mirror=False)
+
+
+def test_dual_spec_rejected_at_startup(tmp_path, monkeypatch):
+    """DualBackend 不代理项目表 SQL：显式配 dual: 时启动就报清楚原因。"""
+    monkeypatch.setattr(bucket, "configured", lambda: False)
+    monkeypatch.delenv("ASYNC_DASHBOARD_REQUIRE_DUAL", raising=False)
+    monkeypatch.setenv(
+        "STOCK_CENTER_STATE",
+        'dual:{"sqlite":"sqlite:%s","mysql":"mysql://u:p@127.0.0.1:3306/d"}'
+        % (tmp_path / "state.db"))
+    with pytest.raises(RuntimeError, match="不代理 stock_facts"):
+        build_center(home=str(tmp_path / "home"), ingest_token="t",
+                     admin_token="a", machine="test", start_mirror=False)

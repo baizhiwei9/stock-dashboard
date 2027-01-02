@@ -12,7 +12,8 @@
                               dbman:sqlite://<HOME>/state.db（默认，AK-DBman 管库）|
                               sqlite:<path> | pkl:<path> |
                               dbman:mysql://user:pw@host/db
-                              未装 ak_dbman 时 dbman:sqlite 自动回退本地 SQLite
+                              未装 ak_dbman 时 dbman:sqlite 自动回退本地 SQLite；
+                              dual: 规格不支持（项目表是 SQLite 方言，启动即拒绝）
     STOCK_CENTER_STATE_KEY    对象存储里的快照 key，默认 stock-dashboard/state.db
     DASHBOARD_TOKEN           管理 token（入库也接受它）；不设则管理接口 503
     INGEST_TOKEN              只入库的 token；不设则复用 DASHBOARD_TOKEN
@@ -79,6 +80,12 @@ def _backend_for(spec: str):
             sys.stderr.write(
                 "[center] 未安装 ak_dbman，%s 回退本地 SQLite：%s\n" % (spec, path))
             return MirrorSqliteBackend(path)
+    # DualBackend 只双写框架 docs/meta，没有 execute/query/ensure_schema，
+    # stock_facts/stock_pages 等项目表跑不了：启动即拒绝，别等到第一次入库才炸。
+    if low.startswith("dual:"):
+        raise RuntimeError(
+            "dual: 规格只双写框架 docs/meta，不代理 stock_facts/stock_pages 等项目表；"
+            "stock-center 请用 sqlite:<path> 或 dbman:sqlite://<path> 单库规格")
     if low.startswith("sqlite:") or low.endswith((".db", ".sqlite", ".sqlite3")):
         return MirrorSqliteBackend(_spec_file_path(spec))
     return backend_from_spec(spec)
