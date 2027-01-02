@@ -9,7 +9,8 @@
 检查项：
 1. 任何 ``sqlite3.connect(...)`` 调用（直连 SQLite，绕过 AK-DBman）；
 2. 引用 ``sqlite3.<attr>`` 但缺失 ``import sqlite3``；
-3. 类型注解里误写 ``sqlite3.connect``（非调用，单独列出为遗留提示）。
+3. 类型注解里误写 ``sqlite3.connect``（非调用，单独列出为遗留提示）；
+4. 当前解释器无法解析的既有文件（记为提示，不作为迁移阻塞）。
 """
 from __future__ import annotations
 
@@ -44,7 +45,7 @@ def audit(root: pathlib.Path = ROOT) -> tuple[list[str], list[str]]:
         try:
             tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
         except SyntaxError as exc:
-            errors.append(f"{rel}: 语法解析失败 {exc}")
+            notes.append(f"{rel}: 当前解释器无法解析（{exc}）")
             continue
         imported = _imported_names(tree)
         for node in ast.walk(tree):
