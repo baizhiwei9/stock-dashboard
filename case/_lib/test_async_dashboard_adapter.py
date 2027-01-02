@@ -361,9 +361,18 @@ def test_state_spec_env_wins(monkeypatch):
 
 def test_spec_db_path():
     assert A._spec_db_path("sqlite:/tmp/a.db") == "/tmp/a.db"
+    assert A._spec_db_path("sqlite:///tmp/a.db") == "/tmp/a.db"
+    assert A._spec_db_path("dbman:sqlite:///tmp/a.db") == "/tmp/a.db"
+    assert A._spec_db_path("dbman:mysql://u:p@h/app") == ""
     assert A._spec_db_path("/tmp/b.db") == "/tmp/b.db"
     assert A._spec_db_path("memory") == ""
     assert A._spec_db_path("file:/tmp/c.json") == ""
+
+
+def test_ensure_storage_accepts_dbman_sqlite_and_passes_mysql(tmp_path):
+    db = str(tmp_path / "state.db")
+    assert A.ensure_storage("dbman:sqlite://" + db) == "dbman:sqlite://" + db
+    assert A.ensure_storage("dbman:mysql://u:p@h:3306/app") == "dbman:mysql://u:p@h:3306/app"
 
 
 def test_migrate_json_to_sqlite_is_idempotent(tmp_path):

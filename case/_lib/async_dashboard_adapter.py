@@ -177,14 +177,20 @@ def _state_spec() -> str:
 
 
 def _spec_db_path(spec: str) -> str:
-    """从规格里取出本地文件路径（pkl / sqlite / 裸 .db）；不是本地规格就返回空串。"""
+    """从规格里取出本地文件路径（pkl / sqlite / dbman:sqlite / 裸 .db）。"""
     s = str(spec or "").strip()
     low = s.lower()
+    if low.startswith("dbman:"):
+        s = s.split(":", 1)[1].strip()
+        low = s.lower()
     if low.startswith("pkl:"):
         return os.path.expanduser(s.split(":", 1)[1].strip())
     if low.startswith("sqlite:"):
-        return os.path.expanduser(s.split(":", 1)[1].strip())
-    if low.endswith((".db", ".sqlite", ".sqlite3", ".pkl", ".pickle")):
+        rest = s.split(":", 1)[1].strip()
+        if rest.startswith("//"):          # sqlite:///abs/x → /abs/x
+            rest = "/" + rest.lstrip("/")
+        return os.path.expanduser(rest)
+    if "://" not in low and low.endswith((".db", ".sqlite", ".sqlite3", ".pkl", ".pickle")):
         return os.path.expanduser(s)
     return ""
 
@@ -253,8 +259,10 @@ def ensure_storage(spec: str = "") -> str:
     默认 pkl 状态文件不建库、不迁移。
     """
     spec = (spec or "").strip() or _state_spec()
-    low = spec.lower()
-    if not (low.startswith("sqlite:") or low.endswith((".db", ".sqlite", ".sqlite3"))):
+    probe = spec.split(":", 1)[1].strip() if spec.lower().startswith("dbman:") else spec
+    low = probe.lower()
+    if not (low.startswith("sqlite:") or (
+            "://" not in low and low.endswith((".db", ".sqlite", ".sqlite3")))):
         return spec
     db = _spec_db_path(spec)
     if not db or os.path.isfile(db):
