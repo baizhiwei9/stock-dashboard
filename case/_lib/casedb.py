@@ -71,9 +71,19 @@ def db_path(task_dir: str, key: str) -> str:
 
 
 def connect(task_dir: str, key: str, path: str = "") -> sqlite3.Connection:
+    """打开任务库；连接由 AK-DBman 的 SqliteEngine 创建（未装时回退 sqlite3）。"""
     p = path or db_path(task_dir, key)
-    os.makedirs(os.path.dirname(p), exist_ok=True)
-    conn = sqlite3.connect(p)
+    os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
+    conn = None
+    try:
+        from ak_dbman.dsn import parse_dsn
+        from ak_dbman.engine import SqliteEngine
+        conn = SqliteEngine(parse_dsn("sqlite:///" + os.path.abspath(p))).connect(
+            autocommit=True)
+    except Exception:                       # noqa: BLE001 - ak_dbman 缺失：回退
+        conn = None
+    if conn is None:
+        conn = sqlite3.connect(p)
     conn.executescript(_SCHEMA)
     conn.commit()
     return conn

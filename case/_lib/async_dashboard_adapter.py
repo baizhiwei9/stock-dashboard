@@ -30,8 +30,9 @@
 配置（环境变量，均有默认值）
 ────────────────────────────
     ASYNC_DASHBOARD_DIR      框架仓库目录（默认找同级 ../async-dashboard）
-    ASYNC_DASHBOARD_STATE    存储规格：file:<path> | sqlite:<path> | memory
-                             （默认 sqlite:<root>/dashboard/state.db）
+    ASYNC_DASHBOARD_STATE    存储规格：memory（默认，显示数据不在本地留副本）|
+                             pkl:<dir>（只存持久状态，一表一文件、30 天过期）|
+                             sqlite:<path> | dbman:sqlite://<path>
     ASYNC_DASHBOARD_URL      主 Server 写接口（设置后优先走网络）
     ASYNC_DASHBOARD_TOKEN    写接口 token（也可写本地 config 的 dashboard_token）
     ASYNC_DASHBOARD_CONF     本地配置 JSON 路径（默认读 config/async_dashboard.local.json、config/ingest.json）
@@ -156,13 +157,11 @@ def _dash_token() -> str:
     return _cfg("ASYNC_DASHBOARD_TOKEN") or str(_dash_conf().get("dashboard_token") or "")
 
 
-# ── 存储：默认落 SQLite 库，不再用 JSON 快照 ───────────────────────────────
-# 框架的 ``FileBackend`` 注释写得很直白：「数据量大（几万条事实）时不要用它」。
-# 它每次 put 都把**整份快照**重写一遍（precious 那边已经 5MB、revision 三万多次），
-# 再叠一把跨进程文件锁，窗口一多就变成「写一次等一次」。框架给的替代是
-# ``backends.sqlite.SqliteBackend``，docstring 里点名的用例就是 stock-dashboard
-# 的落库转发，所以这里把默认存储从 ``state.json`` 换成 ``state.db``。
-DB_NAME = "state.db"
+# ── 存储：默认只落 pkl 状态文件，不建库 ───────────────────────────────
+# 看板只做显示，不产生数据：面板/标签等显示数据由中转层（adapter / 中心接口）
+# 给，本地只存运行状态（pull 游标、去重、显隐标记），一份 pkl 就够了。
+# 老环境用 sqlite:<path> / file:<path> 显式指定时仍照旧，但不再是默认。
+DB_NAME = "state.pkl"
 
 
 def _default_db_path() -> str:
@@ -170,20 +169,28 @@ def _default_db_path() -> str:
 
 
 def _state_spec() -> str:
-    """存储规格：显式配置优先；默认 sqlite 库。"""
+    """存储规格：显式配置优先；默认 memory——显示数据从接口/产出读，本地不落副本。"""
     spec = (_cfg("ASYNC_DASHBOARD_STATE") or "").strip()
     if spec:
         return spec
-    return "sqlite:%s" % _default_db_path()
+    return "memory"
 
 
 def _spec_db_path(spec: str) -> str:
-    """从规格里取出 sqlite 库路径；不是 sqlite 规格就返回空串。"""
+    """从规格里取出本地文件路径（pkl / sqlite / dbman:sqlite / 裸 .db）。"""
     s = str(spec or "").strip()
     low = s.lower()
-    if low.startswith("sqlite:"):
+    if low.startswith("dbman:"):
+        s = s.split(":", 1)[1].strip()
+        low = s.lower()
+    if low.startswith("pkl:"):
         return os.path.expanduser(s.split(":", 1)[1].strip())
-    if low.endswith(".db") or low.endswith(".sqlite") or low.endswith(".sqlite3"):
+    if low.startswith("sqlite:"):
+        rest = s.split(":", 1)[1].strip()
+        if rest.startswith("//"):          # sqlite:///abs/x → /abs/x
+            rest = "/" + rest.lstrip("/")
+        return os.path.expanduser(rest)
+    if "://" not in low and low.endswith((".db", ".sqlite", ".sqlite3", ".pkl", ".pickle")):
         return os.path.expanduser(s)
     return ""
 
@@ -248,11 +255,15 @@ def migrate_json_to_sqlite(json_path: str, db_path: str, *,
 def ensure_storage(spec: str = "") -> str:
     """确认存储可用，返回最终规格。
 
-    sqlite 规格 + 库还不存在 + 旁边躺着老快照 → 先把老数据迁进来再返回。
-    迁移失败不阻断：照常返回 sqlite 规格（库是空的，页面会显示「还没有产出」，
-    比整块报错好排查）。
+    只有显式 sqlite 规格才做「JSON 快照 → SQLite 库」的一次性迁移；
+    默认 pkl 状态文件不建库、不迁移。
     """
     spec = (spec or "").strip() or _state_spec()
+    probe = spec.split(":", 1)[1].strip() if spec.lower().startswith("dbman:") else spec
+    low = probe.lower()
+    if not (low.startswith("sqlite:") or (
+            "://" not in low and low.endswith((".db", ".sqlite", ".sqlite3")))):
+        return spec
     db = _spec_db_path(spec)
     if not db or os.path.isfile(db):
         return spec
